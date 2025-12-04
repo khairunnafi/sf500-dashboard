@@ -10,32 +10,66 @@ import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import NotFound from "./pages/NotFound";
+import Profile from "./pages/Profile";
+import Admin from "./pages/Admin";
+import DeviceRegistration from "./pages/DeviceRegistration";
+import SchedulePage from "./pages/SchedulePage";
 import InstallPrompt from "./components/InstallPrompt";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { getCurrentUserProfile } from "@/lib/supabase";
 
 const queryClient = new QueryClient();
 
 const App = () => {
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [hasDevice, setHasDevice] = useState<boolean | null>(null);
 
   useEffect(() => {
-    // Check current session
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
-      setLoading(false);
+      if (session) {
+        checkUserDevice();
+      } else {
+        setLoading(false);
+      }
     });
 
-    // Listen for auth changes
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
+      if (session) {
+        checkUserDevice();
+      } else {
+        setHasDevice(null);
+      }
     });
 
     return () => subscription.unsubscribe();
   }, []);
+
+  const checkUserDevice = async () => {
+    try {
+      // Don't check devices if user is on reset-password page
+      // They need to complete password reset first
+      if (window.location.pathname.includes('/reset-password')) {
+        setLoading(false);
+        return;
+      }
+      
+      const profile = await getCurrentUserProfile();
+      const hasDevices = Boolean(profile?.device && profile.device.length > 0);
+      setHasDevice(hasDevices);
+    } catch (error) {
+      console.error('Error checking devices:', error);
+      setHasDevice(false);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -55,16 +89,80 @@ const App = () => {
           <Toaster />
           <Sonner />
           <InstallPrompt />
-          <BrowserRouter basename="/am100">
+          <BrowserRouter basename={import.meta.env.PROD ? "/am100" : "/"}>
             <Routes>
               {/* Public routes */}
-              <Route path="/login" element={!session ? <Login /> : <Navigate to="/dashboard" replace />} />
-              <Route path="/signup" element={!session ? <Signup /> : <Navigate to="/dashboard" replace />} />
+              <Route 
+                path="/login" 
+                element={
+          !session ? <Login /> : (
+            hasDevice === false ? <Navigate to="/device-registration" replace /> : 
+            <Navigate to="/dashboard" replace />
+          )
+                } 
+              />
+              <Route 
+                path="/signup" 
+                element={
+                  !session ? <Signup /> : (
+                    hasDevice === false ? <Navigate to="/device-registration" replace /> : 
+                    <Navigate to="/dashboard" replace />
+                  )
+                } 
+              />
               <Route path="/forgot-password" element={!session ? <ForgotPassword /> : <Navigate to="/dashboard" replace />} />
+              <Route 
+                path="/reset-password" 
+                element={
+                  // Allow reset password page even if user has session (from email link)
+                  // Don't redirect based on device status - user needs to reset password first
+                  <ResetPassword />
+                } 
+              />
+              
+              {/* Device Registration (protected but pre-dashboard) */}
+              <Route 
+                path="/device-registration" 
+                element={session ? <DeviceRegistration /> : <Navigate to="/login" replace />} 
+              />
               
               {/* Protected routes */}
-              <Route path="/" element={session ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />} />
-              <Route path="/dashboard" element={session ? <Dashboard /> : <Navigate to="/login" replace />} />
+              <Route 
+                path="/" 
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  hasDevice === false ? <Navigate to="/device-registration" replace /> :
+                  <Navigate to="/dashboard" replace />
+                } 
+              />
+              <Route 
+                path="/dashboard" 
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  <Dashboard />
+                } 
+              />
+              <Route 
+                path="/profile" 
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  <Profile />
+                } 
+              />
+              <Route 
+                path="/admin" 
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  <Admin />
+                } 
+              />
+              <Route
+                path="/schedule"
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  <SchedulePage />
+                }
+              />
               
               {/* 404 */}
               <Route path="*" element={<NotFound />} />

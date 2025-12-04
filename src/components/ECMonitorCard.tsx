@@ -1,5 +1,5 @@
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
-import { Activity, AlertTriangle, Volume2, Settings, Save, RotateCcw, Loader2 } from 'lucide-react';
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceLine } from 'recharts';
+import { Activity, AlertTriangle, Settings, Save, RotateCcw, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -7,20 +7,26 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { useEffect, useRef, useState } from 'react';
-import { SensorMetric } from '@/lib/supabase';
+import { logActivity } from '@/components/ActivityCard';
+import { useState, useEffect } from 'react';
+import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
+import { fetchECHistory, History24hData } from '@/lib/supabase';
 
 interface ECData {
-  time: string;
-  value: number;
+  timestamp: number;
+  timeLabel: string;
+  value: number | null;
 }
 
 interface ECMonitorCardProps {
   unit?: 'mS/cm' | 'µS/cm';
   optimalRange?: { min: number; max: number };
+  targetValue?: number;
   onAlarmAcknowledge?: () => void;
   onRangeUpdate?: (newRange: { min: number; max: number }) => void;
-  sensorData?: SensorMetric[] | null;
+  onTargetUpdate?: (target: number) => void;
+  sensorData?: SensorDataHistory[] | null;
+  deviceName?: string | null;
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
@@ -29,120 +35,165 @@ interface ECMonitorCardProps {
 const ECMonitorCard = ({ 
   unit = 'mS/cm', 
   optimalRange = { min: 1.2, max: 2.0 }, 
+  targetValue = 1.6,
   onAlarmAcknowledge, 
   onRangeUpdate,
+  onTargetUpdate,
   sensorData,
+  deviceName,
   loading = false,
   error = null,
   isConnected = false
 }: ECMonitorCardProps) => {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const userInteractedRef = useRef(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [minValue, setMinValue] = useState(optimalRange.min.toString());
   const [maxValue, setMaxValue] = useState(optimalRange.max.toString());
+  const [targetValueState, setTargetValueState] = useState(targetValue.toString());
+  const [currentTarget, setCurrentTarget] = useState(targetValue);
+  const [historyData, setHistoryData] = useState<History24hData[] | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  // Update local state when targetValue prop changes (e.g., device change or refresh)
+  useEffect(() => {
+    setCurrentTarget(targetValue);
+    setTargetValueState(targetValue.toString());
+  }, [targetValue]);
   const { toast } = useToast();
   
-  // Initialize AudioContext on first user interaction
+  // Fetch EC history from history_24h table
   useEffect(() => {
-    const handleUserInteraction = () => {
-      if (!userInteractedRef.current) {
-        userInteractedRef.current = true;
-        try {
-          audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-        } catch (error) {
-          console.warn('AudioContext not supported:', error);
+    if (!deviceName) {
+      setHistoryData(null);
+      return;
+    }
+
+    const loadHistory = async () => {
+      setHistoryLoading(true);
+      try {
+        const result = await fetchECHistory(deviceName, 'ec_03');
+        if (result.success && result.data) {
+          setHistoryData(result.data);
+        } else {
+          console.error('Failed to fetch EC history:', result.error);
+          setHistoryData(null);
         }
+      } catch (err) {
+        console.error('Error loading EC history:', err);
+        setHistoryData(null);
+      } finally {
+        setHistoryLoading(false);
       }
     };
 
-    document.addEventListener('click', handleUserInteraction);
-    document.addEventListener('keydown', handleUserInteraction);
-    
-    return () => {
-      document.removeEventListener('click', handleUserInteraction);
-      document.removeEventListener('keydown', handleUserInteraction);
-    };
-  }, []);
+    loadHistory();
+    // Refresh every 5 minutes
+    const interval = setInterval(loadHistory, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [deviceName]);
   
   // Refetch function for error state
   const refetch = () => {
-    window.location.reload(); // Simple refresh for now
+    if (deviceName) {
+      fetchECHistory(deviceName, 'ec_03').then(result => {
+        if (result.success && result.data) {
+          setHistoryData(result.data);
+        }
+      });
+    }
   };
   
-  // Process data for chart - convert from µS/cm to mS/cm
-  const chartData: ECData[] = sensorData ? sensorData.map((item: SensorMetric) => ({
-    time: new Date(item.updated_at).toLocaleTimeString('en-US', { 
-      hour: '2-digit', 
-      minute: '2-digit'
-    }),
-    value: item.ec_val / 1000 // Convert µS/cm to mS/cm
-  })).reverse() : [];
+  // Process data for chart - use history_24h data if available, otherwise fallback to sensorData
+  const chartData: ECData[] = (() => {
+    const intervalMinutes = 30;
+    const intervalsPerHour = 60 / intervalMinutes;
+    const totalHours = 12;
+    const totalSlots = totalHours * intervalsPerHour;
+
+    // Use history data if available, otherwise use sensorData
+    const dataSource = historyData || (sensorData ? sensorData.map(item => ({
+      device: '',
+      sensor_id: 'ec_03',
+      value: item.ec_val / 1000, // Convert from µS/cm to mS/cm
+      linechart: null,
+      local_ts: item.updated_at
+    })) : []);
+
+    // Map history data to chart points
+    const slotMap = new Map<number, { value: number; diff: number }>();
+    
+    dataSource.forEach((item) => {
+      const readingTime = new Date(item.local_ts);
+      const slotTime = new Date(readingTime);
+      const minutes = slotTime.getMinutes();
+      const snappedMinutes = minutes >= intervalMinutes ? intervalMinutes : 0;
+      slotTime.setMinutes(snappedMinutes, 0, 0);
+
+      const slotKey = slotTime.getTime();
+      const diff = Math.abs(readingTime.getTime() - slotTime.getTime());
+      const value = typeof item.value === 'number' ? item.value : parseFloat(item.value);
+
+      const existing = slotMap.get(slotKey);
+      if (!existing || diff < existing.diff) {
+        slotMap.set(slotKey, { value, diff });
+      }
+    });
+
+    // Calculate time range based on last slot from query (last completed 30-min slot)
+    const now = new Date();
+    const lastSlot = new Date(now);
+    lastSlot.setMinutes(Math.floor(lastSlot.getMinutes() / 30) * 30, 0, 0);
+    const startTime = new Date(lastSlot.getTime() - totalHours * 60 * 60 * 1000);
+    const slotDurationMs = intervalMinutes * 60 * 1000;
+
+    const points: ECData[] = [];
+    for (let i = 0; i <= totalSlots; i++) {
+      const slotTime = new Date(startTime.getTime() + i * slotDurationMs);
+      const key = slotTime.getTime();
+      const entry = slotMap.get(key);
+
+      const isHourMark = slotTime.getMinutes() === 0;
+      points.push({
+        timestamp: slotTime.getTime(),
+        timeLabel: isHourMark
+          ? slotTime.toLocaleTimeString('en-US', {
+              hour: 'numeric',
+            })
+          : '',
+        value: entry ? Number(entry.value.toFixed(2)) : null,
+      });
+    }
+
+    return points;
+  })();
   
   // Get current EC value (latest reading) - convert from µS/cm to mS/cm
   const currentEC = sensorData && sensorData.length > 0 ? sensorData[0].ec_val / 1000 : 0;
+  
+  // Debug: Log when EC value changes
+  useEffect(() => {
+    if (sensorData && sensorData.length > 0) {
+      console.log(`📈 ECMonitorCard - Current EC: ${currentEC.toFixed(2)} mS/cm (from sensorData[0].ec_val: ${sensorData[0].ec_val} µS/cm)`);
+    }
+  }, [currentEC, sensorData]);
 
   const getStatus = () => {
     if (currentEC < optimalRange.min) return { status: 'low', color: 'destructive', label: 'Low', isAlarm: true };
-    if (currentEC > optimalRange.max) return { status: 'high', color: 'warning', label: 'High', isAlarm: true };
+    if (currentEC > optimalRange.max) return { status: 'high', color: 'destructive', label: 'High', isAlarm: true };
     return { status: 'normal', color: 'success', label: 'Normal', isAlarm: false };
   };
 
   const status = getStatus();
 
-  // Create alarm beep sound effect
-  useEffect(() => {
-    if (status.isAlarm && audioContextRef.current && userInteractedRef.current) {
-      const createBeep = () => {
-        try {
-          const audioContext = audioContextRef.current;
-          if (!audioContext || audioContext.state === 'suspended') {
-            audioContext?.resume();
-            return;
-          }
-
-          const oscillator = audioContext.createOscillator();
-          const gainNode = audioContext.createGain();
-          
-          oscillator.connect(gainNode);
-          gainNode.connect(audioContext.destination);
-          
-          oscillator.frequency.value = 800;
-          oscillator.type = 'sine';
-          
-          gainNode.gain.setValueAtTime(0, audioContext.currentTime);
-          gainNode.gain.linearRampToValueAtTime(0.1, audioContext.currentTime + 0.01);
-          gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.2);
-          
-          oscillator.start(audioContext.currentTime);
-          oscillator.stop(audioContext.currentTime + 0.2);
-        } catch (error) {
-          console.warn('Audio playback failed:', error);
-        }
-      };
-
-      const interval = setInterval(() => {
-        if (status.isAlarm) {
-          createBeep();
-        }
-      }, 3000);
-
-      createBeep();
-
-      return () => clearInterval(interval);
-    }
-  }, [status.isAlarm]);
-
   // Threshold dialog functions
   const handleSave = () => {
     const newMin = parseFloat(minValue);
     const newMax = parseFloat(maxValue);
+    const newTarget = parseFloat(targetValueState);
     
-    if (isNaN(newMin) || isNaN(newMax)) {
+    if (isNaN(newMin) || isNaN(newMax) || isNaN(newTarget)) {
       toast({
         title: "Invalid input",
-        description: "Please enter valid numbers for both thresholds.",
+        description: "Please enter valid numbers for all fields.",
         variant: "destructive",
       });
       return;
@@ -157,26 +208,69 @@ const ECMonitorCard = ({
       return;
     }
 
-    if (newMin < 0.5 || newMax > 4.0) {
+    if (newTarget < newMin || newTarget > newMax) {
       toast({
-        title: "Out of safe range",
-        description: "Thresholds must be between 0.5 and 4.0 mS/cm for safety.",
+        title: "Invalid target",
+        description: "Target value must be between minimum and maximum.",
         variant: "destructive",
       });
       return;
     }
 
+    if (newMin < 0.5 || newMax > 4.0 || newTarget < 0.5 || newTarget > 4.0) {
+      toast({
+        title: "Out of safe range",
+        description: "All values must be between 0.5 and 4.0 mS/cm for safety.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const rangeChanged = Math.abs(newMin - optimalRange.min) > 0.0001 || Math.abs(newMax - optimalRange.max) > 0.0001;
+    const targetChanged = Math.abs(newTarget - currentTarget) > 0.0001;
+
+    if (rangeChanged) {
     onRangeUpdate?.({ min: newMin, max: newMax });
+      logActivity('ec_range', `EC range updated to ${newMin.toFixed(1)}-${newMax.toFixed(1)} ${unit}`, {
+        min: newMin,
+        max: newMax
+      });
+    }
+    
+    if (targetChanged) {
+      onTargetUpdate?.(newTarget);
+      setCurrentTarget(newTarget);
+      logActivity('ec_target', `EC target updated to ${newTarget.toFixed(1)} ${unit}`, {
+        target: newTarget
+      });
+    }
+
+    if (!rangeChanged && !targetChanged) {
+      toast({
+        title: "No changes detected",
+        description: "Update a value before saving.",
+      });
+      return;
+    }
+    
     setIsDialogOpen(false);
+    const summaryParts: string[] = [];
+    if (rangeChanged) {
+      summaryParts.push(`EC range: ${newMin.toFixed(1)} - ${newMax.toFixed(1)} ${unit}`);
+    }
+    if (targetChanged) {
+      summaryParts.push(`Target: ${newTarget.toFixed(1)} ${unit}`);
+    }
     toast({
-      title: "Thresholds updated",
-      description: `EC range set to ${newMin.toFixed(1)} - ${newMax.toFixed(1)} ${unit}`,
+      title: "Settings updated",
+      description: summaryParts.join(" • "),
     });
   };
 
   const handleReset = () => {
     setMinValue("1.2");
     setMaxValue("2.0");
+    setTargetValueState("1.6");
   };
 
   const handleDialogOpenChange = (open: boolean) => {
@@ -185,33 +279,31 @@ const ECMonitorCard = ({
       // Reset inputs when opening
       setMinValue(optimalRange.min.toString());
       setMaxValue(optimalRange.max.toString());
+      setTargetValueState(currentTarget.toString());
     }
   };
 
   // Show loading state
   if (loading) {
     return (
-      <Card className="shadow-xl border border-slate-200/60 bg-white backdrop-blur-sm rounded-2xl overflow-hidden">
-        <CardHeader className="pb-6 bg-gradient-to-r from-slate-50/80 via-blue-50/40 to-slate-50/80 border-b border-slate-100">
+      <Card className="shadow border border-gray-300 bg-card backdrop-blur-sm rounded-2xl overflow-hidden">
+        <CardHeader className="pb-6 bg-muted/50">
           <div className="flex items-center justify-between">
-            <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-3 tracking-tight">
-              <div className="p-3 bg-gradient-to-br from-emerald-100 via-green-100 to-emerald-100 rounded-xl border border-emerald-200/50 shadow-lg">
-                <Activity className="h-6 w-6 text-emerald-600" />
+             <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
+               <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
+                 <Activity className="h-6 w-6 text-primary" />
               </div>
-              <div className="flex flex-col">
-                <span className="text-lg font-semibold text-slate-800">Electrical Conductivity (EC) Level</span>
-                <span className="text-sm font-medium text-slate-500 mt-0.5">Loading sensor data...</span>
-              </div>
+            <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
             </CardTitle>
             <div className="flex items-center gap-2">
-              <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
             </div>
           </div>
         </CardHeader>
         <CardContent className="flex items-center justify-center py-12">
           <div className="text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-slate-400 mx-auto mb-4" />
-            <p className="text-slate-500">Loading EC data from sensors...</p>
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground mx-auto mb-4" />
+            <p className="text-muted-foreground">Loading EC data from sensors...</p>
           </div>
         </CardContent>
       </Card>
@@ -221,25 +313,22 @@ const ECMonitorCard = ({
   // Show error state
   if (error) {
     return (
-      <Card className="shadow-xl border border-red-200/60 bg-white backdrop-blur-sm rounded-2xl overflow-hidden">
-        <CardHeader className="pb-6 bg-gradient-to-r from-red-50/80 via-red-50/40 to-red-50/80 border-b border-red-100">
+      <Card className="shadow border border-destructive/20 bg-card backdrop-blur-sm rounded-2xl overflow-hidden">
+        <CardHeader className="pb-6 bg-destructive/5 border-b border-destructive/20">
           <div className="flex items-center justify-between">
-            <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-3 tracking-tight">
-              <div className="p-3 bg-gradient-to-br from-red-100 via-red-100 to-red-100 rounded-xl border border-red-200/50 shadow-lg">
-                <AlertTriangle className="h-6 w-6 text-red-600" />
+             <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
+               <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
+                 <Activity className="h-6 w-6 text-primary" />
               </div>
-              <div className="flex flex-col">
-                <span className="text-lg font-semibold text-slate-800">Electrical Conductivity (EC) Level</span>
-                <span className="text-sm font-medium text-red-500 mt-0.5">Error loading data</span>
-              </div>
+              <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
             </CardTitle>
           </div>
         </CardHeader>
         <CardContent className="flex items-center justify-center py-12">
           <div className="text-center">
-            <AlertTriangle className="h-8 w-8 text-red-400 mx-auto mb-4" />
-            <p className="text-red-500 mb-4">Failed to load EC data</p>
-            <Button onClick={refetch} variant="outline" className="border-red-200 text-red-600 hover:bg-red-50">
+            <AlertTriangle className="h-8 w-8 text-destructive mx-auto mb-4" />
+            <p className="text-destructive mb-4">Failed to load EC data</p>
+            <Button onClick={refetch} variant="outline" className="border-destructive/20 text-destructive hover:bg-destructive/10">
               Retry
             </Button>
           </div>
@@ -250,105 +339,67 @@ const ECMonitorCard = ({
 
   return (
     <Dialog open={isDialogOpen} onOpenChange={handleDialogOpenChange}>
-      <DialogTrigger asChild>
         <Card className={`
-          shadow-xl hover:shadow-2xl border border-slate-200/60 bg-white backdrop-blur-sm 
+        shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm 
           transition-all duration-300 ease-in-out transform hover:scale-[1.02] hover:-translate-y-1
-          ${status.isAlarm ? 'ring-2 ring-red-500/50 animate-pulse shadow-red-500/20' : 'hover:shadow-blue-500/10'}
-          rounded-2xl overflow-hidden relative group cursor-pointer
+        ${status.isAlarm ? 'ring-2 ring-destructive/50' : ''}
+        rounded-2xl overflow-hidden relative group h-full flex flex-col
         `}>
-      {/* Sophisticated background overlay */}
-      <div className="absolute inset-0 bg-gradient-to-br from-blue-50/30 via-slate-50/20 to-cyan-50/30"></div>
+      {/* Background overlay */}
+      <div className="absolute inset-0 bg-muted/20"></div>
       
-      <CardHeader className="pb-6 bg-gradient-to-r from-slate-50/80 via-blue-50/40 to-slate-50/80 
-        border-b border-slate-100 relative z-10">
+       <CardHeader className="pb-6 bg-muted/50 relative z-10">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-3 tracking-tight">
-            <div className="p-3 bg-gradient-to-br from-emerald-100 via-green-100 to-emerald-100 rounded-xl 
-              border border-emerald-200/50 shadow-lg">
-              <Activity className="h-6 w-6 text-emerald-600" />
+           <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
+             <DialogTrigger asChild>
+               <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg cursor-pointer hover:bg-primary/20 transition-colors">
+                 <Activity className="h-6 w-6 text-primary" />
             </div>
-            <div className="flex flex-col">
-              <span className="text-lg font-semibold text-slate-800">Electrical Conductivity (EC) Level</span>
-              <span className="text-sm font-medium text-slate-500 mt-0.5">Real-time EC Monitoring & Analysis</span>
-            </div>
-            {status.isAlarm && (
-              <div className="flex items-center gap-1 ml-2">
-                <AlertTriangle className="h-4 w-4 text-destructive animate-bounce" />
-                <Volume2 className="h-4 w-4 text-destructive animate-pulse" />
-              </div>
-            )}
+             </DialogTrigger>
+             <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
           </CardTitle>
           <Badge 
             variant={status.color === 'success' ? 'default' : 'destructive'}
             className={`
-              ${status.color === 'success' ? 'bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-lg hover:shadow-emerald-500/30' : ''}
-              ${status.color === 'warning' ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg hover:shadow-amber-500/30' : ''}
-              ${status.color === 'destructive' ? 'bg-gradient-to-r from-red-500 to-rose-600 text-white shadow-lg hover:shadow-red-500/30' : ''}
+              ${status.color === 'success' ? 'bg-primary text-primary-foreground' : ''}
+              ${status.color === 'destructive' ? 'bg-destructive text-destructive-foreground' : ''}
               font-semibold px-4 py-2 rounded-full text-sm border-0
-              ${status.isAlarm ? 'animate-pulse' : ''}
-              transition-all duration-200 hover:scale-105
             `}
           >
             {status.label}
           </Badge>
         </div>
-
-        {/* Alarm acknowledgment section */}
-        {status.isAlarm && onAlarmAcknowledge && (
-          <div className="mt-4 p-3 bg-destructive/5 border border-destructive/20 rounded-lg">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-destructive" />
-                <span className="text-sm font-medium text-destructive">
-                  EC Alert: Value outside acceptable range
-                </span>
-              </div>
-              <button
-                onClick={onAlarmAcknowledge}
-                className="text-xs px-2 py-1 bg-destructive text-white rounded hover:bg-destructive/90 transition-colors"
-              >
-                Acknowledge
-              </button>
-            </div>
-            <p className="text-xs text-destructive/80 mt-1">
-              Current: {currentEC.toFixed(2)} {unit} | Range: {optimalRange.min} - {optimalRange.max} {unit}
-            </p>
-          </div>
-        )}
       </CardHeader>
       
-      <CardContent className="space-y-6 relative z-10">
-        <div className="flex items-baseline gap-3">
-          <span className="text-4xl font-bold text-slate-900">
+      <CardContent className="space-y-6 relative z-10 flex-1">
+        <div className="flex items-baseline gap-3 mt-4">
+          <span className="text-3xl font-bold text-foreground const">
             {currentEC.toFixed(2)}
           </span>
-          <span className="text-lg font-medium text-slate-600">{unit}</span>
+          <span className="text-lg font-medium text-muted-foreground">{unit}</span>
         </div>
         
         <div className="h-48 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={chartData} margin={{ top: 10, right: 30, left: 5, bottom: 5 }}>
               <XAxis 
-                dataKey="time" 
-                axisLine={{ stroke: '#E2E8F0', strokeWidth: 1 }}
+                dataKey="timestamp"
+                type="number"
+                domain={['dataMin', 'dataMax']}
+                ticks={chartData.filter(item => item.timeLabel).map(item => item.timestamp)}
+                axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
                 tickLine={false}
-                tick={{ fontSize: 11, fill: '#64748B' }}
-                interval={4}
-                minTickGap={10}
-                tickFormatter={(value, index) => {
-                  // Show every 3rd tick (every 3 minutes)
-                  if (index % 3 === 0) {
-                    return value;
-                  }
-                  return '';
+                tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
+                tickFormatter={(value: number) => {
+                  const match = chartData.find(item => item.timestamp === value);
+                  return match?.timeLabel || '';
                 }}
               />
               <YAxis 
                 domain={[optimalRange.min - 0.5, optimalRange.max + 0.5]}
-                axisLine={{ stroke: '#E2E8F0', strokeWidth: 1 }}
+                axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
                 tickLine={false}
-                tick={{ fontSize: 11, fill: '#64748B' }}
+                tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
                 tickFormatter={(value) => {
                   // Hide the lowest value label
                   const minValue = optimalRange.min - 0.5;
@@ -369,21 +420,57 @@ const ECMonitorCard = ({
               <Tooltip
                 contentStyle={{
                   backgroundColor: 'white',
-                  border: '1px solid #CBD5E1',
+                  border: '1px solid #e5e7eb',
                   borderRadius: '12px',
                   fontSize: '12px',
+                  padding: '4px 10px',
                   boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
                 }}
-                formatter={(value: number) => [value.toFixed(2), 'EC Level']}
-                labelFormatter={(label) => `Time: ${label}`}
+                content={({ active, payload, label }) => {
+                  if (active && payload && payload.length) {
+                    const value = typeof payload[0].value === 'number' 
+                      ? payload[0].value 
+                      : parseFloat(payload[0].value as string) || 0;
+                    const formattedTime = label
+                      ? new Date(label).toLocaleTimeString('en-US', {
+                          hour: 'numeric',
+                          minute: '2-digit'
+                        })
+                      : '';
+                    return (
+                      <div style={{ 
+                        backgroundColor: 'white',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '12px',
+                        padding: '4px 10px',
+                        boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
+                      }}>
+                        <div style={{ color: '#10B981', fontWeight: '600', fontSize: '12px' }}>
+                          EC: {value.toFixed(2)}
+                        </div>
+                        <div style={{ color: '#6b7280', fontSize: '12px', marginTop: '2px' }}>
+                          {formattedTime}
+                        </div>
+                      </div>
+                    );
+                  }
+                  return null;
+                }}
+              />
+              <ReferenceLine 
+                y={currentTarget} 
+                stroke="#ef4444" 
+                strokeWidth={1}
+                strokeDasharray="3 3"
               />
               <Line 
                 type="monotone" 
                 dataKey="value" 
-                stroke="#10B981"
+                stroke="hsl(var(--primary))"
                 strokeWidth={3}
                 dot={false}
-                activeDot={{ r: 5, fill: '#10B981', stroke: '#059669', strokeWidth: 2 }}
+                activeDot={{ r: 5, fill: 'hsl(var(--primary))', stroke: 'hsl(var(--primary))', strokeWidth: 2 }}
+                connectNulls
               />
               {/* Subtle pulsing dot at the end */}
               <Line 
@@ -401,8 +488,8 @@ const ECMonitorCard = ({
                         cx={cx} 
                         cy={cy} 
                         r={4} 
-                        fill="#10B981" 
-                        stroke="#059669" 
+                        fill="hsl(var(--primary))" 
+                        stroke="hsl(var(--primary))" 
                         strokeWidth={1}
                         className="animate-pulse opacity-80"
                       />
@@ -415,35 +502,45 @@ const ECMonitorCard = ({
           </ResponsiveContainer>
         </div>
         
-        <div className="text-sm text-slate-500 font-medium border-t border-slate-100 pt-4">
+        <div className="text-sm text-muted-foreground font-medium border-t border-gray-300 pt-4">
           <div className="flex justify-between">
             <span>Optimal range: {optimalRange.min} - {optimalRange.max} {unit}</span>
-            <span>Data points: {chartData.length}</span>
+            <span>Target: {currentTarget.toFixed(1)} {unit}</span>
           </div>
         </div>
       </CardContent>
     </Card>
-      </DialogTrigger>
 
       {/* Threshold Configuration Dialog */}
-      <DialogContent className="sm:max-w-lg shadow-2xl border-slate-200 bg-white rounded-2xl">
+      <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
         <DialogHeader className="pb-6">
-          <DialogTitle className="flex items-center gap-3 text-xl font-bold text-slate-900">
-            <div className="p-3 bg-gradient-to-br from-emerald-100 via-green-100 to-emerald-100 rounded-xl 
-              border border-emerald-200/50 shadow-lg">
-              <Settings className="h-6 w-6 text-emerald-600" />
-            </div>
-            <div className="flex flex-col">
-              <span className="text-lg font-semibold text-slate-800">EC Threshold Settings</span>
-              <span className="text-sm font-medium text-slate-500 mt-0.5">Configure monitoring parameters</span>
-            </div>
+          <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
+            <span className="text-lg font-semibold text-foreground">EC Threshold Settings</span>
+            <span className="text-sm font-medium text-muted-foreground mt-0.5">Configure monitoring parameters</span>
           </DialogTitle>
         </DialogHeader>
         
         <div className="space-y-6 py-4">
+          <div className="space-y-3">
+            <Label htmlFor="target-value" className="text-base font-semibold text-foreground">
+              EC Target ({unit})
+            </Label>
+            <Input
+              id="target-value"
+              type="number"
+              step="0.1"
+              min="0.5"
+              max="4.0"
+              value={targetValueState}
+              onChange={(e) => setTargetValueState(e.target.value)}
+              placeholder="1.6"
+              className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
+            />
+          </div>
+          
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-3">
-              <Label htmlFor="min-threshold" className="text-base font-semibold text-slate-700">
+              <Label htmlFor="min-threshold" className="text-base font-semibold text-foreground">
                 Minimum ({unit})
               </Label>
               <Input
@@ -455,12 +552,12 @@ const ECMonitorCard = ({
                 value={minValue}
                 onChange={(e) => setMinValue(e.target.value)}
                 placeholder="1.2"
-                className="text-lg py-3 border-slate-200 focus:border-emerald-500 focus:ring-emerald-500/20"
+                className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
             
             <div className="space-y-3">
-              <Label htmlFor="max-threshold" className="text-base font-semibold text-slate-700">
+              <Label htmlFor="max-threshold" className="text-base font-semibold text-foreground">
                 Maximum ({unit})
               </Label>
               <Input
@@ -472,21 +569,25 @@ const ECMonitorCard = ({
                 value={maxValue}
                 onChange={(e) => setMaxValue(e.target.value)}
                 placeholder="2.0"
-                className="text-lg py-3 border-slate-200 focus:border-emerald-500 focus:ring-emerald-500/20"
+                className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
           </div>
           
-          <div className="p-5 bg-gradient-to-r from-slate-50 to-emerald-50/50 rounded-xl border border-slate-200">
-            <h4 className="font-bold text-slate-800 mb-3 text-lg">Current Status</h4>
+          <div className="p-5 bg-muted rounded-xl border border-border">
+            <h4 className="font-bold text-foreground mb-3 text-lg">Current Status</h4>
             <div className="grid grid-cols-1 gap-2 text-sm">
               <div className="flex justify-between">
-                <span className="font-medium text-slate-600">Current Range:</span>
-                <span className="font-bold text-slate-800">{optimalRange.min} - {optimalRange.max} {unit}</span>
+                <span className="font-medium text-muted-foreground">EC Target:</span>
+                <span className="font-bold text-foreground">{currentTarget} {unit}</span>
               </div>
               <div className="flex justify-between">
-                <span className="font-medium text-slate-600">Safe Range:</span>
-                <span className="font-bold text-slate-800">0.5 - 4.0 {unit}</span>
+                <span className="font-medium text-muted-foreground">Current Range:</span>
+                <span className="font-bold text-foreground">{optimalRange.min} - {optimalRange.max} {unit}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-medium text-muted-foreground">Safe Range:</span>
+                <span className="font-bold text-foreground">0.5 - 4.0 {unit}</span>
               </div>
             </div>
           </div>
@@ -495,7 +596,7 @@ const ECMonitorCard = ({
             <Button 
               variant="outline" 
               onClick={handleReset} 
-              className="flex-1 py-3 border-slate-200 text-slate-700 hover:bg-slate-50"
+              className="flex-1 py-3 border-border text-foreground hover:bg-muted"
             >
               <RotateCcw className="h-4 w-4 mr-2" />
               Reset to Default
@@ -503,8 +604,8 @@ const ECMonitorCard = ({
             
             <Button 
               onClick={handleSave} 
-              className="flex-1 py-3 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800
-                text-white shadow-lg hover:shadow-xl transition-all duration-200 border-0"
+              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
+                shadow-lg hover:shadow-xl transition-all duration-200 border-0"
             >
               <Save className="h-4 w-4 mr-2" />
               Save Changes

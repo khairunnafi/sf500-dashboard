@@ -18,8 +18,12 @@ const ForgotPassword: React.FC = () => {
     setIsLoading(true);
 
     try {
+      // Build redirect URL with base path for production
+      const basePath = import.meta.env.PROD ? '/am100' : '';
+      const redirectTo = `${window.location.origin}${basePath}/reset-password`;
+      
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/reset-password`,
+        redirectTo,
       });
 
       if (error) {

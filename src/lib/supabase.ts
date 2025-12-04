@@ -1,146 +1,783 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, SupabaseClient } from '@supabase/supabase-js'
 
-const supabaseUrl = 'https://phxukzoprpkevwhblfun.supabase.co'
-const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBoeHVrem9wcnBrZXZ3aGJsZnVuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTczMTU3MDAsImV4cCI6MjA3Mjg5MTcwMH0._AhlMhqN59PcYxBq0W5Fejhom5uRMq_-LK4bFFD4HUo'
+const supabaseUrl = 'https://qkqeysggrqhxizkdmbhx.supabase.co'
+const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrcWV5c2dncnFoeGl6a2RtYmh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTI1MjgsImV4cCI6MjA3OTI2ODUyOH0.86jmhXmxIcohMizA2y5kbv_3x5a_BCq2ZTWZCGZnsSY'
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey)
+// Create singleton client with explicit storage key to prevent multiple instances warning
+let supabaseInstance: SupabaseClient | null = null
+
+export const supabase: SupabaseClient = (() => {
+  if (!supabaseInstance) {
+    supabaseInstance = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        storageKey: 'am100-auth',
+        autoRefreshToken: true,
+        persistSession: true,
+        detectSessionInUrl: true
+      }
+    })
+  }
+  return supabaseInstance
+})()
+
+// Expose client on window for easier debugging in the browser console
+if (typeof window !== 'undefined') {
+  (window as any).__supabase = supabase
+}
 
 // Database types
-export interface SensorMetric {
-  id: number
-  device_id: string
-  ec_val: number
-  watertemp: number
-  waterlevel: number
-  updated_at: string
+export interface History24hData {
+  device: string
+  sensor_id: string
+  value: number
+  linechart: any
+  local_ts: string
 }
 
-export interface SensorDataResponse {
-  data: SensorMetric[] | null
-  error: any
+// Parsed sensor information from device_management.sensor column
+export interface ParsedSensorInfo {
+  type: string
+  id: string | number
+  sensor_id: string  // Formatted as: <type_prefix>_<2_digit_id> (e.g., "ec_03", "wl_13", "relay_01")
 }
 
-// Single-row configuration table: sensor_config
-export interface SensorConfig {
-  id: number
-  ec_min: number | null
-  ec_max: number | null
-  tank_max: number | null
-  waterlevel_min: number | null
-  waterlevel_max: number | null
+/**
+ * Map sensor type to prefix for sensor_id formatting
+ */
+function getSensorTypePrefix(sensorType: string): string {
+  const normalized = sensorType.toLowerCase().trim()
+  
+  // EC Sensor variations
+  if (normalized.includes('ec') || normalized.includes('electrical conductivity')) {
+    return 'ec'
+  }
+  
+  // Water Level variations
+  if (normalized.includes('water level') || normalized.includes('waterlevel') || normalized === 'wl') {
+    return 'wl'
+  }
+  
+  // Relay variations
+  if (normalized.includes('relay')) {
+    return 'relay'
+  }
+  
+  // pH Sensor
+  if (normalized.includes('ph') || normalized.includes('ph sensor')) {
+    return 'ph'
+  }
+  
+  // Temperature
+  if (normalized.includes('temp') || normalized.includes('temperature')) {
+    return 'temp'
+  }
+  
+  // DO Sensor (Dissolved Oxygen)
+  if (normalized.includes('do') || normalized.includes('dissolved oxygen')) {
+    return 'do'
+  }
+  
+  // ORP Sensor
+  if (normalized.includes('orp')) {
+    return 'orp'
+  }
+  
+  // Default: use first 3-4 characters of the type, lowercase
+  return normalized.replace(/[^a-z0-9]/g, '').slice(0, 4) || 'sensor'
+}
+
+/**
+ * Format sensor ID as 2-digit zero-padded string
+ */
+function formatSensorId(id: string | number): string {
+  const numId = typeof id === 'string' ? parseInt(id, 10) : id
+  if (isNaN(numId)) {
+    return '00'
+  }
+  return numId.toString().padStart(2, '0')
+}
+
+// NOTE: Old single-row sensor_config functions removed - replaced by device-specific configs
+// (getECConfig, getWaterLevelConfig, saveECConfig, saveWaterLevelConfig)
+
+/**
+ * Fetch sensor information from device_management table for a specific device
+ * Returns parsed sensor types and IDs from the sensor column
+ */
+export async function getDeviceSensors(deviceName: string): Promise<ParsedSensorInfo[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('sensor')
+      .eq('device', deviceName)
+      .maybeSingle()
+
+    if (error) {
+      console.error('❌ getDeviceSensors error:', error)
+      return null
+    }
+
+    if (!data || !data.sensor) {
+      console.warn(`⚠️ No sensor data found for device: ${deviceName}`)
+      return null
+    }
+
+    // Parse sensor data (could be JSON, JSONB, or string format)
+    let sensors: ParsedSensorInfo[] = []
+    
+    try {
+      // Helper to create sensor info with formatted sensor_id
+      const createSensorInfo = (type: string, id: string | number): ParsedSensorInfo => {
+        const prefix = getSensorTypePrefix(type)
+        const formattedId = formatSensorId(id)
+        const sensor_id = `${prefix}_${formattedId}`
+        return {
+          type,
+          id,
+          sensor_id
+        }
+      }
+      
+      // Helper to extract sensor type and ID from various formats
+      const extractSensorInfo = (s: any): { type: string; id: string | number } => {
+        // Check if the object itself has ID and type properties directly (e.g., {ID: '3', type: 'EC', status: 'online'})
+        if (s.ID !== undefined && s.type) {
+          const sensorType = s.type // 'sensor1', 'sensor2', 'sensor3', or 'EC', 'WL', 'RELAY'
+          const sensorId = s.ID // '1', '3', '13'
+          
+          // Map sensor type codes to full names
+          let fullType = sensorType
+          if (sensorType === 'EC' || sensorType === 'sensor2') fullType = 'EC Sensor'
+          else if (sensorType === 'WL' || sensorType === 'sensor3') fullType = 'Water Level'
+          else if (sensorType === 'RELAY' || sensorType === 'sensor1') fullType = 'Relay'
+          // If it's sensor1/sensor2/sensor3, we need to infer from ID or use a mapping
+          else if (sensorType.startsWith('sensor')) {
+            // Try to infer from ID: 3 is typically EC, 13 is Water Level, 1 is Relay
+            if (sensorId === '3' || sensorId === 3) fullType = 'EC Sensor'
+            else if (sensorId === '13' || sensorId === 13) fullType = 'Water Level'
+            else if (sensorId === '1' || sensorId === 1) fullType = 'Relay'
+          }
+          
+          return { type: fullType, id: sensorId }
+        }
+        
+        // Check if id is an object with ID and type properties (e.g., {id: {ID: '3', type: 'EC', status: 'online'}})
+        if (s.id && typeof s.id === 'object' && s.id.ID !== undefined && s.id.type) {
+          const sensorType = s.id.type
+          const sensorId = s.id.ID
+          
+          let fullType = sensorType
+          if (sensorType === 'EC') fullType = 'EC Sensor'
+          else if (sensorType === 'WL') fullType = 'Water Level'
+          else if (sensorType === 'RELAY') fullType = 'Relay'
+          
+          return { type: fullType, id: sensorId }
+        }
+        
+        // Fallback to original logic
+        const type = s.type || s.sensor_type || (s.id?.type) || String(s)
+        const id = s.ID || s.id?.ID || s.id || s.sensor_id || s
+        return { type, id }
+      }
+      
+      // If it's already an array/object, use it directly
+      if (Array.isArray(data.sensor)) {
+        sensors = data.sensor.map((s: any) => {
+          const { type, id } = extractSensorInfo(s)
+          return createSensorInfo(type, id)
+        })
+      } 
+      // If it's a JSON string, parse it
+      else if (typeof data.sensor === 'string') {
+        const parsed = JSON.parse(data.sensor)
+        if (Array.isArray(parsed)) {
+          sensors = parsed.map((s: any) => {
+            const { type, id } = extractSensorInfo(s)
+            return createSensorInfo(type, id)
+          })
+        } else if (typeof parsed === 'object') {
+          // If it's an object, convert to array
+          sensors = Object.entries(parsed).map(([key, value]: [string, any]) => {
+            const { type, id } = extractSensorInfo({ ...value, type: key })
+            return createSensorInfo(type, id)
+          })
+        }
+      }
+      // If it's an object, convert to array
+      else if (typeof data.sensor === 'object') {
+        sensors = Object.entries(data.sensor).map(([key, value]: [string, any]) => {
+          const { type, id } = extractSensorInfo({ ...value, type: key })
+          return createSensorInfo(type, id)
+        })
+      }
+
+      return sensors
+    } catch (parseError) {
+      console.error('❌ Error parsing sensor data:', parseError)
+      console.error('Raw sensor data:', data.sensor)
+      return null
+    }
+  } catch (err) {
+    console.error('❌ getDeviceSensors exception:', err)
+    return null
+  }
+}
+
+// New sensor_config table structure (device-based, per-sensor configs)
+export interface DeviceSensorConfig {
+  id?: number
+  device: string
+  sensor_id: string
+  min_thres: number | null
+  max_thres: number | null
   updated_at?: string
 }
 
-export async function fetchSensorConfig(): Promise<SensorConfig | null> {
-  const { data, error } = await supabase
-    .from('sensor_config')
-    .select('*')
-    .eq('id', 1)
-    .maybeSingle()
-
-  if (error) {
-    console.error('fetchSensorConfig error', error)
-    return null;
-  }
-  return data as SensorConfig | null;
-}
-
-export async function upsertSensorConfig(config: Omit<SensorConfig, 'updated_at'>): Promise<boolean> {
-  const { error } = await supabase
-    .from('sensor_config')
-    .upsert({ ...config, id: 1 }, { onConflict: 'id' })
-
-  if (error) {
-    console.error('upsertSensorConfig error', error);
-    return false;
-  }
-  return true;
-}
-
 /**
- * Save sensor reading to Supabase
- * Called whenever new MQTT data arrives
+ * Save EC sensor configuration to sensor_config table
  */
-export async function saveSensorReading(data: {
-  device_id: string
-  ec_val: number
-  watertemp: number
-  waterlevel: number
-}) {
+export async function saveECConfig(deviceName: string, min: number, max: number): Promise<{ success: boolean; error?: string }> {
   try {
-    const { data: result, error } = await supabase
-      .from('sensor_metrics')  // ✅ Changed from 'sensor_data' to 'sensor_metrics'
-      .insert([
-        {
-          device_id: data.device_id,
-          ec_val: data.ec_val,
-          watertemp: data.watertemp,
-          waterlevel: data.waterlevel,
-          updated_at: new Date().toISOString(),
-        },
-      ])
-      .select()
-
-    if (error) {
-      console.error('❌ Supabase insert error:', error)
-      return { success: false, error }
+    // Get device sensors to find EC sensor_id
+    const sensors = await getDeviceSensors(deviceName)
+    
+    if (!sensors || sensors.length === 0) {
+      const errorMsg = `No sensors found for device: ${deviceName}`
+      console.error('❌', errorMsg)
+      return { success: false, error: errorMsg }
     }
 
-    console.log('✅ Saved to Supabase:', result)
-    return { success: true, data: result }
-  } catch (err) {
-    console.error('❌ Supabase save exception:', err)
-    return { success: false, error: err }
+    // Find EC sensor
+    const ecSensor = sensors.find(s => s.sensor_id.startsWith('ec_'))
+    if (!ecSensor) {
+      const errorMsg = `EC sensor not found for device: ${deviceName}. Available sensors: ${sensors.map(s => s.sensor_id).join(', ')}`
+      console.error('❌', errorMsg)
+      return { success: false, error: errorMsg }
+    }
+
+    // Check if config already exists
+    const { data: existing, error: checkError } = await supabase
+      .from('sensor_config')
+      .select('id')
+      .eq('device', deviceName)
+      .eq('sensor_id', ecSensor.sensor_id)
+      .maybeSingle()
+
+    if (checkError) {
+      console.error('❌ Error checking existing config:', checkError)
+      return { success: false, error: `Check failed: ${checkError.message}` }
+    }
+
+    const configData = {
+      device: deviceName,
+      sensor_id: ecSensor.sensor_id,
+      min_thres: min,
+      max_thres: max,
+      updated_at: new Date().toISOString()
+    }
+
+    let error = null
+    if (existing) {
+      // Update existing record
+      const { error: updateError } = await supabase
+        .from('sensor_config')
+        .update(configData)
+        .eq('device', deviceName)
+        .eq('sensor_id', ecSensor.sensor_id)
+      error = updateError
+    } else {
+      // Insert new record
+      const { error: insertError } = await supabase
+        .from('sensor_config')
+        .insert(configData)
+      error = insertError
+    }
+
+    if (error) {
+      const errorMsg = `Database error: ${error.message || JSON.stringify(error)}`
+      console.error('❌ saveECConfig error:', error)
+      return { success: false, error: errorMsg }
+    }
+
+    return { success: true }
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ saveECConfig exception:', err)
+    return { success: false, error: errorMsg }
   }
 }
 
 /**
- * Fetch recent sensor readings from Supabase
+ * Fetch EC sensor configuration from sensor_config table
  */
-export async function fetchRecentReadings(limit: number = 50) {
+export async function getECConfig(deviceName: string): Promise<{ success: boolean; min?: number; max?: number; error?: string }> {
+  try {
+    // Get device sensors to find EC sensor_id
+    const sensors = await getDeviceSensors(deviceName)
+    
+    if (!sensors || sensors.length === 0) {
+      return { success: false, error: `No sensors found for device: ${deviceName}` }
+    }
+
+    // Find EC sensor
+    const ecSensor = sensors.find(s => s.sensor_id.startsWith('ec_'))
+    if (!ecSensor) {
+      return { success: false, error: `EC sensor not found for device: ${deviceName}` }
+    }
+
+    // Fetch config
+    const { data, error } = await supabase
+      .from('sensor_config')
+      .select('min_thres, max_thres')
+      .eq('device', deviceName)
+      .eq('sensor_id', ecSensor.sensor_id)
+      .maybeSingle()
+
+    if (error) {
+      console.error('❌ Error fetching EC config:', error)
+      return { success: false, error: error.message }
+    }
+
+    if (data) {
+      return { 
+        success: true, 
+        min: data.min_thres ?? undefined, 
+        max: data.max_thres ?? undefined 
+      }
+    }
+
+    return { success: true } // No config found, use defaults
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ getECConfig exception:', err)
+    return { success: false, error: errorMsg }
+  }
+}
+
+/**
+ * Save Water Level sensor configuration (tank max) to sensor_config table
+ */
+export async function saveWaterLevelConfig(deviceName: string, tankMax: number): Promise<{ success: boolean; error?: string }> {
+  try {
+    // Get device sensors to find Water Level sensor_id
+    const sensors = await getDeviceSensors(deviceName)
+    
+    if (!sensors || sensors.length === 0) {
+      const errorMsg = `No sensors found for device: ${deviceName}`
+      console.error('❌', errorMsg)
+      return { success: false, error: errorMsg }
+    }
+
+    // Find Water Level sensor
+    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
+    if (!wlSensor) {
+      const errorMsg = `Water Level sensor not found for device: ${deviceName}. Available sensors: ${sensors.map(s => s.sensor_id).join(', ')}`
+      console.error('❌', errorMsg)
+      return { success: false, error: errorMsg }
+    }
+
+    // Check if config already exists
+    const { data: existing, error: checkError } = await supabase
+      .from('sensor_config')
+      .select('id')
+      .eq('device', deviceName)
+      .eq('sensor_id', wlSensor.sensor_id)
+      .maybeSingle()
+
+    if (checkError) {
+      console.error('❌ Error checking existing config:', checkError)
+      return { success: false, error: `Check failed: ${checkError.message}` }
+    }
+
+    const configData = {
+      device: deviceName,
+      sensor_id: wlSensor.sensor_id,
+      min_thres: null,  // Water level doesn't use min_thres for tank max
+      max_thres: tankMax,
+      updated_at: new Date().toISOString()
+    }
+
+    let error = null
+    if (existing) {
+      // Update existing record
+      const { error: updateError } = await supabase
+        .from('sensor_config')
+        .update(configData)
+        .eq('device', deviceName)
+        .eq('sensor_id', wlSensor.sensor_id)
+      error = updateError
+    } else {
+      // Insert new record
+      const { error: insertError } = await supabase
+        .from('sensor_config')
+        .insert(configData)
+      error = insertError
+    }
+
+    if (error) {
+      const errorMsg = `Database error: ${error.message || JSON.stringify(error)}`
+      console.error('❌ saveWaterLevelConfig error:', error)
+      return { success: false, error: errorMsg }
+    }
+
+    return { success: true }
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ saveWaterLevelConfig exception:', err)
+    return { success: false, error: errorMsg }
+  }
+}
+
+/**
+ * Get user's location (city/state) from device_management table
+ * Gets location from the user's first device
+ */
+export async function getUserLocation(): Promise<{ success: boolean; city?: string; state?: string; error?: string }> {
+  try {
+    // Get current user
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    // Get user profile to find their devices
+    const profile = await getCurrentUserProfile();
+    const allowedDevices: string[] = profile?.device ?? [];
+
+    if (!allowedDevices || allowedDevices.length === 0) {
+      return { success: true }; // No devices, no location
+    }
+
+    // Get location from the first device
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('location')
+      .eq('device', allowedDevices[0])
+      .maybeSingle();
+
+    if (error) {
+      console.error('❌ Error fetching user location:', error);
+      return { success: false, error: error.message };
+    }
+
+    if (!data || !data.location) {
+      return { success: true }; // No location set
+    }
+
+    // Parse location - could be "City, State" format or JSON
+    let city = '';
+    let state = '';
+    
+    if (typeof data.location === 'string') {
+      // Try to parse as JSON first
+      try {
+        const parsed = JSON.parse(data.location);
+        if (typeof parsed === 'object') {
+          city = parsed.city || parsed.City || '';
+          state = parsed.state || parsed.State || '';
+        }
+      } catch {
+        // Not JSON, try "City, State" format
+        const parts = data.location.split(',').map(p => p.trim());
+        if (parts.length >= 1) city = parts[0];
+        if (parts.length >= 2) state = parts[1];
+      }
+    }
+
+    return { success: true, city, state };
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`;
+    console.error('❌ getUserLocation exception:', err);
+    return { success: false, error: errorMsg };
+  }
+}
+
+/**
+ * Save user's location (city/state) to device_management table
+ * Saves to all of the user's devices
+ */
+export async function saveUserLocation(city: string, state: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    // Get current user
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    // Get user profile to find their devices
+    const profile = await getCurrentUserProfile();
+    const allowedDevices: string[] = profile?.device ?? [];
+
+    if (!allowedDevices || allowedDevices.length === 0) {
+      return { success: false, error: 'No devices found. Please register a device first.' };
+    }
+
+    // Format location as "City, State"
+    const locationString = [city.trim(), state.trim()].filter(Boolean).join(', ') || null;
+
+    // Update location for all user's devices
+    const { error } = await supabase
+      .from('device_management')
+      .update({ location: locationString })
+      .in('device', allowedDevices);
+
+    if (error) {
+      console.error('❌ Error saving user location:', error);
+      return { success: false, error: error.message };
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`;
+    console.error('❌ saveUserLocation exception:', err);
+    return { success: false, error: errorMsg };
+  }
+}
+
+/**
+ * Get device auto_dosing and ec_target from device_management table
+ */
+export async function getDeviceAutoDosingConfig(deviceName: string): Promise<{ success: boolean; auto_dosing?: boolean; ec_target?: number; error?: string }> {
   try {
     const { data, error } = await supabase
-      .from('sensor_metrics')  // ✅ Changed from 'sensor_data' to 'sensor_metrics'
-      .select('*')
-      .order('updated_at', { ascending: false })
-      .limit(limit)
+      .from('device_management')
+      .select('auto_dosing, ec_target')
+      .eq('device', deviceName)
+      .maybeSingle()
 
     if (error) {
-      console.error('❌ Supabase fetch error:', error)
-      return { success: false, error }
+      console.error('❌ Error fetching device auto_dosing config:', error)
+      return { success: false, error: error.message }
     }
 
-    return { success: true, data }
-  } catch (err) {
-    console.error('❌ Supabase fetch exception:', err)
-    return { success: false, error: err }
+    if (data) {
+      return { 
+        success: true, 
+        auto_dosing: data.auto_dosing ?? false,
+        ec_target: data.ec_target ?? undefined
+      }
+    }
+
+    return { success: true } // No device found, use defaults
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ getDeviceAutoDosingConfig exception:', err)
+    return { success: false, error: errorMsg }
+  }
+}
+
+/**
+ * Save device auto_dosing and ec_target to device_management table
+ */
+export async function saveDeviceAutoDosingConfig(deviceName: string, auto_dosing: boolean, ec_target?: number): Promise<{ success: boolean; error?: string }> {
+  try {
+    const updateData: any = {
+      auto_dosing,
+      updated_at: new Date().toISOString()
+    }
+
+    if (ec_target !== undefined) {
+      updateData.ec_target = ec_target
+    }
+
+    const { error } = await supabase
+      .from('device_management')
+      .update(updateData)
+      .eq('device', deviceName)
+
+    if (error) {
+      console.error('❌ Error saving device auto_dosing config:', error)
+      return { success: false, error: error.message }
+    }
+
+    return { success: true }
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ saveDeviceAutoDosingConfig exception:', err)
+    return { success: false, error: errorMsg }
+  }
+}
+
+/**
+ * Fetch Water Level sensor configuration (tank max) from sensor_config table
+ */
+export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; error?: string }> {
+  try {
+    // Get device sensors to find Water Level sensor_id
+    const sensors = await getDeviceSensors(deviceName)
+    
+    if (!sensors || sensors.length === 0) {
+      return { success: false, error: `No sensors found for device: ${deviceName}` }
+    }
+
+    // Find Water Level sensor
+    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
+    if (!wlSensor) {
+      return { success: false, error: `Water Level sensor not found for device: ${deviceName}` }
+    }
+
+    // Fetch config
+    const { data, error } = await supabase
+      .from('sensor_config')
+      .select('max_thres')
+      .eq('device', deviceName)
+      .eq('sensor_id', wlSensor.sensor_id)
+      .maybeSingle()
+
+    if (error) {
+      console.error('❌ Error fetching Water Level config:', error)
+      return { success: false, error: error.message }
+    }
+
+    if (data) {
+      return { 
+        success: true, 
+        tankMax: data.max_thres ?? undefined
+      }
+    }
+
+    return { success: true } // No config found, use defaults
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ getWaterLevelConfig exception:', err)
+    return { success: false, error: errorMsg }
+  }
+}
+
+// History 24h data interface
+export interface History24hData {
+  device: string
+  sensor_id: string
+  value: number
+  linechart: any
+  local_ts: string
+}
+
+/**
+ * Fetch EC history data from history_24h table
+ * This calls a database RPC function that executes the complex timezone-aware query
+ * 
+ * Note: You need to create a database function named 'get_ec_history' in Supabase:
+ * 
+ * CREATE OR REPLACE FUNCTION get_ec_history(p_device text, p_sensor_id text)
+ * RETURNS TABLE (
+ *   device text,
+ *   sensor_id text,
+ *   value numeric,
+ *   linechart jsonb,
+ *   local_ts timestamp with time zone
+ * ) AS $$
+ * with t as (
+ *   select
+ *     (
+ *       date_trunc('minute', (now() at time zone 'Asia/Kuala_Lumpur'))
+ *       - make_interval(mins => (extract(minute from (now() at time zone 'Asia/Kuala_Lumpur'))::int % 30))
+ *     ) as last_slot_local
+ * )
+ * select
+ *   h.device,
+ *   h.sensor_id,
+ *   h.value,
+ *   h.linechart,
+ *   (h.updated_at at time zone 'Asia/Kuala_Lumpur') as local_ts
+ * from public.history_24h h, t
+ * where h.sensor_id like p_sensor_id
+ *   and h.device = p_device
+ *   and (h.updated_at at time zone 'Asia/Kuala_Lumpur')
+ *         between t.last_slot_local - interval '12 hours'
+ *             and t.last_slot_local
+ * order by local_ts;
+ * $$ LANGUAGE sql;
+ */
+export async function fetchECHistory(deviceName: string, sensorId: string = 'ec_03'): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
+  // Use direct query instead of RPC function (RPC function may not exist in database)
+  // This query fetches the last 12 hours of data for the specified device and sensor
+  return await fetchECHistoryFallback(deviceName, sensorId)
+}
+
+/**
+ * Fallback function to fetch EC history using simpler query builder
+ * This is used if the RPC function doesn't exist
+ */
+async function fetchECHistoryFallback(deviceName: string, sensorId: string): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
+  try {
+    const twelveHoursAgo = new Date()
+    twelveHoursAgo.setHours(twelveHoursAgo.getHours() - 12)
+    
+    const { data, error } = await supabase
+      .from('history_24h')
+      .select('device, sensor_id, value, linechart, updated_at')
+      .eq('device', deviceName)
+      .like('sensor_id', sensorId)
+      .gte('updated_at', twelveHoursAgo.toISOString())
+      .order('updated_at', { ascending: true })
+
+    if (error) {
+      console.error('❌ Error fetching EC history (fallback):', error)
+      return { success: false, error: error.message }
+    }
+
+    // Transform data to match expected format
+    const transformedData: History24hData[] = (data || []).map(item => ({
+      device: item.device,
+      sensor_id: item.sensor_id,
+      value: item.value,
+      linechart: item.linechart,
+      local_ts: item.updated_at
+    }))
+
+    return { success: true, data: transformedData }
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ fetchECHistoryFallback exception:', err)
+    return { success: false, error: errorMsg }
   }
 }
 
 // Schedule types and functions
 export interface RelaySchedule {
-  id: string
-  name: string
+  id: number
+  schedule_name: string
+  device: string | null
+  relay_id: string
   hour: number
   minute: number
-  ampm: string | null
-  relay: string
-  state: string
   duration: number
-  days: string[]
-  enabled: boolean
+  interval?: 'hourly' | 'daily' | null // Optional - can be removed from database
+  repeat?: number | null // Optional - can be removed from database
+  day?: string[] | null // Array of day codes: ['mon','tue',...]
+  status: boolean
   created_at?: string
   updated_at?: string
+}
+
+export interface NewRelaySchedule {
+  schedule_name: string
+  device?: string | null
+  relay_id: string
+  hour: number
+  minute: number
+  duration: number
+  interval?: 'hourly' | 'daily' | null // Optional - can be removed from database
+  repeat?: number | null // Optional - can be removed from database
+  day?: string[] // New day-of-week array (e.g. ['mon','tue'])
+  status?: boolean
 }
 
 /**
  * Fetch all relay schedules from Supabase
  */
-export async function fetchSchedules(): Promise<RelaySchedule[]> {
-  const { data, error } = await supabase
-    .from('relay_schedules')
+export async function fetchSchedules(deviceId?: string | null): Promise<RelaySchedule[]> {
+  let query = supabase
+    .from('relay_schedule')
     .select('*')
-    .order('created_at', { ascending: false })
+    .order('updated_at', { ascending: false });
+
+  if (deviceId) {
+    query = query.eq('device', deviceId);
+  }
+
+  const { data, error } = await query
 
   if (error) {
     console.error('❌ fetchSchedules error:', error)
@@ -152,12 +789,34 @@ export async function fetchSchedules(): Promise<RelaySchedule[]> {
 /**
  * Create a new relay schedule in Supabase
  */
-export async function createSchedule(schedule: Omit<RelaySchedule, 'id' | 'created_at' | 'updated_at'>): Promise<RelaySchedule | null> {
+export async function createSchedule(schedule: NewRelaySchedule): Promise<RelaySchedule | null> {
   console.log('🔵 createSchedule called with:', schedule);
   
+  // Build insert payload - include day if provided (database may need column update)
+  const insertData: any = {
+    schedule_name: schedule.schedule_name,
+    device: schedule.device ?? null,
+    relay_id: schedule.relay_id,
+    hour: schedule.hour,
+    minute: schedule.minute,
+    duration: schedule.duration,
+    status: schedule.status ?? true
+  };
+  
+  // Add optional fields only if provided
+  if (schedule.interval !== undefined) {
+    insertData.interval = schedule.interval;
+  }
+  if (schedule.repeat !== undefined) {
+    insertData.repeat = schedule.repeat;
+  }
+  if (schedule.day) {
+    insertData.day = schedule.day;
+  }
+  
   const { data, error } = await supabase
-    .from('relay_schedules')
-    .insert([schedule])
+    .from('relay_schedule')
+    .insert([insertData])
     .select()
     .single()
 
@@ -174,9 +833,9 @@ export async function createSchedule(schedule: Omit<RelaySchedule, 'id' | 'creat
 /**
  * Delete a relay schedule from Supabase
  */
-export async function deleteSchedule(id: string): Promise<boolean> {
+export async function deleteSchedule(id: number): Promise<boolean> {
   const { error } = await supabase
-    .from('relay_schedules')
+    .from('relay_schedule')
     .delete()
     .eq('id', id)
 
@@ -190,10 +849,10 @@ export async function deleteSchedule(id: string): Promise<boolean> {
 /**
  * Update a relay schedule's enabled status
  */
-export async function toggleScheduleEnabled(id: string, enabled: boolean): Promise<boolean> {
+export async function toggleScheduleEnabled(id: number, enabled: boolean): Promise<boolean> {
   const { error } = await supabase
-    .from('relay_schedules')
-    .update({ enabled, updated_at: new Date().toISOString() })
+    .from('relay_schedule')
+    .update({ status: enabled, updated_at: new Date().toISOString() })
     .eq('id', id)
 
   if (error) {
@@ -201,4 +860,678 @@ export async function toggleScheduleEnabled(id: string, enabled: boolean): Promi
     return false
   }
   return true
+}
+
+/**
+ * Update an existing relay schedule in Supabase
+ */
+export async function updateSchedule(id: number, schedule: Partial<NewRelaySchedule>): Promise<RelaySchedule | null> {
+  console.log('🔵 updateSchedule called with:', { id, schedule });
+  
+  // Build update payload
+  const updateData: any = {};
+  
+  if (schedule.schedule_name !== undefined) updateData.schedule_name = schedule.schedule_name;
+  if (schedule.device !== undefined) updateData.device = schedule.device;
+  if (schedule.relay_id !== undefined) updateData.relay_id = schedule.relay_id;
+  if (schedule.hour !== undefined) updateData.hour = schedule.hour;
+  if (schedule.minute !== undefined) updateData.minute = schedule.minute;
+  if (schedule.duration !== undefined) updateData.duration = schedule.duration;
+  if (schedule.interval !== undefined) updateData.interval = schedule.interval;
+  if (schedule.repeat !== undefined) updateData.repeat = schedule.repeat;
+  if (schedule.status !== undefined) updateData.status = schedule.status;
+  if (schedule.day !== undefined) updateData.day = schedule.day;
+  
+  updateData.updated_at = new Date().toISOString();
+  
+  const { data, error } = await supabase
+    .from('relay_schedule')
+    .update(updateData)
+    .eq('id', id)
+    .select()
+    .single()
+
+  if (error) {
+    console.error('❌ updateSchedule error:', error);
+    console.error('❌ Error details:', JSON.stringify(error, null, 2));
+    return null
+  }
+  
+  console.log('✅ updateSchedule success:', data);
+  return data as RelaySchedule
+}
+
+// =====================================================
+// USER PROFILES & ROLES
+// =====================================================
+
+export interface UserProfile {
+  id: string
+  full_name: string | null
+  role: 'admin' | 'user'
+  avatar_url: string | null
+  phone: string | null
+  email?: string
+  status?: 'active' | 'inactive' | 'suspended'
+  device?: string[] | null
+  state?: string | null
+  city?: string | null
+  created_at?: string
+  updated_at?: string
+  name?: string | null
+}
+
+/**
+ * Get current user profile with role
+ */
+export async function getCurrentUserProfile(): Promise<UserProfile | null> {
+  let user = null
+  const { data: currentUser, error: getUserError } = await supabase.auth.getUser()
+  if (!getUserError && currentUser?.user) {
+    user = currentUser.user
+  }
+
+  if (!user) {
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+    if (!sessionError && session?.user) {
+      user = session.user
+    }
+  }
+
+  if (!user) {
+    const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession()
+    if (refreshError) {
+      console.error('❌ getCurrentUserProfile refresh error:', refreshError)
+      return null
+    }
+    user = refreshData.session?.user ?? null
+  }
+
+  if (!user) return null
+
+const normalizeProfile = (record: any): UserProfile => ({
+  ...record,
+  id: record.user_id ?? record.id ?? user.id,
+  full_name: record.full_name ?? record.name ?? null,
+  email: record.email ?? user.email,
+})
+
+  // Add a timestamp to prevent caching issues
+  const queryByUserId = await supabase
+    .from('user_profiles')
+    .select('*')
+    .eq('user_id', user.id)
+    .maybeSingle()
+    // Force fresh data by adding a cache-busting header if needed
+
+  if (queryByUserId.error) {
+    console.error('❌ getCurrentUserProfile error:', queryByUserId.error)
+    return null
+  }
+
+  if (queryByUserId.data) {
+    return normalizeProfile(queryByUserId.data)
+  }
+
+  const queryByEmail = await supabase
+    .from('user_profiles')
+    .select('*')
+    .eq('email', user.email)
+    .maybeSingle()
+
+  if (queryByEmail.error) {
+    console.error('❌ getCurrentUserProfile email lookup error:', queryByEmail.error)
+    return null
+  }
+
+  if (queryByEmail.data) {
+    const profile = normalizeProfile(queryByEmail.data)
+
+    await supabase
+      .from('user_profiles')
+      .update({
+        user_id: user.id,
+        updated_at: new Date().toISOString()
+    })
+    .eq('email', user.email)
+
+    return profile
+  }
+
+  const defaultProfile = {
+    user_id: user.id,
+    email: user.email,
+    name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'User',
+    role: 'user',
+    device: [],
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  }
+
+  const { data: insertedProfile, error: insertError } = await supabase
+    .from('user_profiles')
+    .insert(defaultProfile)
+    .select('*')
+    .single()
+
+  if (insertError) {
+    console.error('❌ Failed to create profile:', insertError)
+    return null
+  }
+
+  return normalizeProfile(insertedProfile)
+}
+
+/**
+ * Get all user profiles (admin only)
+ */
+export async function getAllUserProfiles(): Promise<UserProfile[]> {
+  // Note: RPC function 'get_user_profiles_with_emails' doesn't exist in this database
+  // Using direct query instead. If the RPC is added later, it can be re-enabled.
+  
+  // Query user profiles directly
+  const { data: profiles, error } = await supabase
+    .from('user_profiles')
+    .select('*')
+    .order('created_at', { ascending: false })
+  
+  if (error) {
+    console.error('❌ getAllUserProfiles error:', error)
+    return []
+  }
+  
+  // Normalize: map user_id to id for consistency
+  return (profiles || []).map((record: any) => ({
+    ...record,
+    id: record.user_id ?? record.id,
+    full_name: record.full_name ?? record.name ?? null,
+  })) as UserProfile[]
+}
+
+/**
+ * Update user profile
+ */
+export async function updateUserProfile(userId: string, updates: Partial<UserProfile>): Promise<boolean> {
+  // Build payload with only fields that exist in the database
+  // Note: city and state may not exist in all database schemas
+  const payload: Record<string, any> = {
+    updated_at: new Date().toISOString()
+  }
+
+  // Handle full_name -> name mapping
+  if (typeof updates.full_name !== 'undefined') {
+    payload.name = updates.full_name
+  }
+
+  // Handle role update (column: role)
+  if (typeof updates.role !== 'undefined') {
+    payload.role = updates.role
+  }
+
+  // Handle phone update (column: phone) - may not exist in all schemas
+  if (typeof updates.phone !== 'undefined') {
+    payload.phone = updates.phone
+  }
+
+  // Only include city and state if they're provided (they may not exist in the table)
+  // We'll try to update them, but if they fail, we'll continue with other fields
+  if (typeof updates.city !== 'undefined') {
+    payload.city = updates.city
+  }
+  
+  if (typeof updates.state !== 'undefined') {
+    payload.state = updates.state
+  }
+
+  // Validate userId
+  if (!userId || userId === 'undefined' || userId === 'null') {
+    console.error('❌ updateUserProfile: Invalid userId:', userId)
+    return false
+  }
+
+  // Try updating by user_id first (most common case)
+  let { error, data } = await supabase
+    .from('user_profiles')
+    .update(payload)
+    .eq('user_id', userId)
+    .select()
+
+  // If that fails, check the error type
+  if (error) {
+    // Check if error is due to missing columns (city/state/phone)
+    // PGRST204 = column not found error code
+    const isColumnError = error.code === 'PGRST204' ||
+      error.message?.includes("Could not find the 'city' column") ||
+      error.message?.includes("Could not find the 'state' column") ||
+      error.message?.includes("Could not find the 'phone' column")
+    
+    if (isColumnError) {
+      // Remove potentially missing columns from payload and try again
+      const payloadWithoutMissingColumns = { ...payload }
+      delete payloadWithoutMissingColumns.city
+      delete payloadWithoutMissingColumns.state
+      delete payloadWithoutMissingColumns.phone
+      
+      // Retry with user_id
+      const { error: retryError, data: retryData } = await supabase
+        .from('user_profiles')
+        .update(payloadWithoutMissingColumns)
+        .eq('user_id', userId)
+        .select()
+      
+      if (retryError) {
+        console.error('❌ updateUserProfile error (retry failed):', retryError)
+        return false
+      } else {
+        console.log('✅ Profile updated successfully (by user_id, without missing columns):', retryData)
+      }
+    } else {
+      // Check if error is about invalid UUID or user not found
+      const isInvalidId = error.message?.includes('invalid input syntax for type uuid') ||
+                          error.message?.includes('does not exist')
+      
+      if (isInvalidId) {
+        console.error('❌ updateUserProfile error: Invalid userId or user not found:', error.message)
+        return false
+      }
+      
+      // For other errors, log and return false
+      console.error('❌ updateUserProfile error:', error)
+      return false
+    }
+  } else {
+    console.log('✅ Profile updated successfully (by user_id):', data)
+  }
+
+  return true
+}
+
+/**
+ * Create new user with authentication and profile
+ */
+export async function createNewUser(userData: {
+  full_name: string
+  email: string
+  password: string
+  role: 'admin' | 'user'
+  status: 'active' | 'inactive' | 'suspended'
+}): Promise<boolean> {
+  try {
+    // Create auth user
+    const { data: authData, error: authError } = await supabase.auth.signUp({
+      email: userData.email,
+      password: userData.password,
+      options: {
+        data: {
+          full_name: userData.full_name
+        }
+      }
+    })
+
+    if (authError || !authData.user) {
+      console.error('❌ createNewUser auth error:', authError)
+      return false
+    }
+
+    // Create user profile
+    const { error: profileError } = await supabase
+      .from('user_profiles')
+      .insert([{
+        id: authData.user.id,
+        full_name: userData.full_name,
+        name: userData.full_name,
+        role: userData.role,
+        status: userData.status,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      }])
+
+    if (profileError) {
+      console.error('❌ createNewUser profile error:', profileError)
+      return false
+    }
+
+    return true
+  } catch (error) {
+    console.error('❌ createNewUser exception:', error)
+    return false
+  }
+}
+
+/**
+ * Delete user (admin only)
+ * Deletes both the user profile and the authentication user
+ * Note: Requires database trigger or RPC function to delete auth user
+ */
+export async function deleteUser(userId: string): Promise<boolean> {
+  try {
+    // Delete from user_profiles table using user_id (not id)
+    // If you've set up the database trigger (recommended), 
+    // it will automatically delete the auth user
+    const { error: profileError } = await supabase
+      .from('user_profiles')
+      .delete()
+      .eq('user_id', userId)
+
+    if (profileError) {
+      console.error('❌ deleteUser profile error:', profileError)
+      return false
+    }
+
+    // Optional: Try to call RPC function as fallback
+    // This will fail silently if the function doesn't exist or trigger already handled it
+    try {
+      await supabase.rpc('delete_user_auth', { user_id: userId })
+    } catch (rpcError) {
+      // Ignore RPC errors if trigger is handling deletion
+      console.log('ℹ️ RPC delete_user_auth not available or trigger already handled deletion')
+    }
+
+    console.log('✅ User deleted successfully:', userId)
+    return true
+  } catch (error) {
+    console.error('❌ deleteUser exception:', error)
+    return false
+  }
+}
+
+/**
+ * Update user role (admin only)
+ */
+export async function updateUserRole(userId: string, role: 'admin' | 'user'): Promise<boolean> {
+  const { error } = await supabase
+    .from('user_profiles')
+    .update({ role, updated_at: new Date().toISOString() })
+    .eq('id', userId)
+
+  if (error) {
+    console.error('❌ updateUserRole error:', error)
+    return false
+  }
+  return true
+}
+
+// =====================================================
+// SENSOR MANAGEMENT (Dynamic Sensor Configuration)
+// =====================================================
+
+export interface DeviceSensor {
+  id: string
+  device_id: string
+  device_mac: string
+  device_name: string | null
+  sensor_name: string
+  sensor_type: string
+  modbus_id: number
+  modbus_function: number
+  register_start: number
+  register_count: number
+  location: string | null
+  status: 'active' | 'inactive' | 'maintenance' | 'deleted'
+  installation_date: string
+  last_reading_at: string | null
+  config_json: Record<string, any> | null
+  enabled: boolean
+  created_at: string
+  updated_at: string
+  created_by: string | null
+}
+
+export interface SensorFormData {
+  device_id: string
+  device_name?: string
+  sensor_name: string
+  sensor_type: string
+  modbus_id: number
+  modbus_function: number
+  register_start: number
+  register_count: number
+  location?: string
+  status?: 'active' | 'inactive' | 'maintenance' | 'deleted'
+  enabled?: boolean
+  config_json?: Record<string, any> | null
+}
+
+/**
+ * Get all sensors from sensor_management table
+ */
+export async function getAllSensors(): Promise<DeviceSensor[]> {
+  const { data, error } = await supabase
+    .from('sensor_management')
+    .select('*')
+    .order('device_id', { ascending: true })
+    .order('modbus_id', { ascending: true })
+
+  if (error) {
+    console.error('❌ getAllSensors error:', error)
+    return []
+  }
+  return data as DeviceSensor[]
+}
+
+/**
+ * Get sensors for a specific device
+ */
+export async function getSensorsByDevice(deviceId: string): Promise<DeviceSensor[]> {
+  const { data, error } = await supabase
+    .from('sensor_management')
+    .select('*')
+    .eq('device_id', deviceId)
+    .order('modbus_id', { ascending: true })
+
+  if (error) {
+    console.error('❌ getSensorsByDevice error:', error)
+    return []
+  }
+  return data as DeviceSensor[]
+}
+
+/**
+ * Get active sensors only
+ */
+export async function getActiveSensors(): Promise<DeviceSensor[]> {
+  const { data, error } = await supabase
+    .from('sensor_management')
+    .select('*')
+    .eq('status', 'active')
+    .order('device_id', { ascending: true })
+    .order('modbus_id', { ascending: true })
+
+  if (error) {
+    console.error('❌ getActiveSensors error:', error)
+    return []
+  }
+  return data as DeviceSensor[]
+}
+
+/**
+ * Get single sensor by ID
+ */
+export async function getSensorById(id: string): Promise<DeviceSensor | null> {
+  const { data, error } = await supabase
+    .from('sensor_management')
+    .select('*')
+    .eq('id', id)
+    .single()
+
+  if (error) {
+    console.error('❌ getSensorById error:', error)
+    return null
+  }
+  return data as DeviceSensor
+}
+
+/**
+ * Create new sensor
+ * Validates that modbus_id is unique per device
+ */
+export async function createSensor(sensor: SensorFormData): Promise<{ success: boolean; data?: DeviceSensor; error?: string }> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser()
+
+    const { data, error } = await supabase
+      .from('sensor_management')
+      .insert([{
+        ...sensor,
+        created_by: user?.id,
+        installation_date: new Date().toISOString()
+      }])
+      .select()
+      .single()
+
+    if (error) {
+      console.error('❌ createSensor error:', error)
+      
+      // Handle unique constraint violation
+      if (error.code === '23505') {
+        return { 
+          success: false, 
+          error: `A sensor with Modbus ID ${sensor.modbus_id} already exists on device ${sensor.device_id}` 
+        }
+      }
+      
+      return { success: false, error: error.message }
+    }
+
+    console.log('✅ Sensor created:', data)
+    return { success: true, data: data as DeviceSensor }
+  } catch (err) {
+    console.error('❌ createSensor exception:', err)
+    return { success: false, error: 'Failed to create sensor' }
+  }
+}
+
+/**
+ * Update existing sensor
+ */
+export async function updateSensor(id: string, updates: Partial<SensorFormData>): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { error } = await supabase
+      .from('sensor_management')
+      .update({
+        ...updates,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', id)
+
+    if (error) {
+      console.error('❌ updateSensor error:', error)
+      
+      // Handle unique constraint violation
+      if (error.code === '23505') {
+        return { 
+          success: false, 
+          error: `A sensor with Modbus ID ${updates.modbus_id} already exists on this device` 
+        }
+      }
+      
+      return { success: false, error: error.message }
+    }
+
+    console.log('✅ Sensor updated:', id)
+    return { success: true }
+  } catch (err) {
+    console.error('❌ updateSensor exception:', err)
+    return { success: false, error: 'Failed to update sensor' }
+  }
+}
+
+/**
+ * Delete sensor (hard delete)
+ * For soft delete, use updateSensor with status: 'deleted'
+ */
+export async function deleteSensor(id: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { error } = await supabase
+      .from('sensor_management')
+      .delete()
+      .eq('id', id)
+
+    if (error) {
+      console.error('❌ deleteSensor error:', error)
+      return { success: false, error: error.message }
+    }
+
+    console.log('✅ Sensor deleted:', id)
+    return { success: true }
+  } catch (err) {
+    console.error('❌ deleteSensor exception:', err)
+    return { success: false, error: 'Failed to delete sensor' }
+  }
+}
+
+// NOTE: getDeviceSensorConfig removed - RPC function 'get_device_config' not found/used
+
+/**
+ * Update sensor last reading timestamp
+ * Called when ESP32 successfully reads a sensor
+ */
+export async function updateSensorLastReading(deviceId: string, modbusId: number): Promise<void> {
+  try {
+    await supabase
+      .rpc('update_sensor_last_reading', { 
+        p_device_id: deviceId, 
+        p_modbus_id: modbusId 
+      })
+  } catch (error) {
+    console.error('❌ updateSensorLastReading error:', error)
+  }
+}
+
+/**
+ * Get unique device IDs from sensors
+ */
+export async function getUniqueDeviceIds(): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('sensor_management')
+    .select('device_id')
+    .order('device_id')
+
+  if (error) {
+    console.error('❌ getUniqueDeviceIds error:', error)
+    return []
+  }
+
+  // Get unique device IDs
+  const uniqueIds = [...new Set(data.map(item => item.device_id))]
+  return uniqueIds
+}
+
+/**
+ * Get unique locations from sensors
+ */
+export async function getUniqueLocations(): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('sensor_management')
+    .select('location')
+    .not('location', 'is', null)
+    .order('location')
+
+  if (error) {
+    console.error('❌ getUniqueLocations error:', error)
+    return []
+  }
+
+  // Get unique locations, filter out nulls
+  const uniqueLocations = [...new Set(data.map(item => item.location).filter(Boolean) as string[])]
+  return uniqueLocations
+}
+
+/**
+ * Get unique sensor types
+ */
+export async function getUniqueSensorTypes(): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('sensor_management')
+    .select('sensor_type')
+    .order('sensor_type')
+
+  if (error) {
+    console.error('❌ getUniqueSensorTypes error:', error)
+    return []
+  }
+
+  // Get unique sensor types
+  const uniqueTypes = [...new Set(data.map(item => item.sensor_type))]
+  return uniqueTypes
 }

@@ -40,12 +40,18 @@ const Signup: React.FC = () => {
     setIsLoading(true);
 
     try {
+      // Build redirect URL with base path for production
+      const basePath = import.meta.env.PROD ? '/am100' : '';
+      const redirectTo = `${window.location.origin}${basePath}/login`;
+      
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
+          emailRedirectTo: redirectTo,
           data: {
-            name: name,
+            full_name: name,
+            role: 'user' // Default role is user
           }
         }
       });
@@ -56,13 +62,140 @@ const Signup: React.FC = () => {
           description: error.message,
           variant: "destructive"
         });
-      } else {
-        toast({
-          title: "Account Created!",
-          description: "Please check your email to verify your account",
-        });
-        navigate('/login');
+        return;
       }
+
+      const userId = data.user?.id;
+      if (userId) {
+        // Build profile data with only fields that exist in the database
+        // Note: created_at and updated_at may be auto-generated, so we'll try without them first
+        const profileData: any = {
+          user_id: userId,
+          name,
+          role: 'user'
+        };
+
+        // Only include email if the column exists (it might not in all schemas)
+        // Try with email first, will retry without if it fails
+        if (email) {
+          profileData.email = email;
+        }
+
+        // Try to insert profile - use insert first, if conflict then update
+        let { error: profileError } = await supabase
+          .from('user_profiles')
+          .insert([profileData]);
+
+        // If insert fails due to conflict (user already exists), try update instead
+        if (profileError) {
+          const isConflictError = profileError.code === '23505' || // PostgreSQL unique violation
+            profileError.code === 'PGRST116' || // PostgREST conflict
+            profileError.message?.includes('duplicate') ||
+            profileError.message?.includes('already exists') ||
+            profileError.message?.includes('unique constraint') ||
+            profileError.message?.includes('conflict');
+
+          if (isConflictError) {
+            // User profile already exists, try to update it
+            const updateData: any = {
+              name,
+              role: 'user'
+            };
+            if (email) {
+              updateData.email = email;
+            }
+            
+            const { error: updateError } = await supabase
+              .from('user_profiles')
+              .update(updateData)
+              .eq('user_id', userId);
+
+            if (updateError) {
+              console.error('Profile update error:', updateError);
+              // If update also fails, it might be a column issue
+              const isColumnError = updateError.code === 'PGRST204' ||
+                updateError.message?.includes("Could not find the") ||
+                updateError.message?.includes("column") ||
+                updateError.message?.includes("does not exist");
+
+              if (isColumnError) {
+                // Retry update without potentially missing columns
+                const { error: retryError } = await supabase
+                  .from('user_profiles')
+                  .update({
+                    name,
+                    role: 'user'
+                  })
+                  .eq('user_id', userId);
+
+                if (retryError) {
+                  console.error('Profile creation error (retry failed):', retryError);
+                  toast({
+                    title: "Profile Setup Failed",
+                    description: "We created your account, but couldn't save your profile details.",
+                    variant: "destructive"
+                  });
+                  return;
+                }
+              } else {
+                console.error('Profile update error:', updateError);
+                toast({
+                  title: "Profile Setup Failed",
+                  description: "We created your account, but couldn't save your profile details.",
+                  variant: "destructive"
+                });
+                return;
+              }
+            }
+          }
+        } else {
+          // Check if it's a column error
+          const isColumnError = profileError.code === 'PGRST204' ||
+            profileError.message?.includes("Could not find the") ||
+            profileError.message?.includes("column") ||
+            profileError.message?.includes("does not exist");
+
+          if (isColumnError) {
+            // Remove potentially missing columns and retry
+            const retryData: any = {
+              user_id: userId,
+              name,
+              role: 'user'
+            };
+
+            const { error: retryError } = await supabase
+              .from('user_profiles')
+              .insert([retryData]);
+
+            if (retryError) {
+              console.error('Profile creation error (retry failed):', retryError);
+              toast({
+                title: "Profile Setup Failed",
+                description: "We created your account, but couldn't save your profile details.",
+                variant: "destructive"
+              });
+              return;
+            }
+          } else {
+            console.error('Profile creation error:', profileError);
+            toast({
+              title: "Profile Setup Failed",
+              description: "We created your account, but couldn't save your profile details.",
+              variant: "destructive"
+            });
+            return;
+          }
+        }
+      }
+
+      toast({
+        title: "Account Created! 🎉",
+        description: "Welcome! Let's set up your first device.",
+      });
+      // Navigate to device registration after successful signup
+      setTimeout(() => {
+        navigate('/device-registration');
+      }, 1500);
     } catch (error) {
       toast({
         title: "Error",

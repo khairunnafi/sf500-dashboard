@@ -33,9 +33,9 @@ class ErrorBoundary extends Component<Props, State> {
           justifyContent: 'center',
           height: '100vh',
           padding: '20px',
-          fontFamily: 'Roboto, sans-serif',
-          backgroundColor: '#F5F0E1',
-          color: '#A89F91'
+          fontFamily: "'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          backgroundColor: 'hsl(var(--background))',
+          color: 'hsl(var(--foreground))'
         }}>
           <div style={{
             maxWidth: '500px',
@@ -45,19 +45,19 @@ class ErrorBoundary extends Component<Props, State> {
             borderRadius: '12px',
             boxShadow: '0 4px 12px rgba(0,0,0,0.1)'
           }}>
-            <h1 style={{ color: '#88B04B', marginBottom: '20px', fontSize: '24px' }}>
-              🌱 GreenGrow Farm Monitor
+            <h1 style={{ color: 'hsl(var(--primary))', marginBottom: '20px', fontSize: '24px' }}>
+              RIOT Monitoring System
             </h1>
-            <h2 style={{ color: '#A89F91', marginBottom: '15px', fontSize: '18px' }}>
+            <h2 style={{ color: 'hsl(var(--foreground))', marginBottom: '15px', fontSize: '18px' }}>
               Something went wrong
             </h2>
-            <p style={{ marginBottom: '20px', color: '#666' }}>
+            <p style={{ marginBottom: '20px', color: 'hsl(var(--muted-foreground))' }}>
               {this.state.error?.message || 'An unexpected error occurred'}
             </p>
             <button
               onClick={() => window.location.reload()}
               style={{
-                backgroundColor: '#88B04B',
+                backgroundColor: 'hsl(var(--primary))',
                 color: 'white',
                 border: 'none',
                 padding: '12px 24px',

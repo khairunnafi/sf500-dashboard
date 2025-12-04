@@ -34,7 +34,8 @@ const Login: React.FC = () => {
           title: "Welcome Back!",
           description: "Successfully logged in",
         });
-        navigate('/dashboard');
+        // Use replace to avoid back button issues
+        navigate('/dashboard', { replace: true });
       }
     } catch (error) {
       toast({

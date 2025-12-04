@@ -1,35 +1,62 @@
-import React, { useState, useEffect } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Calendar, Clock, Trash2, Power } from 'lucide-react';
+import { Calendar } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { Checkbox } from '@/components/ui/checkbox';
-import { fetchSchedules, createSchedule, deleteSchedule } from '@/lib/supabase';
+import { logActivity } from '@/components/ActivityCard';
+import { fetchSchedules, createSchedule, updateSchedule, RelaySchedule } from '@/lib/supabase';
 
 interface Schedule {
-  id: string;
+  id: number;
   name: string;
   hour: string;
   minute: string;
-  ampm: string;
   relay: string;
   state: 'on' | 'off';
-  duration: number; // seconds (only for ON schedules)
-  days: string[];
+  duration: number;
   enabled: boolean;
+  interval?: 'hourly' | 'daily';
+  repeat?: number;
 }
 
 interface ScheduleManagerProps {
   onScheduleExecute?: (relay: string, state: boolean, duration?: number) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onScheduleCreated?: () => void;
+  deviceId?: string | null;
+  scheduleToEdit?: RelaySchedule | null;
 }
 
-const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) => {
-  const [isOpen, setIsOpen] = useState(false);
+const ScheduleManager: React.FC<ScheduleManagerProps> = ({
+  onScheduleExecute,
+  open: controlledOpen,
+  onOpenChange,
+  onScheduleCreated,
+  deviceId,
+  scheduleToEdit,
+}) => {
+  const normalizeRelayId = (relayId: string) => {
+    const match = relayId?.match(/\d+/);
+    if (match) {
+      const numeric = parseInt(match[0], 10);
+      return `relay${numeric}`;
+    }
+    return relayId;
+  };
+
+  const formatRelayIdForSave = (relayValue: string) => {
+    const match = relayValue.match(/\d+/);
+    const numeric = match ? parseInt(match[0], 10) : 1;
+    return `relay${numeric.toString().padStart(2, '0')}`;
+  };
+
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setIsOpen = onOpenChange || setInternalOpen;
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const { toast } = useToast();
 
@@ -37,36 +64,112 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) 
   const [scheduleName, setScheduleName] = useState('');
   const [hour, setHour] = useState('08');
   const [minute, setMinute] = useState('00');
-  const [ampm, setAmpm] = useState('AM');
   const [selectedRelay, setSelectedRelay] = useState('relay1');
-  const [state, setState] = useState<'on' | 'off'>('on');
   const [duration, setDuration] = useState(20);
-  const [selectedDays, setSelectedDays] = useState<string[]>(['monday', 'tuesday', 'wednesday', 'thursday', 'friday']);
+  const [day, setDay] = useState<'Daily' | 'Weekdays' | 'Weekends' | 'Custom'>('Daily');
+  const [customDays, setCustomDays] = useState<string[]>([]); // Used when day === 'Custom'
 
-  const daysOfWeek = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  // Load relay names from localStorage (same as manual control card)
+  const [relayNames, setRelayNames] = useState<{ [key: string]: string }>(() => {
+    const saved = localStorage.getItem('relayNames');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch {
+        return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+      }
+    }
+    return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+  });
+
+  // Update relay names when localStorage changes or dialog opens
+  useEffect(() => {
+    const updateRelayNames = () => {
+      const saved = localStorage.getItem('relayNames');
+      if (saved) {
+        try {
+          setRelayNames(JSON.parse(saved));
+        } catch {
+          // Ignore parse errors
+        }
+      }
+    };
+    
+    // Check on mount
+    updateRelayNames();
+    
+    // Check when dialog opens
+    if (isOpen) {
+      updateRelayNames();
+    }
+    
+    // Listen for storage events (cross-tab updates)
+    window.addEventListener('storage', updateRelayNames);
+    return () => window.removeEventListener('storage', updateRelayNames);
+  }, [isOpen]);
 
   // Load schedules from Supabase
-  useEffect(() => {
-    loadSchedules();
-  }, []);
-
-  const loadSchedules = async () => {
+  const loadSchedules = useCallback(async (targetDevice?: string | null) => {
     console.log('📅 Loading schedules from Supabase...');
-    const data = await fetchSchedules();
+    const data = await fetchSchedules(targetDevice);
     console.log('📅 Loaded schedules:', data);
     setSchedules(data.map(s => ({
       id: s.id,
-      name: s.name,
+      name: s.schedule_name,
       hour: s.hour.toString().padStart(2, '0'),
       minute: s.minute.toString().padStart(2, '0'),
-      ampm: s.ampm || 'AM',
-      relay: s.relay,
-      state: s.state as 'on' | 'off',
+      relay: normalizeRelayId(s.relay_id),
+      state: s.status ? 'on' : 'off',
       duration: s.duration,
-      days: s.days,
-      enabled: s.enabled
+      enabled: s.status,
+      interval: (s.interval === 'hourly' || s.interval === 'daily') ? s.interval : undefined,
+      repeat: typeof s.repeat === 'number' ? s.repeat : undefined
     })));
-  };
+  }, []);
+
+  useEffect(() => {
+    loadSchedules(deviceId);
+  }, [deviceId, loadSchedules]);
+
+  // Populate form when editing a schedule
+  useEffect(() => {
+    if (scheduleToEdit && isOpen) {
+      setScheduleName(scheduleToEdit.schedule_name || '');
+      setHour(scheduleToEdit.hour?.toString().padStart(2, '0') || '08');
+      setMinute(scheduleToEdit.minute?.toString().padStart(2, '0') || '00');
+      setSelectedRelay(normalizeRelayId(scheduleToEdit.relay_id || 'relay1'));
+      setDuration(scheduleToEdit.duration || 20);
+      
+      // Determine day selection from day array
+      const dayArray = scheduleToEdit.day || [];
+      const FULL_WEEK = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+      const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
+      const WEEKENDS = ['sat', 'sun'];
+      
+      if (dayArray.length === 7 && FULL_WEEK.every(d => dayArray.includes(d))) {
+        setDay('Daily');
+        setCustomDays([]);
+      } else if (dayArray.length === 5 && WEEKDAYS.every(d => dayArray.includes(d))) {
+        setDay('Weekdays');
+        setCustomDays([]);
+      } else if (dayArray.length === 2 && WEEKENDS.every(d => dayArray.includes(d))) {
+        setDay('Weekends');
+        setCustomDays([]);
+      } else {
+        setDay('Custom');
+        setCustomDays(dayArray.filter(d => FULL_WEEK.includes(d)));
+      }
+    } else if (!scheduleToEdit && isOpen) {
+      // Reset form when creating new schedule
+      setScheduleName('');
+      setHour('08');
+      setMinute('00');
+      setSelectedRelay('relay1');
+      setDuration(20);
+      setDay('Daily');
+      setCustomDays([]);
+    }
+  }, [scheduleToEdit, isOpen]);
 
   // Check schedules every second
   useEffect(() => {
@@ -79,23 +182,14 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) 
 
   const checkSchedules = () => {
     const now = new Date();
-    const currentDay = now.toLocaleDateString('en-US', { weekday: 'long' }).toLowerCase();
     const currentHour = now.getHours();
     const currentMinute = now.getMinutes();
     const currentSecond = now.getSeconds();
 
     schedules.forEach(schedule => {
       if (!schedule.enabled) return;
-      if (!schedule.days.includes(currentDay)) return;
 
-      // Convert schedule time to 24-hour format
       let scheduleHour = parseInt(schedule.hour);
-      if (schedule.ampm === 'PM' && scheduleHour !== 12) {
-        scheduleHour += 12;
-      } else if (schedule.ampm === 'AM' && scheduleHour === 12) {
-        scheduleHour = 0;
-      }
-
       const scheduleMinute = parseInt(schedule.minute);
 
       // Check if it's time to execute (within the same second)
@@ -114,6 +208,13 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) 
     toast({
       title: "Schedule Triggered",
       description: `${schedule.name} - ${schedule.relay.toUpperCase()} turning ${schedule.state.toUpperCase()}`,
+    });
+    
+    // Log activity
+    logActivity('schedule_run', `Schedule "${schedule.name}" executed - ${schedule.relay} ${schedule.state}`, {
+      scheduleName: schedule.name,
+      relay: schedule.relay,
+      state: schedule.state
     });
 
     if (onScheduleExecute) {
@@ -134,150 +235,200 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) 
   };
 
   const handleSaveSchedule = async () => {
-    if (!scheduleName.trim()) {
+    // Validate required fields
+    if (!duration || duration <= 0) {
       toast({
-        title: "Name Required",
-        description: "Please enter a schedule name",
+        title: "Duration Required",
+        description: "Please enter a valid duration (greater than 0)",
         variant: "destructive"
       });
       return;
     }
 
-    if (selectedDays.length === 0) {
+    if (!day) {
       toast({
-        title: "Days Required",
-        description: "Please select at least one day",
+        title: "Day Required",
+        description: "Please select a day option",
         variant: "destructive"
       });
       return;
     }
 
-    console.log('💾 Saving schedule to Supabase...');
+    // Map selected day option to actual day-of-week array
+    const FULL_WEEK = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
+    const WEEKENDS = ['sat', 'sun'];
+
+    let dayArray: string[] = [];
+
+    if (day === 'Daily') {
+      dayArray = FULL_WEEK;
+    } else if (day === 'Weekdays') {
+      dayArray = WEEKDAYS;
+    } else if (day === 'Weekends') {
+      dayArray = WEEKENDS;
+    } else if (day === 'Custom') {
+      if (customDays.length === 0) {
+        toast({
+          title: "Day Required",
+          description: "For Custom day, please select at least one day.",
+          variant: "destructive"
+        });
+        return;
+      }
+      // Ensure custom days are in the correct order
+      dayArray = FULL_WEEK.filter(d => customDays.includes(d));
+    }
+
+    // Auto-generate schedule name if empty (only for new schedules)
+    let finalScheduleName = scheduleName.trim();
+    if (!finalScheduleName && !scheduleToEdit) {
+      // Find the highest schedule number and increment
+      const scheduleNumbers = schedules
+        .map(s => {
+          const match = s.name.match(/^Schedule_(\d+)$/);
+          return match ? parseInt(match[1]) : 0;
+        })
+        .filter(n => n > 0);
+      
+      const nextNumber = scheduleNumbers.length > 0 
+        ? Math.max(...scheduleNumbers) + 1 
+        : 1;
+      
+      finalScheduleName = `Schedule_${nextNumber.toString().padStart(2, '0')}`;
+    }
+
+    const resolvedDeviceId = deviceId ?? localStorage.getItem('selectedDeviceName') ?? 'am100_9ad3ec';
+
+    if (!resolvedDeviceId) {
+      toast({
+        title: 'No device',
+        description: 'Please select or register a device before creating schedules.',
+        variant: 'destructive'
+      });
+      return;
+    }
+
+    // Map day selection to day array
+    // Day array is stored in the new "day" column (dow[])
     const scheduleData = {
-      name: scheduleName,
+      schedule_name: finalScheduleName || scheduleToEdit?.schedule_name || 'Untitled Schedule',
+      device: resolvedDeviceId,
       hour: parseInt(hour),
       minute: parseInt(minute),
-      ampm,
-      relay: selectedRelay,
-      state,
-      duration: state === 'on' ? duration : 0,
-      days: selectedDays,
-      enabled: true
+      relay_id: formatRelayIdForSave(selectedRelay),
+      duration: duration,
+      day: dayArray, // Store the actual days selected
+      status: scheduleToEdit?.status ?? true,
     };
     console.log('💾 Schedule data:', scheduleData);
 
-    // Save to Supabase
-    const newSchedule = await createSchedule(scheduleData);
-    console.log('💾 Create schedule result:', newSchedule);
+    // Update or create schedule
+    let result;
+    if (scheduleToEdit) {
+      console.log('💾 Updating schedule...');
+      result = await updateSchedule(scheduleToEdit.id, scheduleData);
+      console.log('💾 Update schedule result:', result);
+    } else {
+      console.log('💾 Creating schedule...');
+      result = await createSchedule(scheduleData);
+      console.log('💾 Create schedule result:', result);
+    }
 
-    if (newSchedule) {
+    if (result) {
       toast({
-        title: "Schedule Created",
-        description: `${scheduleName} will run at ${hour}:${minute} ${ampm}`,
+        title: scheduleToEdit ? "Schedule Updated" : "Schedule Created",
+        description: `${finalScheduleName || scheduleToEdit?.schedule_name} will run at ${hour}:${minute}`,
       });
+      
+      // Log activity
+      if (scheduleToEdit) {
+        logActivity('schedule_edit', `Schedule "${finalScheduleName || scheduleToEdit.schedule_name}" updated for ${hour}:${minute}`, {
+          scheduleName: finalScheduleName || scheduleToEdit.schedule_name,
+          hour,
+          minute,
+          relay: selectedRelay
+        });
+      } else {
+        logActivity('schedule_add', `Schedule "${finalScheduleName}" created for ${hour}:${minute}`, {
+          scheduleName: finalScheduleName,
+          hour,
+          minute,
+          relay: selectedRelay
+        });
+      }
 
       // Reload schedules from database
-      await loadSchedules();
+      await loadSchedules(deviceId);
+      onScheduleCreated?.();
 
       // Reset form
       setScheduleName('');
       setHour('08');
       setMinute('00');
-      setAmpm('AM');
       setSelectedRelay('relay1');
-      setState('on');
       setDuration(20);
-      setSelectedDays(['monday', 'tuesday', 'wednesday', 'thursday', 'friday']);
+      setDay('Daily');
+      setCustomDays([]);
+
+      // Close dialog
+      setIsOpen(false);
     } else {
       toast({
         title: "Error",
-        description: "Failed to create schedule. Check browser console for details.",
+        description: `Failed to ${scheduleToEdit ? 'update' : 'create'} schedule. Check browser console for details.`,
         variant: "destructive"
       });
     }
   };
 
-  const handleDeleteSchedule = async (id: string) => {
-    const success = await deleteSchedule(id);
-    
-    if (success) {
-      toast({
-        title: "Schedule Deleted",
-        description: "Schedule removed successfully",
-      });
-      // Reload schedules from database
-      await loadSchedules();
-    } else {
-      toast({
-        title: "Error",
-        description: "Failed to delete schedule",
-        variant: "destructive"
-      });
-    }
-  };
-
-  const toggleDaySelection = (day: string) => {
-    if (selectedDays.includes(day)) {
-      setSelectedDays(selectedDays.filter(d => d !== day));
-    } else {
-      setSelectedDays([...selectedDays, day]);
-    }
-  };
-
-  const getRelayLabel = (relay: string) => {
-    return relay.replace('relay', 'Relay ');
-  };
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <DialogTrigger asChild>
-        <Button
-          variant="outline"
-          size="lg"
-          className="bg-white backdrop-blur-sm border-slate-200 
-            shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-105 hover:bg-white 
-            hover:border-purple-300 px-6 py-3 text-base font-semibold text-slate-700"
-        >
-          <Calendar className="h-5 w-5 mr-3" />
-          Schedule
-        </Button>
-      </DialogTrigger>
+      {controlledOpen === undefined && (
+        <DialogTrigger asChild>
+          <button className="w-full text-left p-3 rounded-lg hover:bg-teal-50 transition-colors flex items-center">
+            <Calendar className="h-5 w-5 mr-3 text-slate-600" />
+            <span className="font-medium text-slate-700">Schedule</span>
+          </button>
+        </DialogTrigger>
+      )}
 
-      <DialogContent className="sm:max-w-4xl bg-white rounded-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-            <Calendar className="h-6 w-6 text-purple-600" />
-            Schedule
-          </DialogTitle>
-        </DialogHeader>
+      <DialogContent
+        className="sm:max-w-4xl bg-white rounded-2xl max-h-[90vh] overflow-y-auto font-sans [&_button[aria-label='Close']]:hidden"
+        style={{ fontFamily: "'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" }}
+      >
 
-        {/* Create New Schedule Form */}
-        <div className="space-y-4 p-4 bg-purple-50 rounded-xl border border-purple-200">
-          <h3 className="font-bold text-lg text-purple-800">Create New Schedule</h3>
+        {/* Create/Edit Schedule Form */}
+        <div className="space-y-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
+          <h3 className="font-bold text-lg text-slate-800">
+            {scheduleToEdit ? 'Edit Schedule' : 'Create New Schedule'}
+          </h3>
 
           {/* Schedule Name */}
           <div>
-            <Label htmlFor="schedule-name">Schedule Name *</Label>
+            <Label htmlFor="schedule-name">Schedule Name</Label>
             <Input
               id="schedule-name"
-              placeholder="Morning Schedule"
+              type="text"
               value={scheduleName}
               onChange={(e) => setScheduleName(e.target.value)}
-              className="mt-1"
+              className="mt-1 bg-white"
+              placeholder="Schedule_01"
             />
           </div>
 
           {/* Time Selection */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <Label htmlFor="hour">Hour *</Label>
               <Select value={hour} onValueChange={setHour}>
-                <SelectTrigger id="hour" className="mt-1">
+                <SelectTrigger id="hour" className="mt-1 bg-white">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {Array.from({ length: 12 }, (_, i) => {
-                    const h = (i + 1).toString().padStart(2, '0');
+                  {Array.from({ length: 24 }, (_, i) => {
+                    const h = i.toString().padStart(2, '0');
                     return <SelectItem key={h} value={h}>{h}</SelectItem>;
                   })}
                 </SelectContent>
@@ -287,7 +438,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) 
             <div>
               <Label htmlFor="minute">Minute *</Label>
               <Select value={minute} onValueChange={setMinute}>
-                <SelectTrigger id="minute" className="mt-1">
+                <SelectTrigger id="minute" className="mt-1 bg-white">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -298,56 +449,27 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) 
                 </SelectContent>
               </Select>
             </div>
-
-            <div>
-              <Label htmlFor="ampm">AM/PM *</Label>
-              <Select value={ampm} onValueChange={setAmpm}>
-                <SelectTrigger id="ampm" className="mt-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="AM">AM</SelectItem>
-                  <SelectItem value="PM">PM</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
           </div>
 
-          {/* Relay & State Selection */}
+          {/* Relay & Duration Selection */}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label htmlFor="relay">Relay *</Label>
               <Select value={selectedRelay} onValueChange={setSelectedRelay}>
-                <SelectTrigger id="relay" className="mt-1">
+                <SelectTrigger id="relay" className="mt-1 bg-white">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="relay1">Relay 1</SelectItem>
-                  <SelectItem value="relay2">Relay 2</SelectItem>
-                  <SelectItem value="relay3">Relay 3</SelectItem>
-                  <SelectItem value="relay4">Relay 4</SelectItem>
+                  <SelectItem value="relay1">{relayNames['1'] || 'Relay 1'}</SelectItem>
+                  <SelectItem value="relay2">{relayNames['2'] || 'Relay 2'}</SelectItem>
+                  <SelectItem value="relay3">{relayNames['3'] || 'Relay 3'}</SelectItem>
+                  <SelectItem value="relay4">{relayNames['4'] || 'Relay 4'}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div>
-              <Label htmlFor="state">State *</Label>
-              <Select value={state} onValueChange={(v) => setState(v as 'on' | 'off')}>
-                <SelectTrigger id="state" className="mt-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="on">On</SelectItem>
-                  <SelectItem value="off">Off</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* Duration (only for ON state) */}
-          {state === 'on' && (
-            <div>
-              <Label htmlFor="duration">Duration (seconds) - Auto Turn Off After</Label>
+              <Label htmlFor="duration">Duration (seconds) *</Label>
               <Input
                 id="duration"
                 type="number"
@@ -355,95 +477,88 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({ onScheduleExecute }) 
                 max="3600"
                 value={duration}
                 onChange={(e) => setDuration(parseInt(e.target.value) || 20)}
-                className="mt-1"
+                className="mt-1 bg-white"
+                required
               />
-              <p className="text-xs text-gray-500 mt-1">
-                Relay will automatically turn OFF after {duration} seconds
-              </p>
-            </div>
-          )}
-
-          {/* Days of Week */}
-          <div>
-            <Label>Days of Week:</Label>
-            <div className="flex flex-wrap gap-2 mt-2">
-              {daysOfWeek.map(day => (
-                <div key={day} className="flex items-center space-x-2">
-                  <Checkbox
-                    id={day}
-                    checked={selectedDays.includes(day)}
-                    onCheckedChange={() => toggleDaySelection(day)}
-                  />
-                  <label
-                    htmlFor={day}
-                    className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 capitalize"
-                  >
-                    {day.slice(0, 3)}
-                  </label>
-                </div>
-              ))}
             </div>
           </div>
 
-          <Button onClick={handleSaveSchedule} className="w-full bg-purple-600 hover:bg-purple-700">
-            <Calendar className="h-4 w-4 mr-2" />
-            Save Schedule
-          </Button>
-        </div>
-
-        {/* Active Schedules List */}
-        <div className="space-y-3">
-          <h3 className="font-bold text-lg text-slate-800">Active Schedules</h3>
-
-          {schedules.length === 0 ? (
-            <div className="text-center py-8 text-gray-500">
-              <Clock className="h-12 w-12 mx-auto mb-2 opacity-50" />
-              <p>No schedules created yet</p>
+          {/* Day Selection */}
+          <div className="space-y-3">
+            <div>
+              <Label htmlFor="day">Day *</Label>
+              <Select
+                value={day}
+                onValueChange={(value) => setDay(value as 'Daily' | 'Weekdays' | 'Weekends' | 'Custom')}
+              >
+                <SelectTrigger id="day" className="mt-1 bg-white border-slate-300">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Daily">Daily</SelectItem>
+                  <SelectItem value="Weekdays">Weekdays</SelectItem>
+                  <SelectItem value="Weekends">Weekends</SelectItem>
+                  <SelectItem value="Custom">Custom</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {schedules.map(schedule => (
-                <Card key={schedule.id} className={`border-2 ${schedule.enabled ? 'border-purple-200 bg-purple-50' : 'border-gray-200 bg-gray-50'}`}>
-                  <CardContent className="p-4">
-                    <div className="flex justify-between items-start mb-2">
-                      <div>
-                        <h4 className="font-bold text-blue-600">{schedule.name}</h4>
-                        <p className="text-sm text-gray-600">
-                          <Clock className="h-3 w-3 inline mr-1" />
-                          Time: {schedule.hour}:{schedule.minute} {schedule.ampm}
-                        </p>
-                        <p className="text-sm text-gray-600">
-                          State: <Badge variant={schedule.state === 'on' ? 'default' : 'secondary'}>
-                            {schedule.state.toUpperCase()}
-                          </Badge>
-                        </p>
-                        <p className="text-sm text-gray-600">
-                          Relays: {getRelayLabel(schedule.relay)}
-                        </p>
-                        {schedule.state === 'on' && schedule.duration > 0 && (
-                          <p className="text-sm text-orange-600 font-medium">
-                            <Power className="h-3 w-3 inline mr-1" />
-                            Auto-off after {schedule.duration}s
-                          </p>
-                        )}
-                        <p className="text-xs text-gray-500 mt-1">
-                          Days: {schedule.days.map(d => d.slice(0, 3)).join(', ')}
-                        </p>
-                      </div>
 
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => handleDeleteSchedule(schedule.id)}
+            {/* Custom Day Toggles */}
+            {day === 'Custom' && (
+              <div>
+                <p className="text-sm text-slate-600 mb-2 text-center">
+                  Choose which day...
+                </p>
+                <div className="flex gap-2 mt-2 justify-center">
+                  {[
+                    { code: 'mon', label: 'M' },
+                    { code: 'tue', label: 'T' },
+                    { code: 'wed', label: 'W' },
+                    { code: 'thu', label: 'T' },
+                    { code: 'fri', label: 'F' },
+                    { code: 'sat', label: 'S' },
+                    { code: 'sun', label: 'S' },
+                  ].map((d) => {
+                    const isSelected = customDays.includes(d.code);
+                    return (
+                      <button
+                        key={d.code}
+                        type="button"
+                        onClick={() => {
+                          setCustomDays((prev) =>
+                            prev.includes(d.code)
+                              ? prev.filter((code) => code !== d.code)
+                              : [...prev, d.code]
+                          );
+                        }}
+                        className={`w-8 h-8 rounded-full border text-xs font-semibold flex items-center justify-center transition-colors ${
+                          isSelected
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                        }`}
+                        aria-pressed={isSelected}
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 pt-2">
+            <Button
+              variant="outline"
+              onClick={() => setIsOpen(false)}
+              className="w-full bg-white text-foreground border-border hover:bg-muted"
+            >
+              Cancel
+            </Button>
+            <Button onClick={handleSaveSchedule} className="w-full bg-primary hover:bg-primary/90 text-primary-foreground">
+              {scheduleToEdit ? 'Update Schedule' : 'Save Schedule'}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

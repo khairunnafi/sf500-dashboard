@@ -29,8 +29,12 @@ export default {
 					foreground: 'hsl(var(--primary-foreground))'
 				},
 				secondary: {
-					DEFAULT: 'hsl(var(--secondary))',
-					foreground: 'hsl(var(--secondary-foreground))'
+					DEFAULT: 'hsl(var(--muted))',
+					foreground: 'hsl(var(--foreground))'
+				},
+				accent: {
+					DEFAULT: 'hsl(var(--muted))',
+					foreground: 'hsl(var(--foreground))'
 				},
 				destructive: {
 					DEFAULT: 'hsl(var(--destructive))',
@@ -40,10 +44,6 @@ export default {
 					DEFAULT: 'hsl(var(--muted))',
 					foreground: 'hsl(var(--muted-foreground))'
 				},
-				accent: {
-					DEFAULT: 'hsl(var(--accent))',
-					foreground: 'hsl(var(--accent-foreground))'
-				},
 				popover: {
 					DEFAULT: 'hsl(var(--popover))',
 					foreground: 'hsl(var(--popover-foreground))'
@@ -52,7 +52,7 @@ export default {
 					DEFAULT: 'hsl(var(--card))',
 					foreground: 'hsl(var(--card-foreground))'
 				},
-				// Status colors for monitoring
+				// Status colors
 				success: 'hsl(var(--success))',
 				warning: 'hsl(var(--warning))',
 				sidebar: {
@@ -67,10 +67,10 @@ export default {
 				}
 			},
 			fontFamily: {
-				'sans': ['Roboto', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
-				'roboto': ['Roboto', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-				'display': ['Roboto', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-				'body': ['Roboto', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+				'sans': ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+				'inter': ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+				'display': ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+				'body': ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
 			},
 			borderRadius: {
 				lg: 'var(--radius)',

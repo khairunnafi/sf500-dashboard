@@ -1,0 +1,578 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { useToast } from '@/hooks/use-toast';
+import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation } from '@/lib/supabase';
+import { Skeleton } from '@/components/ui/skeleton';
+import { 
+  Edit2, 
+  Loader2, 
+  Camera, 
+  User, 
+  Mail, 
+  Shield, 
+  MapPin, 
+  Building, 
+  Key, 
+  LogOut,
+  CheckCircle2
+} from 'lucide-react';
+
+const Profile: React.FC = () => {
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [editedName, setEditedName] = useState('');
+  const [editedCity, setEditedCity] = useState('');
+  const [editedState, setEditedState] = useState('');
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const { toast } = useToast();
+
+  useEffect(() => {
+    loadProfile();
+    checkEmailVerification();
+  }, []);
+
+  const checkEmailVerification = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        setIsEmailVerified(!!user.email_confirmed_at);
+      }
+    } catch (err) {
+      console.error('Error checking email verification:', err);
+    }
+  };
+
+  const loadProfile = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      // Fetch profile and location in parallel to reduce wait time
+      const [data, locationResult] = await Promise.all([
+        getCurrentUserProfile(),
+        getUserLocation(),
+      ]);
+      console.log('📥 Loaded profile data:', data);
+      if (!data) {
+        setProfile(null);
+        setEditedName('');
+        setEditedCity('');
+        setEditedState('');
+        setError('User not found.');
+        return;
+      }
+      const city = locationResult.city || '';
+      const state = locationResult.state || '';
+      
+      console.log('✅ Setting profile with:', { 
+        full_name: data.full_name, 
+        city: city, 
+        state: state,
+        name: (data as any).name // Check if name field exists
+      });
+      
+      setProfile(data);
+      setEditedName(data.full_name || '');
+      setEditedCity(city);
+      setEditedState(state);
+    } catch (err) {
+      console.error('loadProfile error', err);
+      setProfile(null);
+      setError('Unable to load profile. Please try again later.');
+      setEditedName('');
+      setEditedCity('');
+      setEditedState('');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!profile) return;
+
+    const sanitizedName = editedName.trim();
+    if (!sanitizedName) {
+      toast({
+        title: 'Name required',
+        description: 'Please enter a name before saving.',
+        variant: 'destructive'
+      });
+      return;
+    }
+
+    setIsSaving(true);
+    
+    // Get the current user's ID to ensure we use the correct identifier
+    let userIdToUse = profile.id;
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        userIdToUse = user.id;
+        console.log('Using user ID for update:', user.id);
+      } else {
+        console.log('No user found, using profile.id:', profile.id);
+      }
+    } catch (err) {
+      console.error('Error getting user ID:', err);
+      console.log('Falling back to profile.id:', profile.id);
+    }
+    
+    console.log('Updating profile with:', { userIdToUse, updates: { full_name: sanitizedName } });
+    
+    // Update profile name
+    const profileSuccess = await updateUserProfile(userIdToUse, {
+      full_name: sanitizedName
+    });
+
+    // Update location in device_management table
+    const locationSuccess = await saveUserLocation(
+      editedCity.trim(),
+      editedState.trim()
+    );
+
+    if (profileSuccess && locationSuccess.success) {
+      toast({
+        title: 'Profile Updated',
+        description: 'Your profile has been updated successfully'
+      });
+      setIsEditing(false);
+      
+      // Force reload from database immediately to get fresh data
+      await loadProfile();
+    } else {
+      const errors = [];
+      if (!profileSuccess) errors.push('Failed to update profile name');
+      if (!locationSuccess.success) errors.push(locationSuccess.error || 'Failed to update location');
+      
+      toast({
+        title: 'Update Failed',
+        description: errors.join('. ') || 'Failed to update profile',
+        variant: 'destructive'
+      });
+    }
+    setIsSaving(false);
+  };
+
+  const handleCancel = () => {
+    // Reload location from device_management when canceling
+    const loadLocation = async () => {
+      const locationResult = await getUserLocation();
+      setEditedCity(locationResult.city || '');
+      setEditedState(locationResult.state || '');
+    };
+    loadLocation();
+    
+    setEditedName(profile?.full_name || '');
+    setIsEditing(false);
+  };
+
+  const formatDate = (dateString?: string) => {
+    if (!dateString) return 'N/A';
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    });
+  };
+
+  const getRoleDisplay = (role?: string) => {
+    if (!role) return 'User';
+    return role.charAt(0).toUpperCase() + role.slice(1);
+  };
+
+  const defaultAvatar =
+    'data:image/svg+xml;utf8,' +
+    encodeURIComponent(`
+      <svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+        <rect width="120" height="120" rx="60" fill="#d1d5db"/>
+        <circle cx="60" cy="45" r="24" fill="#f3f4f6"/>
+        <path d="M25 102c4-22 26-30 35-30s31 8 35 30" fill="#f3f4f6"/>
+      </svg>
+    `);
+
+  // While loading, show skeleton version of the profile layout (no error message)
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-200 py-10 px-4">
+        <div className="max-w-lg mx-auto space-y-6">
+          {/* Back Button and Title */}
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className="text-sm text-foreground hover:text-primary transition-colors underline-offset-4 hover:underline inline-flex items-center gap-2"
+            >
+              ← Back
+            </button>
+            <div className="text-center">
+              <h1 className="text-4xl font-bold text-foreground">User Profile</h1>
+              <p className="text-sm text-muted-foreground mt-2">View your account details.</p>
+            </div>
+          </div>
+
+          {/* Skeleton card - matches exact layout */}
+          <Card className="shadow-md border border-slate-200 rounded-2xl bg-white">
+            <CardContent className="p-8">
+              {/* Profile Picture Skeleton - matches exact size and position */}
+              <div className="flex justify-center mb-6">
+                <div className="relative">
+                  <Skeleton className="w-28 h-28 rounded-full" />
+                  {/* Camera button overlay skeleton */}
+                  <Skeleton className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full" />
+                </div>
+              </div>
+
+              {/* User Information Skeleton - matches exact field structure */}
+              <div className="space-y-5 mb-8">
+                {/* Full Name */}
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <Skeleton className="h-3 w-20" />
+                  </div>
+                  <Skeleton className="h-7 w-3/4" />
+                </div>
+
+                {/* Email Address */}
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <Skeleton className="h-3 w-24" />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-5 w-48" />
+                    <Skeleton className="h-5 w-5 rounded-full" />
+                  </div>
+                </div>
+
+                {/* Role */}
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <Skeleton className="h-3 w-12" />
+                  </div>
+                  <Skeleton className="h-6 w-16 rounded-full" />
+                </div>
+
+                {/* City */}
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <Skeleton className="h-3 w-12" />
+                  </div>
+                  <Skeleton className="h-5 w-32" />
+                </div>
+
+                {/* State */}
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <Skeleton className="h-3 w-14" />
+                  </div>
+                  <Skeleton className="h-5 w-32" />
+                </div>
+              </div>
+
+              {/* Action Buttons Skeleton - matches exact button sizes */}
+              <div className="space-y-3 mb-6">
+                <Skeleton className="h-11 w-full rounded-lg" />
+                <Skeleton className="h-11 w-full rounded-lg" />
+                <Skeleton className="h-11 w-full rounded-lg" />
+              </div>
+
+              {/* Last Updated Skeleton */}
+              <div className="pt-4 border-t border-slate-200">
+                <Skeleton className="h-4 w-48 mx-auto" />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  // Only show the "Profile information is unavailable" message when we are NOT loading
+  // and we truly failed to load a profile.
+  if (!profile) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-200 py-10 px-4 font-['Inter',sans-serif] text-slate-900">
+        <div className="max-w-3xl mx-auto space-y-8">
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className="text-sm text-foreground hover:text-primary transition-colors underline-offset-4 hover:underline inline-flex items-center gap-2"
+            >
+              ← Back
+            </button>
+            <div className="text-center">
+              <h1 className="text-4xl font-bold text-foreground">User Profile</h1>
+              <p className="text-sm text-muted-foreground mt-2">View your account details.</p>
+            </div>
+          </div>
+          <Card className="shadow-md border border-slate-200 rounded-xl bg-white/90 backdrop-blur">
+            <CardContent className="p-10 text-center space-y-4">
+              <p className="text-lg text-slate-800">{error || 'Profile information is unavailable.'}</p>
+              <Button
+                variant="outline"
+                className="rounded-xl border-slate-400 text-slate-800 hover:bg-slate-100"
+                onClick={loadProfile}
+              >
+                Retry
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  const displayName = profile.full_name?.trim() || profile.email?.split('@')[0] || 'User';
+  const avatarSrc = profile.avatar_url || defaultAvatar;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-200 py-10 px-4">
+      <div className="max-w-lg mx-auto space-y-6">
+        {/* Back Button and Title */}
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="text-sm text-foreground hover:text-primary transition-colors underline-offset-4 hover:underline inline-flex items-center gap-2"
+          >
+            ← Back
+          </button>
+          <div className="text-center">
+            <h1 className="text-4xl font-bold text-foreground">User Profile</h1>
+            <p className="text-sm text-muted-foreground mt-2">View your account details.</p>
+          </div>
+        </div>
+
+        <Card className="shadow-md border border-slate-200 rounded-2xl bg-white">
+          <CardContent className="p-8">
+            {/* Profile Picture - Centered at top */}
+            <div className="flex justify-center mb-6">
+              <div className="relative">
+                <div className="w-28 h-28 rounded-full overflow-hidden border-2 border-slate-200 flex items-center justify-center bg-slate-100">
+                  <img src={avatarSrc} alt="Profile" className="w-full h-full object-cover" />
+                </div>
+                {/* Camera Button Overlay - bottom right */}
+                <button
+                  type="button"
+                  className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-slate-300 hover:bg-slate-400 border-2 border-white flex items-center justify-center transition-colors shadow-sm"
+                  aria-label="Change profile picture"
+                  onClick={() => {
+                    toast({
+                      title: 'Coming Soon',
+                      description: 'Profile picture upload will be available soon.',
+                    });
+                  }}
+                >
+                  <Camera className="h-4 w-4 text-slate-700" />
+                </button>
+              </div>
+            </div>
+
+            {/* User Information - All fields listed vertically */}
+            <div className="space-y-5 mb-8">
+              {/* FULL NAME */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <User className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    Full Name
+                  </label>
+                </div>
+                {isEditing ? (
+                  <Input
+                    value={editedName}
+                    onChange={(e) => setEditedName(e.target.value)}
+                    placeholder="Enter full name"
+                    className="h-10 text-base border-slate-300"
+                  />
+                ) : (
+                  <p className="text-lg font-bold text-slate-900">{displayName}</p>
+                )}
+              </div>
+
+              {/* EMAIL ADDRESS */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Mail className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    Email Address
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <p className="text-base text-slate-900">{profile.email || 'N/A'}</p>
+                  {isEmailVerified && (
+                    <div className="w-5 h-5 rounded-full bg-green-500 flex items-center justify-center">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-white" aria-label="Email verified" />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* ROLE */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Shield className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    Role
+                  </label>
+                </div>
+                <Badge className="bg-slate-200 text-slate-700 border-none px-3 py-1 text-sm font-medium rounded-full">
+                  {getRoleDisplay(profile.role)}
+                </Badge>
+              </div>
+
+              {/* CITY */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <MapPin className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    City
+                  </label>
+                </div>
+                {isEditing ? (
+                  <Input
+                    value={editedCity}
+                    onChange={(e) => setEditedCity(e.target.value)}
+                    placeholder="Enter city"
+                    className="h-10 text-base border-slate-300"
+                  />
+                ) : (
+                  <p className="text-base text-slate-900">{editedCity || 'Not set'}</p>
+                )}
+              </div>
+
+              {/* STATE */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Building className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    State
+                  </label>
+                </div>
+                {isEditing ? (
+                  <Input
+                    value={editedState}
+                    onChange={(e) => setEditedState(e.target.value)}
+                    placeholder="Enter state"
+                    className="h-10 text-base border-slate-300"
+                  />
+                ) : (
+                  <p className="text-base text-slate-900">{editedState || 'Not set'}</p>
+                )}
+              </div>
+            </div>
+
+            {/* Action Buttons - Stacked vertically */}
+            <div className="space-y-3 mb-6">
+              {isEditing ? (
+                <div className="flex gap-3">
+                  <Button
+                    className="flex-1 h-11 bg-primary text-white hover:bg-primary/90"
+                    onClick={handleSave}
+                    disabled={isSaving}
+                  >
+                    {isSaving ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      'Save Changes'
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="flex-1 h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
+                    onClick={handleCancel}
+                    disabled={isSaving}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <Button
+                    variant="outline"
+                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2"
+                    onClick={() => setIsEditing(true)}
+                  >
+                    <Edit2 className="h-4 w-4" />
+                    Edit Profile
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2"
+                    onClick={async () => {
+                      if (profile.email) {
+                        // Build redirect URL with base path for production
+                        const basePath = import.meta.env.PROD ? '/am100' : '';
+                        const redirectTo = `${window.location.origin}${basePath}/reset-password`;
+                        
+                        const { error } = await supabase.auth.resetPasswordForEmail(profile.email, {
+                          redirectTo,
+                        });
+                        
+                        if (error) {
+                          toast({
+                            title: "Error",
+                            description: error.message,
+                            variant: "destructive"
+                          });
+                        } else {
+                          toast({
+                            title: "Reset Email Sent",
+                            description: "Please check your email for the password reset link.",
+                          });
+                        }
+                      } else {
+                        toast({
+                          title: "No Email",
+                          description: "Unable to send reset email. No email address found.",
+                          variant: "destructive"
+                        });
+                      }
+                    }}
+                  >
+                    <Key className="h-4 w-4" />
+                    Reset Password
+                  </Button>
+                  <Button
+                    className="w-full h-11 bg-red-600 text-white hover:bg-red-700 flex items-center justify-center gap-2"
+                    onClick={() => supabase.auth.signOut()}
+                  >
+                    <LogOut className="h-4 w-4" />
+                    Log Out
+                  </Button>
+                </>
+              )}
+            </div>
+
+            {/* Last Updated - At the very bottom */}
+            {profile.updated_at && (
+              <div className="pt-4 border-t border-slate-200">
+                <p className="text-sm text-slate-500 text-center">
+                  Last updated: {formatDate(profile.updated_at)}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+};
+
+export default Profile;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Waves, AlertTriangle, Settings, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -7,13 +7,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { SensorMetric } from '@/lib/supabase';
+import { logActivity } from '@/components/ActivityCard';
+import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 
 interface WaterLevelCardProps {
   tankHeightMm?: number; // maximum tank height in mm
   lowThreshold?: number; // percentage below which level is considered low
   onTankHeightChange?: (newHeight: number) => void; // callback for height changes
-  sensorData?: SensorMetric[] | null;
+  sensorData?: SensorDataHistory[] | null;
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
@@ -37,11 +38,21 @@ const WaterLevelCard = ({
     window.location.reload(); // Simple refresh for now
   };
   
-  // Get current water level (latest reading) - ADD NULL SAFETY
-  const waterLevelMm = sensorData && sensorData.length > 0 ? sensorData[0].waterlevel : null;
-  const level = waterLevelMm !== null && tankHeightMm > 0 
-    ? Math.min(100, Math.max(0, (waterLevelMm / tankHeightMm) * 100)) 
-    : 0; // Convert mmH2O to percentage
+  // Get current water level (latest reading only - no history processing)
+  const latestReadingHeight = sensorData && sensorData.length > 0 ? sensorData[0].waterlevel : null;
+  
+  // Debug: Log when water level changes
+  useEffect(() => {
+    if (sensorData && sensorData.length > 0) {
+      console.log(`💧 WaterLevelCard - Current Water Level: ${latestReadingHeight} mmH₂O (from sensorData[0].waterlevel)`);
+    }
+  }, [latestReadingHeight, sensorData]);
+  
+  // Calculate level percentage from latest reading
+  const level = latestReadingHeight !== null && tankHeightMm
+    ? Number(((latestReadingHeight / tankHeightMm) * 100).toFixed(1))
+    : 0;
+  const waterLevelMm = latestReadingHeight;
 
   const isLow = level < lowThreshold;
   const isCritical = level < 10;
@@ -84,6 +95,9 @@ const WaterLevelCard = ({
     }
 
     onTankHeightChange?.(newHeight);
+    logActivity('tank_max', `Tank max height updated to ${newHeight}mm`, {
+      height: newHeight
+    });
     setIsDialogOpen(false);
     toast({
       title: "Tank height updated",
@@ -102,27 +116,24 @@ const WaterLevelCard = ({
   // Show loading state
   if (loading) {
     return (
-      <Card className="shadow-xl border border-slate-200/60 bg-white backdrop-blur-sm rounded-2xl overflow-hidden">
-        <CardHeader className="pb-6 bg-gradient-to-r from-slate-50/80 via-blue-50/40 to-slate-50/80 border-b border-slate-100">
+      <Card className="shadow border border-gray-300 bg-card backdrop-blur-sm rounded-2xl overflow-hidden">
+        <CardHeader className="pb-6 bg-muted/50">
           <div className="flex items-center justify-between">
-            <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-3 tracking-tight">
-              <div className="p-3 bg-gradient-to-br from-emerald-100 via-green-100 to-emerald-100 rounded-xl border border-emerald-200/50 shadow-lg">
-                <Waves className="h-6 w-6 text-emerald-600" />
+            <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
+              <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
+                <Waves className="h-6 w-6 text-primary" />
               </div>
-              <div className="flex flex-col">
-                <span className="text-lg font-semibold text-slate-800">Water Level</span>
-                <span className="text-sm font-medium text-slate-500 mt-0.5">Loading sensor data...</span>
-              </div>
+              <span className="text-lg font-semibold text-foreground">Water Level</span>
             </CardTitle>
             <div className="flex items-center gap-2">
-              <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
             </div>
           </div>
         </CardHeader>
         <CardContent className="flex items-center justify-center py-12">
           <div className="text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-slate-400 mx-auto mb-4" />
-            <p className="text-slate-500">Loading water level data from sensors...</p>
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground mx-auto mb-4" />
+            <p className="text-muted-foreground">Loading water level data from sensors...</p>
           </div>
         </CardContent>
       </Card>
@@ -132,25 +143,22 @@ const WaterLevelCard = ({
   // Show error state
   if (error) {
     return (
-      <Card className="shadow-xl border border-red-200/60 bg-white backdrop-blur-sm rounded-2xl overflow-hidden">
-        <CardHeader className="pb-6 bg-gradient-to-r from-red-50/80 via-red-50/40 to-red-50/80 border-b border-red-100">
+      <Card className="shadow border border-destructive/20 bg-card backdrop-blur-sm rounded-2xl overflow-hidden">
+        <CardHeader className="pb-6 bg-destructive/5 border-b border-destructive/20">
           <div className="flex items-center justify-between">
-            <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-3 tracking-tight">
-              <div className="p-3 bg-gradient-to-br from-red-100 via-red-100 to-red-100 rounded-xl border border-red-200/50 shadow-lg">
-                <AlertTriangle className="h-6 w-6 text-red-600" />
+            <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
+              <div className="p-3 bg-destructive/10 rounded-xl border border-destructive/20 shadow-lg">
+                <AlertTriangle className="h-6 w-6 text-destructive" />
               </div>
-              <div className="flex flex-col">
-                <span className="text-lg font-semibold text-slate-800">Water Level</span>
-                <span className="text-sm font-medium text-red-500 mt-0.5">Error loading data</span>
-              </div>
+              <span className="text-lg font-semibold text-foreground">Water Level</span>
             </CardTitle>
           </div>
         </CardHeader>
         <CardContent className="flex items-center justify-center py-12">
           <div className="text-center">
-            <AlertTriangle className="h-8 w-8 text-red-400 mx-auto mb-4" />
-            <p className="text-red-500 mb-4">Failed to load water level data</p>
-            <Button onClick={refetch} variant="outline" className="border-red-200 text-red-600 hover:bg-red-50">
+            <AlertTriangle className="h-8 w-8 text-destructive mx-auto mb-4" />
+            <p className="text-destructive mb-4">Failed to load water level data</p>
+            <Button onClick={refetch} variant="outline" className="border-destructive/20 text-destructive hover:bg-destructive/10">
               Retry
             </Button>
           </div>
@@ -160,33 +168,32 @@ const WaterLevelCard = ({
   }
 
   return (
-    <Card className="shadow-xl hover:shadow-2xl border border-slate-200/60 bg-white backdrop-blur-sm 
-      transition-all duration-300 ease-in-out transform hover:scale-[1.02] hover:-translate-y-1
-      hover:shadow-blue-500/10 rounded-2xl overflow-hidden relative group">
-      {/* Sophisticated background overlay */}
-      <div className="absolute inset-0 bg-gradient-to-br from-blue-50/30 via-slate-50/20 to-cyan-50/30"></div>
-      
-      <CardHeader className="pb-6 bg-gradient-to-r from-slate-50/80 via-blue-50/40 to-slate-50/80 
-        border-b border-slate-100 relative z-10">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-3 tracking-tight">
-            <div className="p-3 bg-gradient-to-br from-emerald-100 via-green-100 to-emerald-100 rounded-xl 
-              border border-emerald-200/50 shadow-lg">
-              <Waves className="h-6 w-6 text-emerald-600" />
-            </div>
-            <div className="flex flex-col">
-              <span className="text-lg font-semibold text-slate-800">Water Level</span>
-              <span className="text-sm font-medium text-slate-500 mt-0.5">Sump Tank Monitoring</span>
-            </div>
-          </CardTitle>
+    <Dialog open={isDialogOpen} onOpenChange={handleDialogOpenChange}>
+      <Card className={`shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm 
+        transition-all duration-300 ease-in-out transform hover:scale-[1.02] hover:-translate-y-1
+        ${isLow || isCritical ? 'ring-2 ring-destructive/50' : ''}
+        rounded-2xl overflow-hidden relative group h-full flex flex-col`}>
+        {/* Background overlay */}
+        <div className="absolute inset-0 bg-muted/20"></div>
+        
+        <CardHeader className="pb-6 bg-muted/50 
+          relative z-10">
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
+              <DialogTrigger asChild>
+                <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg cursor-pointer hover:bg-primary/20 transition-colors">
+                  <Waves className="h-6 w-6 text-primary" />
+                </div>
+              </DialogTrigger>
+              <span className="text-xl font-bold text-foreground tracking-tight">Water Level</span>
+            </CardTitle>
           <Badge 
-            variant={getStatusColor() === 'success' ? 'default' : 'destructive'}
+            variant={getStatusColor() === 'success' ? 'default' : getStatusColor() === 'warning' ? 'default' : 'destructive'}
             className={`
-              ${getStatusColor() === 'success' ? 'bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-lg hover:shadow-emerald-500/30' : ''}
-              ${getStatusColor() === 'warning' ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg hover:shadow-amber-500/30' : ''}
-              ${getStatusColor() === 'destructive' ? 'bg-gradient-to-r from-red-500 to-rose-600 text-white shadow-lg hover:shadow-red-500/30' : ''}
-              font-semibold px-4 py-2 rounded-full text-sm
-              transition-all duration-200 hover:scale-105 border-0
+              ${getStatusColor() === 'success' ? 'bg-primary text-primary-foreground' : ''}
+              ${getStatusColor() === 'warning' ? 'bg-warning text-foreground' : ''}
+              ${getStatusColor() === 'destructive' ? 'bg-destructive text-destructive-foreground' : ''}
+              font-semibold px-4 py-2 rounded-full text-sm border-0
             `}
           >
             {getStatusLabel()}
@@ -194,78 +201,71 @@ const WaterLevelCard = ({
         </div>
       </CardHeader>
       
-      <CardContent className="space-y-6 relative z-10">
-        <div className="flex items-baseline gap-3">
-          <span className="text-4xl font-bold text-slate-900">
+      <CardContent className="space-y-6 relative z-10 flex-1">
+        <div className="flex items-baseline gap-3 mt-4">
+          <span className="text-3xl font-bold text-foreground">
             {waterLevelMm !== null ? level.toFixed(1) : '--'}%
           </span>
-          <span className="text-lg font-medium text-slate-600">
-            ({waterLevelMm !== null ? waterLevelMm.toFixed(0) : '--'}mmH₂O / {tankHeightMm}mm)
+          <span className="text-lg font-medium text-muted-foreground">
+            ({waterLevelMm !== null ? waterLevelMm.toFixed(0) : '--'}mm / {tankHeightMm}mm)
             </span>
-          {isLow && waterLevelMm !== null && (
-            <AlertTriangle className="h-6 w-6 text-amber-500 ml-2 animate-pulse" />
-          )}
         </div>
         
-                {/* Simple Tank Visualization - Clickable */}
-        <Dialog open={isDialogOpen} onOpenChange={handleDialogOpenChange}>
-          <DialogTrigger asChild>
-            <div className="relative cursor-pointer group/tank">
-              <div className="w-full h-48 bg-gray-200 rounded-lg border-2 border-gray-300 relative overflow-hidden
-                hover:border-blue-400 transition-colors duration-200">
+                {/* Simple Tank Visualization */}
+            <div className="relative group/tank">
+              <div className="w-full h-48 bg-muted rounded-lg border-2 border-border relative overflow-hidden">
                 
 
                 
                 {/* Water fill */}
                 <div 
-                  className="absolute bottom-0 left-0 right-0 bg-blue-500 transition-all duration-1000 ease-out"
-                  style={{ height: `${level}%` }}
+                  className="absolute bottom-0 left-0 right-0 transition-all duration-1000 ease-out"
+                  style={{ height: `${level}%`, backgroundColor: '#63C9E5' }}
                 />
                 
                 {/* Level markers */}
                 <div className="absolute inset-0 flex flex-col justify-between py-2">
                   {[100, 75, 50, 25, 0].map((mark) => (
                     <div key={mark} className="flex items-center justify-between px-2">
-                      <div className="w-2 h-px bg-gray-600" />
-                      <span className="text-xs bg-transparent px-1 text-gray-700">
+                      <div className="w-2 h-px bg-foreground/30" />
+                      <span className="text-xs bg-transparent px-1 text-foreground">
                         {mark}%
                       </span>
-                      <div className="w-2 h-px bg-gray-600" />
+                      <div className="w-2 h-px bg-foreground/30" />
                     </div>
                   ))}
                 </div>
                 
                 {/* Current level indicator */}
                 <div 
-                  className="absolute left-0 right-0 h-px bg-red-600 z-10"
+                  className="absolute left-0 right-0 h-px bg-destructive z-10"
                   style={{ bottom: `${level}%` }}
                 >
-                  <div className="absolute -right-1 w-2 h-2 bg-red-600 rounded-full border border-white" />
+                  <div className="absolute -right-1 w-2 h-2 bg-destructive rounded-full border border-background" />
                 </div>
               </div>
-          
-
+            </div>
+        
+        <div className="text-sm text-muted-foreground font-medium border-t border-gray-300 pt-4">
+          <div className="flex justify-between">
+            <span>Low threshold: {lowThreshold}%</span>
+            <span>Critical: 10%</span>
+          </div>
         </div>
-          </DialogTrigger>
+      </CardContent>
 
-          {/* Professional Tank Configuration Dialog */}
-          <DialogContent className="sm:max-w-lg shadow-2xl border-slate-200 bg-white rounded-2xl">
+      {/* Professional Tank Configuration Dialog */}
+      <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
             <DialogHeader className="pb-6">
-              <DialogTitle className="flex items-center gap-3 text-xl font-bold text-slate-900">
-                <div className="p-3 bg-gradient-to-br from-emerald-100 via-green-100 to-emerald-100 rounded-xl 
-                  border border-emerald-200/50 shadow-lg">
-                  <Settings className="h-6 w-6 text-emerald-600" />
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-lg font-semibold text-slate-800">Tank Configuration</span>
-                  <span className="text-sm font-medium text-slate-500 mt-0.5">Configure maximum tank height</span>
-                </div>
+              <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
+                <span className="text-lg font-semibold text-foreground">Tank Configuration</span>
+                <span className="text-sm font-medium text-muted-foreground mt-0.5">Configure maximum tank height</span>
               </DialogTitle>
             </DialogHeader>
             
             <div className="space-y-6 py-4">
               <div className="space-y-3">
-                <Label htmlFor="tank-height" className="text-base font-semibold text-slate-700">
+                <Label htmlFor="tank-height" className="text-base font-semibold text-foreground">
                   Maximum Tank Height (mm)
                 </Label>
                 <Input
@@ -277,30 +277,30 @@ const WaterLevelCard = ({
                   value={heightInput}
                   onChange={(e) => setHeightInput(e.target.value)}
                   placeholder="320"
-                  className="text-lg py-3 border-slate-200 focus:border-emerald-500 focus:ring-emerald-500/20"
+                  className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
                 />
-                <p className="text-sm text-slate-500 font-medium">
+                <p className="text-sm text-muted-foreground font-medium">
                   Current: {tankHeightMm}mm • Valid range: 100-2000mm
                 </p>
               </div>
               
-              <div className="p-5 bg-gradient-to-r from-slate-50 to-emerald-50/50 rounded-xl border border-slate-200">
-                <h4 className="font-bold text-slate-800 mb-3 text-lg">Current Status</h4>
+              <div className="p-5 bg-muted rounded-xl border border-border">
+                <h4 className="font-bold text-foreground mb-3 text-lg">Current Status</h4>
                 <div className="grid grid-cols-1 gap-2 text-sm">
                   <div className="flex justify-between">
-                    <span className="font-medium text-slate-600">Water Level:</span>
-                    <span className="font-bold text-slate-800">
-                      {waterLevelMm !== null ? `${level.toFixed(1)}% (${waterLevelMm.toFixed(0)}mmH₂O)` : 'No data'}
+                    <span className="font-medium text-muted-foreground">Water Level:</span>
+                    <span className="font-bold text-foreground">
+                      {waterLevelMm !== null ? `${level.toFixed(1)}% (${waterLevelMm.toFixed(0)}mm)` : 'No data'}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="font-medium text-slate-600">Tank Height:</span>
-                    <span className="font-bold text-slate-800">{tankHeightMm}mm</span>
+                    <span className="font-medium text-muted-foreground">Tank Height:</span>
+                    <span className="font-bold text-foreground">{tankHeightMm}mm</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="font-medium text-slate-600">Free Space:</span>
-                    <span className="font-bold text-slate-800">
-                      {waterLevelMm !== null ? `${tankHeightMm - waterLevelMm}mm` : 'No data'}
+                    <span className="font-medium text-muted-foreground">Free Space:</span>
+                    <span className="font-bold text-foreground">
+                      {waterLevelMm !== null ? `${(tankHeightMm - waterLevelMm).toFixed(1)}mm` : 'No data'}
                     </span>
                   </div>
                 </div>
@@ -310,30 +310,22 @@ const WaterLevelCard = ({
                 <Button 
                   variant="outline" 
                   onClick={() => setIsDialogOpen(false)} 
-                  className="flex-1 py-3 border-slate-200 text-slate-700 hover:bg-slate-50"
+                  className="flex-1 py-3 border-border text-foreground hover:bg-muted"
                 >
                   Cancel
                 </Button>
                 <Button 
                   onClick={handleSaveTankHeight} 
-                  className="flex-1 py-3 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800
-                    text-white shadow-lg hover:shadow-xl transition-all duration-200 border-0"
+                  className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
+                    shadow-lg hover:shadow-xl transition-all duration-200 border-0"
                 >
                   Save Changes
                 </Button>
               </div>
             </div>
           </DialogContent>
-        </Dialog>
-        
-        <div className="text-sm text-slate-500 font-medium border-t border-slate-100 pt-4">
-          <div className="flex justify-between">
-            <span>Low threshold: {lowThreshold}%</span>
-            <span>Critical: 10%</span>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+        </Card>
+      </Dialog>
   );
 };
 

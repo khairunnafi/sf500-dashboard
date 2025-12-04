@@ -82,7 +82,7 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
 
   return (
     <div className="fixed bottom-4 left-4 right-4 z-[200] md:left-auto md:right-4 md:w-96">
-      <div className="bg-gradient-to-r from-[#88B04B] to-[#6a8f3a] text-white rounded-2xl shadow-2xl p-6 relative animate-in slide-in-from-bottom duration-300">
+      <div className="bg-primary text-primary-foreground rounded-2xl shadow-2xl p-6 relative animate-in slide-in-from-bottom duration-300">
         <button
           onClick={handleDismiss}
           className="absolute top-3 right-3 text-white/80 hover:text-white transition-colors"
@@ -94,15 +94,15 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
           <img src="/organic.gif" alt="App Icon" className="w-16 h-16 rounded-xl flex-shrink-0" />
           
           <div className="flex-1">
-            <h3 className="font-bold text-lg mb-1">Install Farm Monitor</h3>
+            <h3 className="font-bold text-lg mb-1">Install RIOT Monitoring System</h3>
             <p className="text-sm text-white/90 mb-4">
-              Install this app on your phone for quick access to your farm monitoring dashboard anytime!
+              Install this app on your phone for quick access to your monitoring dashboard anytime!
             </p>
             
             <div className="flex gap-2">
               <Button
                 onClick={handleInstallClick}
-                className="bg-white text-[#88B04B] hover:bg-gray-100 font-semibold flex-1"
+                className="bg-card text-primary hover:bg-muted font-semibold flex-1"
                 size="sm"
               >
                 Install App

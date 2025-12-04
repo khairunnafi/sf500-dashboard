@@ -3,42 +3,44 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { VitePWA } from 'vite-plugin-pwa';
 
+const base = process.env.NODE_ENV === 'production' ? "/am100/" : "/";
+
 export default defineConfig({
-  base: "/am100/",
+  base,
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
-      base: '/am100/',
-      scope: '/am100/',
+      base,
+      scope: base,
       includeAssets: ['organic.gif', 'robots.txt', 'vite.svg'],
       manifest: {
-        name: 'GreenGrow NFT Farm Monitor',
-        short_name: 'Farm Monitor',
-        description: 'Hydroponic fertilizer monitoring system for GreenGrow NFT Farm',
+        name: 'RIOT Monitoring System',
+        short_name: 'RIOT Monitor',
+        description: 'RIOT Monitoring System - Real-time monitoring',
         theme_color: '#88B04B',
         background_color: '#F5F0E1',
         display: 'standalone',
         orientation: 'portrait',
-        scope: '/am100/',
-        start_url: '/am100/',
-        id: '/am100/',
+        scope: base,
+        start_url: base,
+        id: base,
         icons: [
           {
-            src: '/am100/organic.gif',
+            src: `${base}organic.gif`,
             sizes: '192x192',
             type: 'image/gif',
             purpose: 'any'
           },
           {
-            src: '/am100/organic.gif',
+            src: `${base}organic.gif`,
             sizes: '512x512',
             type: 'image/gif',
             purpose: 'any'
           },
           {
-            src: '/am100/organic.gif',
+            src: `${base}organic.gif`,
             sizes: '512x512',
             type: 'image/gif',
             purpose: 'maskable'
@@ -50,8 +52,8 @@ export default defineConfig({
             name: 'Dashboard',
             short_name: 'Dashboard',
             description: 'View farm dashboard',
-            url: '/am100/',
-            icons: [{ src: '/am100/organic.gif', sizes: '192x192', type: 'image/gif' }]
+            url: base,
+            icons: [{ src: `${base}organic.gif`, sizes: '192x192', type: 'image/gif' }]
           }
         ]
       },
@@ -71,7 +73,7 @@ export default defineConfig({
             }
           }
         ],
-        navigateFallback: '/am100/index.html',
+        navigateFallback: `${base}index.html`,
         navigateFallbackDenylist: [/^\/api/],
         // Enable notification handling
         skipWaiting: true,
