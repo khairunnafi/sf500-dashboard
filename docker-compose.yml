@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile
     container_name: am100-dashboard
     ports:
-      - "8080:80"
+      - "6265:80"
     restart: unless-stopped
     environment:
       - NODE_ENV=production
