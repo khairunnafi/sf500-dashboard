@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Power, Sliders, Activity, Droplets, Play, Pause, Square, Save } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/components/ActivityCard';
+import { getDeviceDosingTime, saveDeviceDosingTime } from '@/lib/supabase';
 import mqtt from 'mqtt';
 
 interface RelayState {
@@ -69,6 +70,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [startTime, setStartTime] = useState<number | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [isDosingTimeDialogOpen, setIsDosingTimeDialogOpen] = useState(false);
+  const [dosingTime, setDosingTime] = useState<number>(30); // Default to 30s
+  const [isLoadingDosingTime, setIsLoadingDosingTime] = useState(false);
   
   // Refs to track timer state for MQTT message handler
   const timerStateRef = useRef({ isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer });
@@ -108,6 +112,77 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       setIsAutoDosingEnabled(propAutoDosingEnabled);
     }
   }, [propAutoDosingEnabled]);
+
+  // Load dosing_time when device changes
+  useEffect(() => {
+    if (deviceName) {
+      loadDosingTime();
+    }
+  }, [deviceName]);
+
+  const loadDosingTime = async () => {
+    if (!deviceName) return;
+    setIsLoadingDosingTime(true);
+    try {
+      const result = await getDeviceDosingTime(deviceName);
+      if (result.success && result.dosing_time !== undefined) {
+        setDosingTime(result.dosing_time);
+      }
+    } catch (error) {
+      console.error('Error loading dosing time:', error);
+    } finally {
+      setIsLoadingDosingTime(false);
+    }
+  };
+
+  const handleSaveDosingTime = async () => {
+    if (!deviceName) {
+      toast({
+        title: "Error",
+        description: "No device selected",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setIsLoadingDosingTime(true);
+    try {
+      const result = await saveDeviceDosingTime(deviceName, dosingTime);
+      if (result.success) {
+        toast({
+          title: "Dosing Time Saved",
+          description: `Dosing time set to ${dosingTime}s`,
+        });
+        setIsDosingTimeDialogOpen(false);
+        logActivity('relay', `Dosing time set to ${dosingTime}s`, {
+          dosing_time: dosingTime
+        });
+      } else {
+        toast({
+          title: "Error",
+          description: result.error || "Failed to save dosing time",
+          variant: "destructive"
+        });
+      }
+    } catch (error) {
+      console.error('Error saving dosing time:', error);
+      toast({
+        title: "Error",
+        description: "An unexpected error occurred",
+        variant: "destructive"
+      });
+    } finally {
+      setIsLoadingDosingTime(false);
+    }
+  };
+
+  const handleDosingTimeDialogOpen = async (open: boolean) => {
+    setIsDosingTimeDialogOpen(open);
+    if (open && deviceName) {
+      // Load current dosing_time when opening dialog
+      await loadDosingTime();
+    }
+  };
   
   const { toast } = useToast();
 
@@ -951,9 +1026,57 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         {/* Auto-Dosing Toggle */}
         <div className="px-4 py-3 rounded-xl border border-gray-300 bg-card mt-4">
           <div className="flex items-center justify-between gap-4">
-            <h3 className="text-base font-semibold text-foreground">
-              Auto-Dosing
-            </h3>
+            <Dialog open={isDosingTimeDialogOpen} onOpenChange={handleDosingTimeDialogOpen}>
+              <DialogTrigger asChild>
+                <h3 className="text-base font-semibold text-foreground cursor-pointer hover:text-primary transition-colors">
+                  Auto-Dosing
+                </h3>
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-sm">
+                <DialogHeader>
+                  <DialogTitle>Configure Auto-Dosing</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div>
+                    <Label htmlFor="dosing-time" className="text-sm font-semibold mb-2 block">
+                      Dosing time (s)
+                    </Label>
+                    <Select 
+                      value={dosingTime.toString()} 
+                      onValueChange={(value) => setDosingTime(parseInt(value, 10))}
+                      disabled={isLoadingDosingTime}
+                    >
+                      <SelectTrigger className="bg-card border-2 border-border">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="15">15s</SelectItem>
+                        <SelectItem value="30">30s</SelectItem>
+                        <SelectItem value="60">60s</SelectItem>
+                        <SelectItem value="90">90s</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="flex gap-3 pt-2">
+                    <Button 
+                      variant="outline" 
+                      onClick={() => setIsDosingTimeDialogOpen(false)} 
+                      className="flex-1 border-slate-300"
+                      disabled={isLoadingDosingTime}
+                    >
+                      Cancel
+                    </Button>
+                    <Button 
+                      onClick={handleSaveDosingTime} 
+                      className="flex-1 bg-primary text-primary-foreground hover:opacity-90 border-slate-300"
+                      disabled={isLoadingDosingTime}
+                    >
+                      {isLoadingDosingTime ? 'Saving...' : 'Save'}
+                    </Button>
+                  </div>
+                </div>
+              </DialogContent>
+            </Dialog>
             <button
               type="button"
               onClick={handleToggleAutoDosing}

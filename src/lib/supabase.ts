@@ -599,6 +599,65 @@ export async function saveDeviceAutoDosingConfig(deviceName: string, auto_dosing
 }
 
 /**
+ * Get device dosing_time from device_management table
+ */
+export async function getDeviceDosingTime(deviceName: string): Promise<{ success: boolean; dosing_time?: number; error?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('dosing_time')
+      .eq('device', deviceName)
+      .maybeSingle()
+
+    if (error) {
+      console.error('❌ Error fetching device dosing_time:', error)
+      return { success: false, error: error.message }
+    }
+
+    if (data) {
+      return { 
+        success: true, 
+        dosing_time: data.dosing_time ?? undefined
+      }
+    }
+
+    return { success: true } // No device found, use defaults
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ getDeviceDosingTime exception:', err)
+    return { success: false, error: errorMsg }
+  }
+}
+
+/**
+ * Save device dosing_time to device_management table
+ */
+export async function saveDeviceDosingTime(deviceName: string, dosing_time: number): Promise<{ success: boolean; error?: string }> {
+  try {
+    const updateData: any = {
+      dosing_time,
+      updated_at: new Date().toISOString()
+    }
+
+    const { error } = await supabase
+      .from('device_management')
+      .update(updateData)
+      .eq('device', deviceName)
+
+    if (error) {
+      console.error('❌ Error saving device dosing_time:', error)
+      return { success: false, error: error.message }
+    }
+
+    return { success: true }
+  } catch (err: any) {
+    const errorMsg = `Exception: ${err?.message || String(err)}`
+    console.error('❌ saveDeviceDosingTime exception:', err)
+    return { success: false, error: errorMsg }
+  }
+}
+
+/**
  * Fetch Water Level sensor configuration (tank max) from sensor_config table
  */
 export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; error?: string }> {
