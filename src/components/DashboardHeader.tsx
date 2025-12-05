@@ -194,8 +194,10 @@ const DashboardHeader = ({
             <Button
               variant="outline"
               size="sm"
+              onClick={onDeviceManagementClick}
               className={`
                 w-10 h-10 p-0 rounded-lg border-0 relative
+                ${onDeviceManagementClick ? 'cursor-pointer' : ''}
                 ${deviceStatus === 'online' 
                   ? 'bg-emerald-500 text-white hover:bg-emerald-600' 
                   : deviceStatus === 'connecting'
@@ -205,10 +207,10 @@ const DashboardHeader = ({
               `}
               title={
                 deviceStatus === 'online' 
-                  ? 'Device online' 
+                  ? onDeviceManagementClick ? 'Device online - Click to manage devices' : 'Device online'
                   : deviceStatus === 'connecting'
-                  ? 'Connecting to device...'
-                  : 'Device offline'
+                  ? onDeviceManagementClick ? 'Connecting to device... - Click to manage devices' : 'Connecting to device...'
+                  : onDeviceManagementClick ? 'Device offline - Click to manage devices' : 'Device offline'
               }
             >
               {deviceStatus === 'online' ? (
@@ -245,17 +247,6 @@ const DashboardHeader = ({
                   >
                     <Shield className="h-5 w-5 mr-3 text-destructive" />
                     <span className="font-medium text-foreground">Admin</span>
-                  </DropdownMenuItem>
-                )}
-
-                {/* Device Management */}
-                {onDeviceManagementClick && (
-                  <DropdownMenuItem
-                    onClick={onDeviceManagementClick}
-                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
-                  >
-                    <Smartphone className="h-5 w-5 mr-3 text-muted-foreground" />
-                    <span className="font-medium text-foreground">Device</span>
                   </DropdownMenuItem>
                 )}
 

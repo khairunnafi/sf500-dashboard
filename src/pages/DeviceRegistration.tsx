@@ -1001,7 +1001,7 @@ const DeviceRegistration: React.FC = () => {
             onClick={handleSkip}
             className="mt-6 text-sm text-foreground hover:text-primary focus:text-primary transition-colors underline-offset-4 hover:underline"
           >
-            Skip for now →
+            Go to dashboard →
           </button>
         )}
 
