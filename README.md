@@ -20,9 +20,16 @@ A real-time hydroponic monitoring dashboard built with React, TypeScript, and Su
 - Tailwind CSS for styling
 - Recharts for data visualization
 
-## Live Demo
+## 🌐 Access URLs
 
-Visit the deployed dashboard: [https://notmohdsaif.github.io/am100](https://notmohdsaif.github.io/am100)
+### Production
+
+- **External URL**: https://iot.redtone.com/am100
+- **Internal Server**: http://10.80.10.190:6265/am100
+
+### Local Development
+
+- **Local URL**: http://localhost:6265/am100
 
 ## Setup
 
