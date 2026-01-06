@@ -7,7 +7,7 @@ import { Loader2, PauseCircle, PlayCircle, Trash2, MoreVertical, Edit2 } from 'l
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
-import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule } from '@/lib/supabase';
+import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump } from '@/lib/supabase';
 import ScheduleManager from '@/components/Schedule';
 
 interface ExtendedSchedule extends RelaySchedule {
@@ -74,23 +74,35 @@ const SchedulePage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [scheduleToEdit, setScheduleToEdit] = useState<RelaySchedule | null>(null);
 
+  // Auto-dosing and mixing pump state for the selected device
+  const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
+  const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
+
   const [relayNames, setRelayNames] = useState<Record<string, string>>(() => {
     const saved = localStorage.getItem('relayNames');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        return {
+          '1': parsed['1'] || 'Dosing',
+          '3': parsed['3'] || 'Mixing',
+        };
       } catch {
-        return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+        return { '1': 'Dosing', '3': 'Mixing' };
       }
     }
-    return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+    return { '1': 'Dosing', '3': 'Mixing' };
   });
 
   const loadRelayNames = () => {
     const saved = localStorage.getItem('relayNames');
     if (saved) {
       try {
-        setRelayNames(JSON.parse(saved));
+        const parsed = JSON.parse(saved);
+        setRelayNames({
+          '1': parsed['1'] || 'Dosing',
+          '3': parsed['3'] || 'Mixing',
+        });
       } catch {
         // ignore
       }
@@ -117,26 +129,61 @@ const SchedulePage: React.FC = () => {
     setIsLoading(false);
   }, []);
 
+  // Load auto-dosing and mixing pump config for the selected device
+  const loadDeviceConfig = useCallback(async (deviceName?: string | null) => {
+    if (!deviceName) {
+      setAutoDosingEnabled(false);
+      setMixingPumpEnabled(false);
+      return;
+    }
+
+    try {
+      const [autoResult, mixingResult] = await Promise.all([
+        getDeviceAutoDosingConfig(deviceName),
+        getDeviceMixingPump(deviceName),
+      ]);
+
+      if (autoResult.success && autoResult.auto_dosing !== undefined) {
+        setAutoDosingEnabled(autoResult.auto_dosing);
+      } else {
+        setAutoDosingEnabled(false);
+      }
+
+      if (mixingResult.success && mixingResult.mixing_pump !== undefined) {
+        setMixingPumpEnabled(mixingResult.mixing_pump);
+      } else {
+        setMixingPumpEnabled(false);
+      }
+    } catch (err) {
+      console.error('Error loading device auto-dosing / mixing config:', err);
+      setAutoDosingEnabled(false);
+      setMixingPumpEnabled(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadRelayNames();
     const initialDevice = localStorage.getItem('selectedDeviceName');
     setSelectedDeviceId(initialDevice);
     loadSchedules(initialDevice);
+    loadDeviceConfig(initialDevice);
     const handleStorage = () => {
       loadRelayNames();
       const updatedDevice = localStorage.getItem('selectedDeviceName');
       setSelectedDeviceId(updatedDevice);
       loadSchedules(updatedDevice);
+      loadDeviceConfig(updatedDevice);
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [loadSchedules]);
+  }, [loadSchedules, loadDeviceConfig]);
 
   useEffect(() => {
     if (selectedDeviceId) {
       loadSchedules(selectedDeviceId);
+      loadDeviceConfig(selectedDeviceId);
     }
-  }, [selectedDeviceId, loadSchedules]);
+  }, [selectedDeviceId, loadSchedules, loadDeviceConfig]);
 
   const formatTime = (schedule: ExtendedSchedule) => {
     const date = new Date();
@@ -366,11 +413,6 @@ const SchedulePage: React.FC = () => {
             )}
           </CardContent>
         </Card>
-        <div className="text-center">
-          <p className="text-sm text-muted-foreground font-medium">
-            Powered by REDtone IOT
-          </p>
-        </div>
       </div>
       <ScheduleManager
         open={isDialogOpen}
@@ -386,6 +428,8 @@ const SchedulePage: React.FC = () => {
         }}
         deviceId={selectedDeviceId}
         scheduleToEdit={scheduleToEdit}
+        autoDosingEnabled={autoDosingEnabled}
+        mixingPumpEnabled={mixingPumpEnabled}
       />
     </div>
   );

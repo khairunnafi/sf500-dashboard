@@ -46,7 +46,7 @@ class ErrorBoundary extends Component<Props, State> {
             boxShadow: '0 4px 12px rgba(0,0,0,0.1)'
           }}>
             <h1 style={{ color: 'hsl(var(--primary))', marginBottom: '20px', fontSize: '24px' }}>
-              RIOT Monitoring System
+              REDtone IOT
             </h1>
             <h2 style={{ color: 'hsl(var(--foreground))', marginBottom: '15px', fontSize: '18px' }}>
               Something went wrong

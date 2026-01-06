@@ -88,7 +88,7 @@
 <body>
     <div class="container">
         <h1>🌱 PWA Verification Tool</h1>
-        <p class="subtitle">RIOT Monitoring System - Installation Checker</p>
+        <p class="subtitle">REDtone IOT - Installation Checker</p>
 
         <button onclick="runChecks()">🔍 Run All Checks</button>
         <button onclick="checkManifest()">📄 Check Manifest</button>
@@ -104,7 +104,7 @@
                 <li>Tap the <strong>Share</strong> button (square with arrow pointing up)</li>
                 <li>Scroll down and tap <strong>"Add to Home Screen"</strong></li>
                 <li>Tap <strong>"Add"</strong> in the top-right corner</li>
-                <li>Find the "RIOT Monitor" icon on your home screen</li>
+                <li>Find the "REDtone IOT" icon on your home screen</li>
                 <li>Tap to launch the app!</li>
             </ol>
         </div>
@@ -123,7 +123,7 @@
             // Check 2: Service Worker Registration
             if (swSupported) {
                 try {
-                    const registration = await navigator.serviceWorker.getRegistration('/am100/');
+                    const registration = await navigator.serviceWorker.getRegistration('/sf500/');
                     addResult('Service Worker Registration', !!registration,
                         registration ? `Registered at: ${registration.scope}` : 'Not registered yet');
                     

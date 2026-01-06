@@ -59,7 +59,7 @@ const Login: React.FC = () => {
               {/* REDtone Logo */}
               <div className="flex-1">
                 <img 
-                  src="/am100/redtone-logo.png" 
+                  src="/sf500/redtone-logo.png" 
                   alt="REDtone" 
                   className="h-8 w-auto"
                 />
@@ -67,7 +67,7 @@ const Login: React.FC = () => {
               {/* Organic GIF Logo */}
               <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-lg overflow-hidden">
                 <img 
-                  src="/am100/organic.gif" 
+                  src="/sf500/organic.gif" 
                   alt="Logo" 
                   className="w-12 h-12 object-contain"
                 />

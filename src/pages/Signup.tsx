@@ -41,7 +41,7 @@ const Signup: React.FC = () => {
 
     try {
       // Build redirect URL with base path for production
-      const basePath = import.meta.env.PROD ? '/am100' : '';
+      const basePath = import.meta.env.PROD ? '/sf500' : '';
       const redirectTo = `${window.location.origin}${basePath}/login`;
       
       const { data, error } = await supabase.auth.signUp({
@@ -221,7 +221,7 @@ const Signup: React.FC = () => {
               <ArrowLeft className="h-5 w-5" />
             </button>
             <img 
-              src="/am100/redtone-logo.png" 
+              src="/sf500/redtone-logo.png" 
               alt="REDtone" 
               className="h-8 w-auto"
             />

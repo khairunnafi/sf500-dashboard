@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,6 +29,8 @@ interface ScheduleManagerProps {
   onScheduleCreated?: () => void;
   deviceId?: string | null;
   scheduleToEdit?: RelaySchedule | null;
+  autoDosingEnabled?: boolean;
+  mixingPumpEnabled?: boolean;
 }
 
 const ScheduleManager: React.FC<ScheduleManagerProps> = ({
@@ -38,6 +40,8 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
   onScheduleCreated,
   deviceId,
   scheduleToEdit,
+  autoDosingEnabled = false,
+  mixingPumpEnabled = false,
 }) => {
   const normalizeRelayId = (relayId: string) => {
     const match = relayId?.match(/\d+/);
@@ -60,26 +64,53 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const { toast } = useToast();
 
+
   // Form state
   const [scheduleName, setScheduleName] = useState('');
   const [hour, setHour] = useState('08');
   const [minute, setMinute] = useState('00');
   const [selectedRelay, setSelectedRelay] = useState('relay1');
+
+  // Reset selectedRelay if it becomes unavailable
+  useEffect(() => {
+    // If Relay 1 is selected but auto-dosing is enabled, switch to Relay 2 if available
+    if (autoDosingEnabled && selectedRelay === 'relay1') {
+      if (!mixingPumpEnabled) {
+        setSelectedRelay('relay2');
+      } else {
+        // Both enabled, can't use either - but this shouldn't happen as dropdown should be disabled
+        setSelectedRelay('relay1'); // Keep current but it won't be selectable
+      }
+    }
+    // If Relay 2 is selected but mixing pump is enabled, switch to Relay 1 if available
+    else if (mixingPumpEnabled && selectedRelay === 'relay2') {
+      if (!autoDosingEnabled) {
+        setSelectedRelay('relay1');
+      } else {
+        // Both enabled, can't use either
+        setSelectedRelay('relay2'); // Keep current but it won't be selectable
+      }
+    }
+  }, [autoDosingEnabled, mixingPumpEnabled, selectedRelay]);
   const [duration, setDuration] = useState(20);
   const [day, setDay] = useState<'Daily' | 'Weekdays' | 'Weekends' | 'Custom'>('Daily');
   const [customDays, setCustomDays] = useState<string[]>([]); // Used when day === 'Custom'
 
-  // Load relay names from localStorage (same as manual control card)
+  // Load relay names from localStorage (same as manual control card) - only relays 1 & 3
   const [relayNames, setRelayNames] = useState<{ [key: string]: string }>(() => {
     const saved = localStorage.getItem('relayNames');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        return {
+          '1': parsed['1'] || 'Dosing',
+          '2': parsed['2'] || 'Mixing',
+        };
       } catch {
-        return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+        return { '1': 'Dosing', '2': 'Mixing' };
       }
     }
-    return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+    return { '1': 'Dosing', '2': 'Mixing' };
   });
 
   // Update relay names when localStorage changes or dialog opens
@@ -88,7 +119,11 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       const saved = localStorage.getItem('relayNames');
       if (saved) {
         try {
-          setRelayNames(JSON.parse(saved));
+          const parsed = JSON.parse(saved);
+          setRelayNames({
+            '1': parsed['1'] || 'Dosing',
+            '2': parsed['2'] || 'Mixing',
+          });
         } catch {
           // Ignore parse errors
         }
@@ -108,11 +143,37 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     return () => window.removeEventListener('storage', updateRelayNames);
   }, [isOpen]);
 
+  // Compute available relays based on auto-dosing and mixing pump state
+  // We now only support two functional relays for scheduling:
+  // - Relay 1: Dosing
+  // - Relay 2: Mixing
+  // Any other relays (2, 4, etc.) are intentionally ignored here so
+  // names like "Fertigation" / "Irrigation" do not appear in the schedule UI.
+  const availableRelays = useMemo(() => {
+    const relays: { value: string; label: string }[] = [];
+
+    // Relay 1 (Dosing) - only include when auto-dosing is OFF
+    if (!autoDosingEnabled) {
+      relays.push({
+        value: 'relay1',
+        label: relayNames['1'] || 'Relay 1',
+      });
+    }
+
+    // Relay 2 (Mixing) - only include when mixing pump is OFF
+    if (!mixingPumpEnabled) {
+      relays.push({
+        value: 'relay2',
+        label: relayNames['2'] || 'Relay 2',
+      });
+    }
+
+    return relays;
+  }, [relayNames, autoDosingEnabled, mixingPumpEnabled]);
+
   // Load schedules from Supabase
   const loadSchedules = useCallback(async (targetDevice?: string | null) => {
-    console.log('📅 Loading schedules from Supabase...');
     const data = await fetchSchedules(targetDevice);
-    console.log('📅 Loaded schedules:', data);
     setSchedules(data.map(s => ({
       id: s.id,
       name: s.schedule_name,
@@ -164,12 +225,20 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       setScheduleName('');
       setHour('08');
       setMinute('00');
-      setSelectedRelay('relay1');
+      // Set default relay based on availability
+      if (!autoDosingEnabled) {
+        setSelectedRelay('relay1'); // Relay 1 available
+      } else if (!mixingPumpEnabled) {
+        setSelectedRelay('relay2'); // Only Relay 2 available
+      } else {
+        // Both unavailable - set to relay1 but it won't be in dropdown
+        setSelectedRelay('relay1');
+      }
       setDuration(20);
       setDay('Daily');
       setCustomDays([]);
     }
-  }, [scheduleToEdit, isOpen]);
+  }, [scheduleToEdit, isOpen, autoDosingEnabled, mixingPumpEnabled]);
 
   // Check schedules every second
   useEffect(() => {
@@ -203,8 +272,6 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
   };
 
   const executeSchedule = (schedule: Schedule) => {
-    console.log(`🕐 Executing schedule: ${schedule.name}`);
-    
     toast({
       title: "Schedule Triggered",
       description: `${schedule.name} - ${schedule.relay.toUpperCase()} turning ${schedule.state.toUpperCase()}`,
@@ -224,7 +291,6 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     // If state is ON with duration, schedule auto-off
     if (schedule.state === 'on' && schedule.duration > 0 && onScheduleExecute) {
       setTimeout(() => {
-        console.log(`🕐 Auto-turning OFF ${schedule.relay} after ${schedule.duration} seconds`);
         toast({
           title: "Schedule Auto-Off",
           description: `${schedule.relay.toUpperCase()} turned OFF after ${schedule.duration}s`,
@@ -236,10 +302,10 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
 
   const handleSaveSchedule = async () => {
     // Validate required fields
-    if (!duration || duration <= 0) {
+    if (!duration || duration <= 0 || duration > 900) {
       toast({
-        title: "Duration Required",
-        description: "Please enter a valid duration (greater than 0)",
+        title: "Invalid Duration",
+        description: "Please enter a duration between 1 and 900 seconds (max 15 minutes).",
         variant: "destructive"
       });
       return;
@@ -298,7 +364,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       finalScheduleName = `Schedule_${nextNumber.toString().padStart(2, '0')}`;
     }
 
-    const resolvedDeviceId = deviceId ?? localStorage.getItem('selectedDeviceName') ?? 'am100_9ad3ec';
+    const resolvedDeviceId = deviceId ?? localStorage.getItem('selectedDeviceName') ?? 'sf500_9ad3ec';
 
     if (!resolvedDeviceId) {
       toast({
@@ -321,18 +387,13 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       day: dayArray, // Store the actual days selected
       status: scheduleToEdit?.status ?? true,
     };
-    console.log('💾 Schedule data:', scheduleData);
 
     // Update or create schedule
     let result;
     if (scheduleToEdit) {
-      console.log('💾 Updating schedule...');
       result = await updateSchedule(scheduleToEdit.id, scheduleData);
-      console.log('💾 Update schedule result:', result);
     } else {
-      console.log('💾 Creating schedule...');
       result = await createSchedule(scheduleData);
-      console.log('💾 Create schedule result:', result);
     }
 
     if (result) {
@@ -455,15 +516,20 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label htmlFor="relay">Relay *</Label>
-              <Select value={selectedRelay} onValueChange={setSelectedRelay}>
+              <Select
+                key={`relay-select-${autoDosingEnabled}-${mixingPumpEnabled}`}
+                value={selectedRelay}
+                onValueChange={setSelectedRelay}
+              >
                 <SelectTrigger id="relay" className="mt-1 bg-white">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="relay1">{relayNames['1'] || 'Relay 1'}</SelectItem>
-                  <SelectItem value="relay2">{relayNames['2'] || 'Relay 2'}</SelectItem>
-                  <SelectItem value="relay3">{relayNames['3'] || 'Relay 3'}</SelectItem>
-                  <SelectItem value="relay4">{relayNames['4'] || 'Relay 4'}</SelectItem>
+                  {availableRelays.map((relay) => (
+                    <SelectItem key={relay.value} value={relay.value}>
+                      {relay.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -474,9 +540,18 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
                 id="duration"
                 type="number"
                 min="1"
-                max="3600"
+                max="900"
                 value={duration}
-                onChange={(e) => setDuration(parseInt(e.target.value) || 20)}
+                onChange={(e) => {
+                  const raw = parseInt(e.target.value, 10);
+                  if (Number.isNaN(raw)) {
+                    setDuration(0);
+                    return;
+                  }
+                  // Clamp between 1 and 900 seconds (15 minutes)
+                  const clamped = Math.min(900, Math.max(1, raw));
+                  setDuration(clamped);
+                }}
                 className="mt-1 bg-white"
                 required
               />

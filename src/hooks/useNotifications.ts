@@ -53,7 +53,6 @@ export const useNotifications = () => {
     const lastSent = lastSentRef.current[tag] || 0;
     if (now - lastSent < NOTIFICATION_COOLDOWN_MS) {
       // Too soon, skip notification
-      console.log(`⏳ Notification "${tag}" skipped due to cooldown.`);
       return false;
     }
     lastSentRef.current[tag] = now;
@@ -71,18 +70,13 @@ export const useNotifications = () => {
         const registration = await navigator.serviceWorker.ready;
         await registration.showNotification(options.title, {
           body: options.body,
-          icon: options.icon || '/am100/organic.gif',
-          badge: options.badge || '/am100/organic.gif',
+          icon: options.icon || '/organic.gif',
+          badge: options.badge || '/organic.gif',
           tag,
-          requireInteraction: options.requireInteraction ?? true,
+          requireInteraction: options.requireInteraction ?? false,
           data: options.data,
-          actions: [
-            { action: 'view', title: 'View Dashboard' },
-            { action: 'dismiss', title: 'Dismiss' }
-          ],
           ...('vibrate' in navigator && { vibrate: [200, 100, 200] })
         } as NotificationOptions);
-        console.log('📬 Notification sent:', options.title);
         return true;
       }
     } catch (error) {

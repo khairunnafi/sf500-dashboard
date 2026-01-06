@@ -1,9 +1,9 @@
 services:
-  am100-dashboard:
+  sf500-dashboard:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: am100-dashboard
+    container_name: sf500-dashboard
     ports:
       - "6265:80"
     restart: unless-stopped

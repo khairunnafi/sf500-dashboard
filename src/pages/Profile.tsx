@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation } from '@/lib/supabase';
+import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation, getUserSiteName, saveUserSiteName } from '@/lib/supabase';
 import { Skeleton } from '@/components/ui/skeleton';
 import { 
   Edit2, 
@@ -18,7 +18,8 @@ import {
   Building, 
   Key, 
   LogOut,
-  CheckCircle2
+  CheckCircle2,
+  Map
 } from 'lucide-react';
 
 const Profile: React.FC = () => {
@@ -27,6 +28,7 @@ const Profile: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editedName, setEditedName] = useState('');
+  const [editedSiteName, setEditedSiteName] = useState('');
   const [editedCity, setEditedCity] = useState('');
   const [editedState, setEditedState] = useState('');
   const [isEmailVerified, setIsEmailVerified] = useState(false);
@@ -54,15 +56,19 @@ const Profile: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      // Fetch profile and location in parallel to reduce wait time
-      const [data, locationResult] = await Promise.all([
+      // Get the currently selected device from localStorage
+      const selectedDeviceName = localStorage.getItem('selectedDeviceName');
+      
+      // Fetch profile, location, and site name in parallel to reduce wait time
+      const [data, locationResult, siteNameResult] = await Promise.all([
         getCurrentUserProfile(),
-        getUserLocation(),
+        getUserLocation(selectedDeviceName || undefined),
+        getUserSiteName(selectedDeviceName || undefined),
       ]);
-      console.log('📥 Loaded profile data:', data);
       if (!data) {
         setProfile(null);
         setEditedName('');
+        setEditedSiteName('');
         setEditedCity('');
         setEditedState('');
         setError('User not found.');
@@ -70,16 +76,11 @@ const Profile: React.FC = () => {
       }
       const city = locationResult.city || '';
       const state = locationResult.state || '';
-      
-      console.log('✅ Setting profile with:', { 
-        full_name: data.full_name, 
-        city: city, 
-        state: state,
-        name: (data as any).name // Check if name field exists
-      });
+      const siteName = siteNameResult.site_name || '';
       
       setProfile(data);
       setEditedName(data.full_name || '');
+      setEditedSiteName(siteName);
       setEditedCity(city);
       setEditedState(state);
     } catch (err) {
@@ -87,6 +88,7 @@ const Profile: React.FC = () => {
       setProfile(null);
       setError('Unable to load profile. Please try again later.');
       setEditedName('');
+      setEditedSiteName('');
       setEditedCity('');
       setEditedState('');
     } finally {
@@ -115,16 +117,10 @@ const Profile: React.FC = () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         userIdToUse = user.id;
-        console.log('Using user ID for update:', user.id);
-      } else {
-        console.log('No user found, using profile.id:', profile.id);
       }
     } catch (err) {
       console.error('Error getting user ID:', err);
-      console.log('Falling back to profile.id:', profile.id);
     }
-    
-    console.log('Updating profile with:', { userIdToUse, updates: { full_name: sanitizedName } });
     
     // Update profile name
     const profileSuccess = await updateUserProfile(userIdToUse, {
@@ -136,8 +132,33 @@ const Profile: React.FC = () => {
       editedCity.trim(),
       editedState.trim()
     );
+    
+    // Update localStorage cache for dashboard header
+    if (locationSuccess.success) {
+      const city = editedCity.trim();
+      const state = editedState.trim();
+      const formatted = city && state ? `${city}, ${state}` : city || state || '';
+      if (formatted) {
+        localStorage.setItem('dashboard_location', formatted);
+      } else {
+        localStorage.removeItem('dashboard_location');
+      }
+    }
 
-    if (profileSuccess && locationSuccess.success) {
+    // Update site name in device_management table
+    const siteNameSuccess = await saveUserSiteName(editedSiteName.trim());
+    
+    // Update localStorage cache for dashboard header
+    if (siteNameSuccess.success) {
+      const trimmedSiteName = editedSiteName.trim();
+      if (trimmedSiteName) {
+        localStorage.setItem('dashboard_siteName', trimmedSiteName);
+      } else {
+        localStorage.removeItem('dashboard_siteName');
+      }
+    }
+
+    if (profileSuccess && locationSuccess.success && siteNameSuccess.success) {
       toast({
         title: 'Profile Updated',
         description: 'Your profile has been updated successfully'
@@ -150,6 +171,7 @@ const Profile: React.FC = () => {
       const errors = [];
       if (!profileSuccess) errors.push('Failed to update profile name');
       if (!locationSuccess.success) errors.push(locationSuccess.error || 'Failed to update location');
+      if (!siteNameSuccess.success) errors.push(siteNameSuccess.error || 'Failed to update site name');
       
       toast({
         title: 'Update Failed',
@@ -161,13 +183,20 @@ const Profile: React.FC = () => {
   };
 
   const handleCancel = () => {
-    // Reload location from device_management when canceling
-    const loadLocation = async () => {
-      const locationResult = await getUserLocation();
+    // Reload location and site name from device_management when canceling
+    const loadData = async () => {
+      // Get the currently selected device from localStorage
+      const selectedDeviceName = localStorage.getItem('selectedDeviceName');
+      
+      const [locationResult, siteNameResult] = await Promise.all([
+        getUserLocation(selectedDeviceName || undefined),
+        getUserSiteName(selectedDeviceName || undefined),
+      ]);
       setEditedCity(locationResult.city || '');
       setEditedState(locationResult.state || '');
+      setEditedSiteName(siteNameResult.site_name || '');
     };
-    loadLocation();
+    loadData();
     
     setEditedName(profile?.full_name || '');
     setIsEditing(false);
@@ -259,6 +288,15 @@ const Profile: React.FC = () => {
                     <Skeleton className="h-3 w-12" />
                   </div>
                   <Skeleton className="h-6 w-16 rounded-full" />
+                </div>
+
+                {/* Site Name */}
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <Skeleton className="h-3 w-20" />
+                  </div>
+                  <Skeleton className="h-5 w-32" />
                 </div>
 
                 {/* City */}
@@ -433,6 +471,26 @@ const Profile: React.FC = () => {
                 </Badge>
               </div>
 
+              {/* SITE NAME */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Map className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    Site Name
+                  </label>
+                </div>
+                {isEditing ? (
+                  <Input
+                    value={editedSiteName}
+                    onChange={(e) => setEditedSiteName(e.target.value)}
+                    placeholder="Enter site name"
+                    className="h-10 text-base border-slate-300"
+                  />
+                ) : (
+                  <p className="text-base text-slate-900">{editedSiteName || 'Not set'}</p>
+                )}
+              </div>
+
               {/* CITY */}
               <div>
                 <div className="flex items-center gap-2 mb-1.5">
@@ -518,7 +576,7 @@ const Profile: React.FC = () => {
                     onClick={async () => {
                       if (profile.email) {
                         // Build redirect URL with base path for production
-                        const basePath = import.meta.env.PROD ? '/am100' : '';
+                        const basePath = import.meta.env.PROD ? '/sf500' : '';
                         const redirectTo = `${window.location.origin}${basePath}/reset-password`;
                         
                         const { error } = await supabase.auth.resetPasswordForEmail(profile.email, {
@@ -551,7 +609,13 @@ const Profile: React.FC = () => {
                   </Button>
                   <Button
                     className="w-full h-11 bg-red-600 text-white hover:bg-red-700 flex items-center justify-center gap-2"
-                    onClick={() => supabase.auth.signOut()}
+                    onClick={async () => {
+                      // Clear all user data before logout
+                      const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
+                      clearUserLocalStorage();
+                      await clearReactQueryCache(); // Will import queryClient internally
+                      await supabase.auth.signOut();
+                    }}
                   >
                     <LogOut className="h-4 w-4" />
                     Log Out

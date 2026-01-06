@@ -1,5 +1,5 @@
 {
-  "name": "am100-hydroponic-dashboard",
+  "name": "sf500-hydroponic-dashboard",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -88,6 +88,5 @@
     "vite": "^5.4.1",
     "vite-plugin-pwa": "^1.1.0",
     "workbox-window": "^7.3.0"
-  },
-  "homepage": "https://ashrafmutazar123.github.io/am100"
+  }
 }

@@ -1,4 +1,4 @@
-# AM100 Hydroponic Monitoring & Automation Dashboard
+# SF500 Hydroponic Monitoring & Automation Dashboard
 
 > A production-ready IoT farm automation system for real-time hydroponic monitoring and control
 

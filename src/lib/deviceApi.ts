@@ -55,7 +55,7 @@ export async function getDeviceById(deviceId: string): Promise<Device | null> {
 export async function getDeviceWithSensors(deviceId: string) {
   const [device, sensors] = await Promise.all([
     getDeviceById(deviceId),
-    getDeviceSensors(deviceId)
+    getSensorsByDevice(deviceId)
   ]);
 
   return { device, sensors };
@@ -68,7 +68,7 @@ export async function createDevice(formData: DeviceFormData) {
   const deviceData = {
     device_mac: formattedMac,
     device_name: formData.device_name,
-    device_type: 'ESP32 AM100',
+    device_type: 'ESP32 SF500',
     location: formData.location || 'Pending Configuration',
     status: formData.status || 'pending',
     firmware_version: 'v2.0 (Dynamic Config)',
@@ -134,94 +134,29 @@ export async function deleteDevice(deviceId: string) {
 // ========================================
 // SENSOR CRUD OPERATIONS
 // ========================================
+// Re-export and wrap sensor management functions from supabase.ts to maintain API compatibility
+// These functions are consolidated in supabase.ts for better maintainability
 
-export async function getDeviceSensors(deviceMac: string): Promise<DeviceSensor[]> {
-  const { data, error } = await supabase
-    .from('sensor_management')
-    .select('*')
-    .eq('device_id', deviceMac)
-    .order('modbus_id', { ascending: true });
+import { 
+  getSensorsByDevice,
+  createSensor as createSensorBase,
+  updateSensor as updateSensorBase,
+  deleteSensor as deleteSensorBase
+} from './supabase';
 
-  if (error) {
-    console.error('Error fetching sensors:', error);
-    return [];
-  }
+// Re-export getDeviceSensors with alias for compatibility
+export const getDeviceSensors = getSensorsByDevice;
 
-  return data || [];
-}
-
+// Wrapper for createSensor to match deviceApi.ts API signature
 export async function createSensor(deviceMac: string, formData: SensorFormData) {
-  // Check for duplicate Modbus ID on same device
-  const existing = await supabase
-    .from('sensor_management')
-    .select('modbus_id')
-    .eq('device_id', deviceMac)
-    .eq('modbus_id', formData.modbus_id);
-
-  if (existing.data && existing.data.length > 0) {
-    return {
-      success: false,
-      error: `Modbus ID ${formData.modbus_id} is already in use on this device`
-    };
-  }
-
-  const sensorData = {
-    device_id: deviceMac,
-    sensor_name: formData.sensor_name,
-    sensor_type: formData.sensor_type,
-    modbus_id: formData.modbus_id,
-    modbus_function: formData.modbus_function,
-    register_start: formData.register_start,
-    register_count: formData.register_count,
-    location: formData.location,
-    enabled: formData.enabled,
-    config_json: formData.config_json,
-    created_at: new Date().toISOString()
-  };
-
-  const { data, error } = await supabase
-    .from('sensor_management')
-    .insert([sensorData])
-    .select()
-    .single();
-
-  if (error) {
-    return { success: false, error: error.message };
-  }
-
-  return { success: true, data };
+  return createSensorBase({
+    ...formData,
+    device_id: deviceMac
+  });
 }
 
-export async function updateSensor(sensorId: string, formData: Partial<SensorFormData>) {
-  const updateData: any = { ...formData };
-  updateData.updated_at = new Date().toISOString();
-
-  const { data, error } = await supabase
-    .from('sensor_management')
-    .update(updateData)
-    .eq('id', sensorId)
-    .select()
-    .single();
-
-  if (error) {
-    return { success: false, error: error.message };
-  }
-
-  return { success: true, data };
-}
-
-export async function deleteSensor(sensorId: string) {
-  const { error } = await supabase
-    .from('sensor_management')
-    .delete()
-    .eq('id', sensorId);
-
-  if (error) {
-    return { success: false, error: error.message };
-  }
-
-  return { success: true };
-}
+// Re-export updateSensor and deleteSensor (signatures match)
+export { updateSensorBase as updateSensor, deleteSensorBase as deleteSensor };
 
 // ========================================
 // CONFIGURATION MANAGEMENT

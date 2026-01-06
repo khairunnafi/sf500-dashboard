@@ -41,12 +41,6 @@ const WaterLevelCard = ({
   // Get current water level (latest reading only - no history processing)
   const latestReadingHeight = sensorData && sensorData.length > 0 ? sensorData[0].waterlevel : null;
   
-  // Debug: Log when water level changes
-  useEffect(() => {
-    if (sensorData && sensorData.length > 0) {
-      console.log(`💧 WaterLevelCard - Current Water Level: ${latestReadingHeight} mmH₂O (from sensorData[0].waterlevel)`);
-    }
-  }, [latestReadingHeight, sensorData]);
   
   // Calculate level percentage from latest reading
   const level = latestReadingHeight !== null && tankHeightMm
@@ -310,14 +304,14 @@ const WaterLevelCard = ({
                 <Button 
                   variant="outline" 
                   onClick={() => setIsDialogOpen(false)} 
-                  className="flex-1 py-3 border-border text-foreground hover:bg-muted"
+                  className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
                 >
                   Cancel
                 </Button>
                 <Button 
                   onClick={handleSaveTankHeight} 
                   className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                    shadow-lg hover:shadow-xl transition-all duration-200 border-0"
+                    shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
                 >
                   Save Changes
                 </Button>

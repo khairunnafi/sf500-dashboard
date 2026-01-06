@@ -11,7 +11,6 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
   useEffect(() => {
     // Check if already installed
     if (window.matchMedia('(display-mode: standalone)').matches) {
-      console.log('✅ PWA: App is already installed');
       return;
     }
 
@@ -22,7 +21,6 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
       setDeferredPrompt(e);
       // Show the install prompt
       setShowPrompt(true);
-      console.log('📱 PWA: Install prompt ready');
     };
 
     window.addEventListener('beforeinstallprompt', handler);
@@ -41,15 +39,7 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
     deferredPrompt.prompt();
 
     // Wait for the user to respond to the prompt
-    const { outcome } = await deferredPrompt.userChoice;
-
-    console.log(`📱 PWA: User response to install prompt: ${outcome}`);
-
-    if (outcome === 'accepted') {
-      console.log('✅ PWA: User accepted the install prompt');
-    } else {
-      console.log('❌ PWA: User dismissed the install prompt');
-    }
+    await deferredPrompt.userChoice;
 
     // Clear the deferredPrompt for next time
     setDeferredPrompt(null);
@@ -94,7 +84,7 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
           <img src="/organic.gif" alt="App Icon" className="w-16 h-16 rounded-xl flex-shrink-0" />
           
           <div className="flex-1">
-            <h3 className="font-bold text-lg mb-1">Install RIOT Monitoring System</h3>
+            <h3 className="font-bold text-lg mb-1">Install REDtone IOT</h3>
             <p className="text-sm text-white/90 mb-4">
               Install this app on your phone for quick access to your monitoring dashboard anytime!
             </p>

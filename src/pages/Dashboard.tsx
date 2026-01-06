@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import InstallPrompt from '@/components/InstallPrompt';
 import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
-import ActivityCard from '@/components/ActivityCard';
+import ActivityCard, { logActivity } from '@/components/ActivityCard';
 
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -49,6 +49,7 @@ const Dashboard = () => {
   const [selectedDeviceName, setSelectedDeviceName] = useState<string | null>(null);
   const [deviceLoading, setDeviceLoading] = useState(true);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
+  const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const { toast } = useToast();
@@ -308,6 +309,12 @@ const Dashboard = () => {
           setECTarget(deviceConfigResult.ec_target);
         }
       }
+      
+      // Load mixing_pump from device_management
+      const mixingPumpResult = await getDeviceMixingPump(selectedDeviceName);
+      if (mixingPumpResult.success && mixingPumpResult.mixing_pump !== undefined) {
+        setMixingPumpEnabled(mixingPumpResult.mixing_pump);
+      }
     };
 
     loadConfigs();
@@ -378,6 +385,16 @@ const Dashboard = () => {
   }
 
   const handleDownload = async () => {
+    // Check if device is selected
+    if (!selectedDeviceName) {
+      toast({
+        title: "No device selected",
+        description: "Please select a device before exporting data.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     // Use selected date range
     const startDate = new Date(exportStart);
     startDate.setHours(0, 0, 0, 0);
@@ -386,54 +403,115 @@ const Dashboard = () => {
 
     const { supabase } = await import('@/lib/supabase');
 
-    // Get total count of records in range
-    const { count, error: countError } = await supabase
-      .from('sensor_metrics')
-      .select('*', { count: 'exact', head: true })
-      .gte('updated_at', startDate.toISOString())
-      .lte('updated_at', endDate.toISOString());
-
-    if (countError || !count || count === 0) {
+    // Get device sensor IDs to identify which sensor_ids to query
+    const { getDeviceSensorInfo } = await import('@/lib/supabase');
+    const sensors = await getDeviceSensorInfo(selectedDeviceName);
+    
+    if (!sensors || sensors.length === 0) {
       toast({
-        title: "No data available",
-        description: "No sensor data found for selected range.",
+        title: "No sensors found",
+        description: `No sensors configured for device ${selectedDeviceName}.`,
         variant: "destructive",
       });
       return;
     }
 
-    // Fetch all records in batches of 1000
-    let allData: any[] = [];
+    // Find sensor IDs for EC and Water Level (Temperature excluded)
+    const ecSensor = sensors.find(s => s.sensor_id.startsWith('ec_'));
+    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'));
+
+    if (!ecSensor && !wlSensor) {
+      toast({
+        title: "No exportable sensors",
+        description: "No EC or Water Level sensors found for this device.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Build list of sensor_ids to query (EC and Water Level only)
+    const sensorIds: string[] = [];
+    if (ecSensor) sensorIds.push(ecSensor.sensor_id);
+    if (wlSensor) sensorIds.push(wlSensor.sensor_id);
+
+    // Fetch all sensor readings for the device and date range
+    let allReadings: any[] = [];
     const batchSize = 1000;
-    for (let from = 0; from < count; from += batchSize) {
-      const to = Math.min(from + batchSize - 1, count - 1);
+    let hasMore = true;
+    let from = 0;
+
+    while (hasMore) {
       const { data, error } = await supabase
         .from('sensor_metrics')
-        .select('updated_at, ec_val, waterlevel, watertemp')
+        .select('id, device, sensor_id, value, updated_at')
+        .eq('device', selectedDeviceName)
+        .in('sensor_id', sensorIds)
         .gte('updated_at', startDate.toISOString())
         .lte('updated_at', endDate.toISOString())
         .order('updated_at', { ascending: true })
-        .range(from, to);
+        .range(from, from + batchSize - 1);
 
       if (error) {
         toast({
           title: "Export failed",
-          description: error.message,
+          description: error.message || "Failed to query sensor data.",
           variant: "destructive",
         });
         return;
       }
-      if (data) allData = allData.concat(data);
+
+      if (data && data.length > 0) {
+        allReadings = allReadings.concat(data);
+        from += batchSize;
+        hasMore = data.length === batchSize;
+      } else {
+        hasMore = false;
+      }
     }
 
-    // Build CSV
+    if (allReadings.length === 0) {
+      toast({
+        title: "No data available",
+        description: `No sensor data found for ${selectedDeviceName} in the selected date range.`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Group readings by timestamp and pivot into combined rows
+    const readingsByTime = new Map<string, { ec?: number; waterlevel?: number; timestamp: string }>();
+
+    allReadings.forEach((reading) => {
+      const timestamp = reading.updated_at;
+      const sensorId = reading.sensor_id;
+      const value = reading.value;
+
+      if (!readingsByTime.has(timestamp)) {
+        readingsByTime.set(timestamp, { timestamp });
+      }
+
+      const row = readingsByTime.get(timestamp)!;
+      
+      if (sensorId.startsWith('ec_')) {
+        // EC is stored in mS/cm
+        row.ec = value;
+      } else if (sensorId.startsWith('wl_')) {
+        // Water level in mmH2O
+        row.waterlevel = value;
+      }
+    });
+
+    // Convert map to array and sort by timestamp
+    const combinedData = Array.from(readingsByTime.values())
+      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+    // Build CSV (without Water Temperature column)
     const csvData = [
-      ['Timestamp', 'EC (mS/cm)', 'Water Level (mmH2O)', 'Water Temperature (°C)'],
-      ...allData.map((reading) => [
-        formatTimestamp(reading.updated_at),
-        (reading.ec_val / 1000).toFixed(2),
-        reading.waterlevel.toFixed(0),
-        reading.watertemp.toFixed(1)
+      ['Timestamp', 'EC (mS/cm)', 'Water Level (mmH2O)'],
+      ...combinedData.map((reading) => [
+        formatTimestamp(reading.timestamp),
+        reading.ec !== undefined ? reading.ec.toFixed(2) : '',
+        reading.waterlevel !== undefined ? reading.waterlevel.toFixed(0) : ''
       ])
     ];
     const csvContent = csvData.map(row => row.join(',')).join('\n');
@@ -441,13 +519,15 @@ const Dashboard = () => {
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sensor-data-${exportStart}_to_${exportEnd}.csv`;
+    // Use just the device name as filename
+    const sanitizedDeviceName = selectedDeviceName.replace(/[^a-zA-Z0-9_-]/g, '_');
+    a.download = `${sanitizedDeviceName}.csv`;
     a.click();
     window.URL.revokeObjectURL(url);
 
     toast({
       title: "Download complete",
-      description: `Exported ${allData.length} records for selected range.`,
+      description: `Exported ${combinedData.length} records for ${selectedDeviceName}.`,
     });
   };
 
@@ -572,9 +652,27 @@ const Dashboard = () => {
       return;
     }
 
+    // Get relay names from localStorage for activity logging
+    const relayNames: { [key: string]: string } = (() => {
+      const saved = localStorage.getItem('relayNames');
+      if (saved) {
+        try {
+          return JSON.parse(saved);
+        } catch {
+          return {};
+        }
+      }
+      return {};
+    })();
+
     // Convert relay1 → R1, relay2 → R2, etc.
     const relayNum = relay.replace('relay', '');
     const command = `R${relayNum}${state ? 'ON' : 'OFF'}`;
+    
+    // Get relay display name for activity logging
+    const getRelayName = (relayNum: string) => {
+      return relayNames[relayNum] || `Relay ${relayNum}`;
+    };
     
     // MQTT broker configuration with dynamic device MAC
     // Use secure WebSocket (wss://) in production (Railway, HTTPS), plain ws in development
@@ -591,7 +689,6 @@ const Dashboard = () => {
     });
     
     client.on('connect', () => {
-      console.log(`[Schedule] Publishing ${command} to ${MQTT_TOPIC_RELAY} (Device: ${selectedDeviceMAC})`);
       client.publish(MQTT_TOPIC_RELAY, command, { qos: 1 }, (err) => {
         if (err) {
           console.error('[Schedule] Publish error:', err);
@@ -605,6 +702,26 @@ const Dashboard = () => {
             title: "Schedule Executed",
             description: `${command} sent successfully${duration ? ` (auto-off in ${duration}s)` : ''}`,
           });
+          
+          // Log relay activity for schedule-triggered actions
+          if (state) {
+            // Relay turned ON
+            const durationLabel = duration ? `${duration} second${duration !== 1 ? 's' : ''}` : '';
+            const message = duration 
+              ? `${getRelayName(relayNum)} turned ON via schedule${durationLabel ? ` for ${durationLabel}` : ''}`
+              : `${getRelayName(relayNum)} turned ON via schedule`;
+            logActivity('relay', message, {
+              relay: relayNum,
+              source: 'schedule',
+              duration: duration
+            });
+          } else {
+            // Relay turned OFF (either immediate or auto-off after duration)
+            logActivity('relay', `${getRelayName(relayNum)} turned OFF via schedule`, {
+              relay: relayNum,
+              source: 'schedule'
+            });
+          }
         }
         client.end();
       });
@@ -626,7 +743,6 @@ const Dashboard = () => {
     if (!latestData || !notificationsEnabled) return;
 
     const ec_ms = latestData.ec_val / 1000;
-    const temp = latestData.watertemp;
     const level = latestData.waterlevel;
 
     // EC Alerts
@@ -635,6 +751,7 @@ const Dashboard = () => {
         title: '🔻 EC Level LOW',
         body: `EC: ${ec_ms.toFixed(2)} mS/cm (Min: ${thresholds.ec_min} mS/cm)\nNutrient solution may be weak.`,
         tag: 'ec-low',
+        requireInteraction: false,
         data: { type: 'ec', status: 'low', value: ec_ms }
       });
     } else if (ec_ms > thresholds.ec_max) {
@@ -642,24 +759,8 @@ const Dashboard = () => {
         title: '🔺 EC Level HIGH',
         body: `EC: ${ec_ms.toFixed(2)} mS/cm (Max: ${thresholds.ec_max} mS/cm)\nNutrient solution may be too concentrated.`,
         tag: 'ec-high',
+        requireInteraction: false,
         data: { type: 'ec', status: 'high', value: ec_ms }
-      });
-    }
-
-    // Temperature Alerts
-    if (temp < thresholds.temp_min) {
-      sendNotification({
-        title: '🔻 Temperature LOW',
-        body: `Water Temp: ${temp}°C (Min: ${thresholds.temp_min}°C)\nMay slow plant growth.`,
-        tag: 'temp-low',
-        data: { type: 'temperature', status: 'low', value: temp }
-      });
-    } else if (temp > thresholds.temp_max) {
-      sendNotification({
-        title: '🔺 Temperature HIGH',
-        body: `Water Temp: ${temp}°C (Max: ${thresholds.temp_max}°C)\nMay stress plants.`,
-        tag: 'temp-high',
-        data: { type: 'temperature', status: 'high', value: temp }
       });
     }
 
@@ -669,7 +770,7 @@ const Dashboard = () => {
         title: '🚨 Water Level CRITICAL',
         body: `Level: ${level} mmH₂O (Min: ${thresholds.waterlevel_min} mmH₂O)\nRefill reservoir immediately!`,
         tag: 'water-critical',
-        requireInteraction: true,
+        requireInteraction: false,
         data: { type: 'waterlevel', status: 'critical', value: level }
       });
     } else if (level > thresholds.waterlevel_max) {
@@ -677,6 +778,7 @@ const Dashboard = () => {
         title: '⚠️ Water Level HIGH',
         body: `Level: ${level} mmH₂O (Max: ${thresholds.waterlevel_max} mmH₂O)\nRisk of overflow.`,
         tag: 'water-high',
+        requireInteraction: false,
         data: { type: 'waterlevel', status: 'high', value: level }
       });
     }
@@ -684,18 +786,16 @@ const Dashboard = () => {
 
   // Add to your existing useEffect where you fetch sensor data
   useEffect(() => {
-    if (dataHistory && dataHistory.length > 0) {
+    if (dataHistory && dataHistory.length > 0 && notificationsEnabled) {
       const latestData = dataHistory[0];
       checkAlertsAndNotify(latestData, {
         ec_min: ecThreshold.min,
         ec_max: ecThreshold.max,
-        temp_min: 20,
-        temp_max: 30,
         waterlevel_min: waterlevelMin,
         waterlevel_max: waterlevelMax
       });
     }
-  }, [dataHistory]);
+  }, [dataHistory, ecThreshold.min, ecThreshold.max, waterlevelMin, waterlevelMax, notificationsEnabled, sendNotification]);
 
   return (
     <>
@@ -788,7 +888,6 @@ const Dashboard = () => {
           ) : (
             <>
               <DashboardHeader
-            farmName="RIOT Monitoring System"
             lastUpdate={lastUpdate}
             isOnline={isOnline}
             deviceStatus={deviceStatus.status}
@@ -810,17 +909,28 @@ const Dashboard = () => {
         <ScheduleManager 
           onScheduleExecute={handleScheduleExecute}
           open={isScheduleOpen}
-          onOpenChange={setIsScheduleOpen}
+          onOpenChange={async (open) => {
+            setIsScheduleOpen(open);
+            // Reload mixing pump state when dialog opens to ensure it's up to date
+            if (open && selectedDeviceName) {
+              const mixingPumpResult = await getDeviceMixingPump(selectedDeviceName);
+              if (mixingPumpResult.success && mixingPumpResult.mixing_pump !== undefined) {
+                setMixingPumpEnabled(mixingPumpResult.mixing_pump);
+              }
+            }
+          }}
           deviceId={selectedDeviceName}
+          autoDosingEnabled={autoDosingEnabled}
+          mixingPumpEnabled={mixingPumpEnabled}
         />
 
         {/* Export Data Dialog */}
         <Dialog open={isExportDialogOpen} onOpenChange={setIsExportDialogOpen}>
-          <DialogContent className="sm:max-w-xl bg-white rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-                <Download className="h-6 w-6 text-primary" />
-                Select Date Range for Export
+          <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
+            <DialogHeader className="pb-6">
+              <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
+                <span className="text-lg font-semibold text-foreground">Select Date Range for Export</span>
+                <span className="text-sm font-medium text-muted-foreground mt-0.5">Export sensor data to CSV</span>
               </DialogTitle>
             </DialogHeader>
             
@@ -837,23 +947,20 @@ const Dashboard = () => {
               <Button
                 variant="outline"
                 onClick={() => setIsExportDialogOpen(false)}
-                className="flex-1 bg-white text-foreground border-border hover:bg-primary hover:text-primary-foreground active:bg-primary active:text-primary-foreground transition-all"
+                className="flex-1 py-3 bg-white text-foreground border-[1px] border-slate-300 hover:bg-muted transition-all"
               >
                 Cancel
               </Button>
               <Button
-                variant="outline"
                 onClick={() => {
                   setIsExportDialogOpen(false);
                   handleDownload();
                 }}
                 disabled={!exportStart || !exportEnd}
-                className="flex-1 bg-white text-foreground border-border
-                  hover:bg-primary hover:text-primary-foreground active:bg-primary active:text-primary-foreground
-                  disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl rounded-lg"
+                className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
+                  disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 border-[1px] border-slate-300"
               >
-                <Download className="h-4 w-4 mr-2" />
-                Download CSV
+                Download
               </Button>
             </div>
           </DialogContent>
