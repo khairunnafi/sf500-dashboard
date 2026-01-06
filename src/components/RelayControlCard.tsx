@@ -10,18 +10,14 @@ import { Label } from '@/components/ui/label';
 import { Power, Sliders, Activity, Droplets, Play, Pause, Square, Save } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/components/ActivityCard';
-import { getDeviceDosingTime, saveDeviceDosingTime } from '@/lib/supabase';
+import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, disableSchedulesByRelay, supabase } from '@/lib/supabase';
 import mqtt from 'mqtt';
 
 interface RelayState {
   relay1_input: boolean;
   relay2_input: boolean;
-  relay3_input: boolean;
-  relay4_input: boolean;
   relay1_output: boolean;
   relay2_output: boolean;
-  relay3_output: boolean;
-  relay4_output: boolean;
   synced: boolean;
 }
 
@@ -51,12 +47,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [relayState, setRelayState] = useState<RelayState>({
     relay1_input: false,
     relay2_input: false,
-    relay3_input: false,
-    relay4_input: false,
     relay1_output: false,
     relay2_output: false,
-    relay3_output: false,
-    relay4_output: false,
     synced: true
   });
   
@@ -69,15 +61,23 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [remainingTime, setRemainingTime] = useState<number | null>(null);
   const [startTime, setStartTime] = useState<number | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
+  // Track if relay is ON manually (without timer)
+  const [isManuallyOn, setIsManuallyOn] = useState(false);
+  // Track which relay is manually ON (to persist state)
+  const manuallyOnRelayRef = useRef<string | null>(null);
+  // Ref to prevent clearing state prematurely
+  const shouldMaintainManualStateRef = useRef(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [isDosingTimeDialogOpen, setIsDosingTimeDialogOpen] = useState(false);
   const [dosingTime, setDosingTime] = useState<number>(30); // Default to 30s
   const [isLoadingDosingTime, setIsLoadingDosingTime] = useState(false);
+  const [isMixingPumpEnabled, setIsMixingPumpEnabled] = useState(false);
   
   // Refs to track timer state for MQTT message handler
   const timerStateRef = useRef({ isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer });
   // Ref to track if timer was manually stopped (prevents "Timer Complete" notification)
   const isManuallyStoppedRef = useRef(false);
+  // Ref to track device-reported expected end time (ET) for robust timer sync
+  const expectedEndTimeRef = useRef<number | null>(null);
   
   // Update refs when state changes
   useEffect(() => {
@@ -89,12 +89,18 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     const saved = localStorage.getItem('relayNames');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        // Only keep relays 1 and 2 for now
+        return {
+          '1': parsed['1'] || 'Dosing',
+          '2': parsed['2'] || 'Mixing',
+        };
       } catch {
-        return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+        return { '1': 'Dosing', '2': 'Mixing' };
       }
     }
-    return { '1': 'Relay 1', '2': 'Relay 2', '3': 'Relay 3', '4': 'Relay 4' };
+    // Defaults for only the two supported relays
+    return { '1': 'Dosing', '2': 'Mixing' };
   });
   
   // Get relay display name
@@ -113,10 +119,41 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
   }, [propAutoDosingEnabled]);
 
-  // Load dosing_time when device changes
+  // Reset selectedRelay if it becomes unavailable
+  useEffect(() => {
+    // If Relay 1 is selected but auto-dosing is enabled, switch to Relay 2 if available
+    if (isAutoDosingEnabled && selectedRelay === '1' && !isMixingPumpEnabled) {
+      setSelectedRelay('2');
+    }
+    // If Relay 2 is selected but mixing pump is enabled, switch to Relay 1 if available
+    else if (isMixingPumpEnabled && selectedRelay === '2' && !isAutoDosingEnabled) {
+      setSelectedRelay('1');
+    }
+  }, [isAutoDosingEnabled, isMixingPumpEnabled, selectedRelay]);
+
+  // Handle schedule disabling when auto-dosing or mixing pump changes
+  useEffect(() => {
+    if (!deviceName) return;
+
+    const handleScheduleDisabling = async () => {
+      if (isAutoDosingEnabled) {
+        // Auto-dosing on: disable Relay 1 schedules
+        await disableSchedulesByRelay(deviceName, 'relay01');
+      }
+      if (isMixingPumpEnabled) {
+        // Mixing pump on: disable Relay 2 schedules
+        await disableSchedulesByRelay(deviceName, 'relay02');
+      }
+    };
+
+    handleScheduleDisabling();
+  }, [deviceName, isAutoDosingEnabled, isMixingPumpEnabled]);
+
+  // Load dosing_time and mixing_pump when device changes
   useEffect(() => {
     if (deviceName) {
       loadDosingTime();
+      loadMixingPump();
     }
   }, [deviceName]);
 
@@ -132,6 +169,18 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       console.error('Error loading dosing time:', error);
     } finally {
       setIsLoadingDosingTime(false);
+    }
+  };
+
+  const loadMixingPump = async () => {
+    if (!deviceName) return;
+    try {
+      const result = await getDeviceMixingPump(deviceName);
+      if (result.success && result.mixing_pump !== undefined) {
+        setIsMixingPumpEnabled(result.mixing_pump);
+      }
+    } catch (error) {
+      console.error('Error loading mixing pump:', error);
     }
   };
 
@@ -153,7 +202,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           title: "Dosing Time Saved",
           description: `Dosing time set to ${dosingTime}s`,
         });
-        setIsDosingTimeDialogOpen(false);
         logActivity('relay', `Dosing time set to ${dosingTime}s`, {
           dosing_time: dosingTime
         });
@@ -176,14 +224,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
   };
 
-  const handleDosingTimeDialogOpen = async (open: boolean) => {
-    setIsDosingTimeDialogOpen(open);
-    if (open && deviceName) {
-      // Load current dosing_time when opening dialog
-      await loadDosingTime();
-    }
-  };
-  
   const { toast } = useToast();
 
   // Connect to MQTT broker
@@ -194,8 +234,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       return;
     }
 
-    const MQTT_TOPIC_RELAY_UPDATE = `am100/${macSuffix}/relay_update`;
-    const MQTT_TOPIC_RELAY_STATUS = `am100/${macSuffix}/relay_status`;
+    const MQTT_TOPIC_RELAY_UPDATE = `sf500/${macSuffix}/relay_update`;
+    const MQTT_TOPIC_RELAY_STATUS = `sf500/${macSuffix}/relay_status`;
     
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: `relay_control_${Math.random().toString(16).slice(2, 8)}`,
@@ -219,23 +259,142 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         try {
           const data = JSON.parse(message.toString());
           
-          // Parse relay status from JSON format: {"r1": 0, "r2": 1, ...}
-          // Update only the relays that are present in the message, preserve others
+          // Parse expected end time (et) if present
+          let expectedEndTimeMs: number | null = null;
+          if (data.et) {
+            try {
+              expectedEndTimeMs = new Date(data.et).getTime();
+              expectedEndTimeRef.current = expectedEndTimeMs;
+            } catch (e) {
+              console.error('❌ Failed to parse expected end time:', e);
+            }
+          }
+          
+          // Parse relay status from JSON format: {"r1": 0, "r3": 1, ...}
+          // Only relays 1 and 2 are used now
           setRelayState((prevState) => {
             const newState = {
               relay1_input: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_input,
               relay2_input: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_input,
-              relay3_input: data.r3 !== undefined ? data.r3 === 1 : prevState.relay3_input,
-              relay4_input: data.r4 !== undefined ? data.r4 === 1 : prevState.relay4_input,
               relay1_output: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_output,
               relay2_output: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_output,
-              relay3_output: data.r3 !== undefined ? data.r3 === 1 : prevState.relay3_output,
-              relay4_output: data.r4 !== undefined ? data.r4 === 1 : prevState.relay4_output,
               synced: true
             };
 
             // Check timer state using refs (current values)
             const timerState = timerStateRef.current;
+            
+            // Handle expected end time (et) - device-reported timer sync
+            if (expectedEndTimeMs !== null) {
+              const now = Date.now();
+              const remainingFromEt = expectedEndTimeMs - now;
+              
+              // Determine which relay has the timer (r1 or r2 that is ON)
+              let relayWithTimer: string | null = null;
+              if (newState.relay1_output && data.r1 === 1) {
+                relayWithTimer = '1';
+              } else if (newState.relay2_output && data.r2 === 1) {
+                relayWithTimer = '2';
+              }
+              
+              if (relayWithTimer) {
+                // Switch to the relay with timer if different
+                if (timerState.selectedRelay !== relayWithTimer) {
+                  setSelectedRelay(relayWithTimer);
+                }
+                
+                // Check if et is different from what we have stored
+                const storedEt = expectedEndTimeRef.current;
+                const etChanged = storedEt === null || storedEt !== expectedEndTimeMs;
+                
+                if (remainingFromEt <= 0) {
+                  // Timer expired - clear immediately
+                  setIsFertigating(false);
+                  setIsPaused(false);
+                  setRemainingTime(null);
+                  setStartTime(null);
+                  setCountdown(null);
+                  expectedEndTimeRef.current = null;
+                  if (timerState.fertigationTimer) {
+                    clearTimeout(timerState.fertigationTimer);
+                    setFertigationTimer(null);
+                  }
+                  if (deviceName) {
+                    localStorage.removeItem(`timer_state_${deviceName}`);
+                  }
+                } else if (etChanged || !timerState.isFertigating) {
+                  // New et or timer not active - sync timer from device
+                  const now = Date.now();
+                  setIsFertigating(true);
+                  setIsPaused(false);
+                  setStartTime(now);
+                  setRemainingTime(remainingFromEt);
+                  setCountdown(remainingFromEt);
+                  
+                  // Clear manual state since this is a timer-based operation
+                  setIsManuallyOn(false);
+                  manuallyOnRelayRef.current = null;
+                  shouldMaintainManualStateRef.current = false;
+                  
+                  // Store to localStorage with expectedEndTime
+                  if (deviceName) {
+                    localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+                      isFertigating: true,
+                      isPaused: false,
+                      selectedRelay: relayWithTimer,
+                      startTime: now,
+                      remainingTime: remainingFromEt,
+                      expectedEndTime: expectedEndTimeMs
+                    }));
+                  }
+                  
+                  // Recreate auto-off timer
+                  if (timerState.fertigationTimer) {
+                    clearTimeout(timerState.fertigationTimer);
+                  }
+                  const relayNum = parseInt(relayWithTimer, 10);
+                  const timer = setTimeout(() => {
+                    if (isManuallyStoppedRef.current) {
+                      return;
+                    }
+                    publishRelayCommand(relayNum, false);
+                    setIsFertigating(false);
+                    setIsPaused(false);
+                    setRemainingTime(null);
+                    setStartTime(null);
+                    setCountdown(null);
+                    expectedEndTimeRef.current = null;
+                    if (deviceName) {
+                      localStorage.removeItem(`timer_state_${deviceName}`);
+                    }
+                    toast({
+                      title: "Timer Complete",
+                      description: `Timer cycle finished`,
+                    });
+                  }, remainingFromEt);
+                  setFertigationTimer(timer);
+                } else if (timerState.isPaused) {
+                  // Timer is paused but device sent new et - update remaining time
+                  setRemainingTime(remainingFromEt);
+                  setCountdown(remainingFromEt);
+                  if (deviceName) {
+                    const saved = localStorage.getItem(`timer_state_${deviceName}`);
+                    if (saved) {
+                      const state = JSON.parse(saved);
+                      localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+                        ...state,
+                        remainingTime: remainingFromEt,
+                        expectedEndTime: expectedEndTimeMs
+                      }));
+                    }
+                  }
+                }
+                
+                // Skip manual relay detection when et is present
+                return newState;
+              }
+            }
+            
             const relayKey = `relay${timerState.selectedRelay}_output` as keyof RelayState;
             const relayIsOn = newState[relayKey];
 
@@ -249,12 +408,44 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 setRemainingTime(null);
                 setStartTime(null);
                 setCountdown(null);
+                expectedEndTimeRef.current = null;
                 if (timerState.fertigationTimer) {
                   clearTimeout(timerState.fertigationTimer);
                   setFertigationTimer(null);
                 }
                 if (deviceName) {
                   localStorage.removeItem(`timer_state_${deviceName}`);
+                }
+              }
+            } else if (!timerState.isFertigating && !timerState.startTime) {
+              // No timer state - check if any relay is ON manually
+              if (newState.relay1_output) {
+                manuallyOnRelayRef.current = '1';
+                if (timerState.selectedRelay !== '1') {
+                  setSelectedRelay('1');
+                }
+                shouldMaintainManualStateRef.current = true;
+                setIsManuallyOn(true);
+              } else if (newState.relay2_output) {
+                manuallyOnRelayRef.current = '2';
+                if (timerState.selectedRelay !== '2') {
+                  setSelectedRelay('2');
+                }
+                shouldMaintainManualStateRef.current = true;
+                setIsManuallyOn(true);
+              } else {
+                // Both relays are OFF - clear state if the tracked relay is now OFF
+                const relayThatWasOn = manuallyOnRelayRef.current;
+                if (relayThatWasOn) {
+                  const relayKey = `relay${relayThatWasOn}_output` as keyof RelayState;
+                  if (!newState[relayKey]) {
+                    shouldMaintainManualStateRef.current = false;
+                    setIsManuallyOn(false);
+                    manuallyOnRelayRef.current = null;
+                  } else {
+                    shouldMaintainManualStateRef.current = true;
+                    setIsManuallyOn(true);
+                  }
                 }
               }
             } else if (!timerState.isFertigating && timerState.startTime && timerState.remainingTime && deviceName) {
@@ -285,6 +476,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     setRemainingTime(null);
                     setStartTime(null);
                     setCountdown(null);
+                    expectedEndTimeRef.current = null;
                     localStorage.removeItem(`timer_state_${deviceName}`);
                   }, newRemaining);
                   setFertigationTimer(timer);
@@ -292,9 +484,10 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   // Timer expired, turn off relay
                   const relayNum = parseInt(timerState.selectedRelay, 10);
                   publishRelayCommand(relayNum, false);
-                  setRemainingTime(null);
-                  setStartTime(null);
-                  localStorage.removeItem(`timer_state_${deviceName}`);
+                    setRemainingTime(null);
+                    setStartTime(null);
+                    expectedEndTimeRef.current = null;
+                    localStorage.removeItem(`timer_state_${deviceName}`);
                 }
               }
             }
@@ -325,19 +518,106 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     };
   }, [deviceName]);
 
+  // Poll relay status from database every 3 seconds to catch external changes
+  useEffect(() => {
+    if (!deviceName) return;
+
+    const pollRelayStatus = async () => {
+      try {
+        // Fetch latest relay status from relay_metrics table
+        // Get all relay metrics for this device, then filter for relays 1 and 2
+        const { data, error } = await supabase
+          .from('relay_metrics')
+          .select('relay_id, status, updated_at')
+          .eq('device', deviceName)
+          .order('updated_at', { ascending: false })
+          .limit(50); // Get more rows to find the latest for each relay
+
+        if (error) {
+          console.error('❌ Failed to fetch relay status from database:', error);
+          return;
+        }
+
+        if (data && data.length > 0) {
+          // Group by relay_id to get the latest status for each relay
+          // Handle different relay_id formats (e.g., "relay_01", "r1", "relay1")
+          const latestStatus = new Map<string, boolean>();
+          data.forEach((row) => {
+            const relayId = row.relay_id || '';
+            // Extract relay number from relay_id (e.g., "relay_01" -> "1", "r1" -> "1")
+            const relayMatch = relayId.match(/(\d+)/);
+            if (!relayMatch) return;
+            
+            const relayNum = relayMatch[1].replace(/^0+/, '') || relayMatch[1]; // Remove leading zeros
+            const relayKey = `r${relayNum}`;
+            
+            // Only process relays 1 and 2
+            if ((relayNum === '1' || relayNum === '2') && !latestStatus.has(relayKey)) {
+              latestStatus.set(relayKey, row.status === 1);
+            }
+          });
+
+          // Update relay state if different from current state
+          setRelayState((prevState) => {
+            const r1Status = latestStatus.get('r1') ?? prevState.relay1_output;
+            const r2Status = latestStatus.get('r2') ?? prevState.relay2_output;
+
+            // Only update if status changed
+            if (
+              r1Status !== prevState.relay1_output ||
+              r2Status !== prevState.relay2_output
+            ) {
+              console.log('🔄 Relay status updated from database:', { r1: r1Status, r2: r2Status });
+              
+              // Check if selected relay is ON but we have no timer - means it was turned on manually
+              const timerState = timerStateRef.current;
+              const selectedRelayNum = parseInt(timerState.selectedRelay, 10);
+              const isSelectedRelayOn = selectedRelayNum === 1 ? r1Status : r2Status;
+              
+              // Don't set isManuallyOn here - let the monitoring useEffect handle it
+              // This prevents conflicts and ensures state persistence
+              
+              return {
+                relay1_input: r1Status,
+                relay2_input: r2Status,
+                relay1_output: r1Status,
+                relay2_output: r2Status,
+                synced: true
+              };
+            }
+            return prevState;
+          });
+        } else {
+          console.log('⚠️ No relay status data found in database for device:', deviceName);
+        }
+      } catch (error) {
+        console.error('❌ Error polling relay status:', error);
+      }
+    };
+
+    // Poll immediately, then every 3 seconds
+    pollRelayStatus();
+    const pollInterval = setInterval(pollRelayStatus, 3000);
+
+    return () => {
+      clearInterval(pollInterval);
+    };
+  }, [deviceName]);
+
   // Restore timer state on mount or device change
   useEffect(() => {
     if (!deviceName) {
       // Clear timer state when no device
       setIsFertigating(false);
       setIsPaused(false);
-      setRemainingTime(null);
-      setStartTime(null);
-      setCountdown(null);
-      if (fertigationTimer) {
-        clearTimeout(fertigationTimer);
-        setFertigationTimer(null);
-      }
+        setRemainingTime(null);
+        setStartTime(null);
+        setCountdown(null);
+        expectedEndTimeRef.current = null;
+        if (fertigationTimer) {
+          clearTimeout(fertigationTimer);
+          setFertigationTimer(null);
+        }
       return;
     }
 
@@ -346,54 +626,94 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       const saved = localStorage.getItem(`timer_state_${deviceName}`);
       if (saved) {
         const state = JSON.parse(saved);
-        // Check if timer is still valid (not expired)
-        if (state.startTime && state.remainingTime) {
-          let newRemaining: number;
+        
+        // If we have expectedEndTime, use it to calculate remaining time (device is source of truth)
+        if (state.expectedEndTime) {
+          const now = Date.now();
+          const remainingFromEt = state.expectedEndTime - now;
           
-          if (state.isPaused) {
-            // If paused, remainingTime is already correct - don't subtract elapsed time
-            // The timer was paused, so the remaining time should stay the same
-            newRemaining = state.remainingTime;
-          } else {
-            // If not paused, calculate elapsed time and subtract it
-            const elapsed = Date.now() - state.startTime;
-            newRemaining = state.remainingTime - elapsed;
-          }
-          
-          if (newRemaining > 0) {
-            // Timer is still valid, restore state
-            // IMPORTANT: Set isFertigating to true if timer was active (even if paused)
-            // This ensures the pause/resume buttons are visible
+          if (remainingFromEt > 0) {
+            // Timer is still valid, restore state using et
             setIsFertigating(true);
             setIsPaused(state.isPaused || false);
             setSelectedRelay(state.selectedRelay);
-            // CRITICAL FIX: Set startTime to NOW, not the original startTime
-            // This prevents double-counting elapsed time in the countdown effect
             const now = Date.now();
             setStartTime(now);
-            setRemainingTime(newRemaining);
-            setCountdown(newRemaining);
+            setRemainingTime(remainingFromEt);
+            setCountdown(remainingFromEt);
+            expectedEndTimeRef.current = state.expectedEndTime;
             
-            // CRITICAL FIX: If timer is not paused, recreate the auto-off timeout
-            // This ensures the relay turns off at the correct time even after navigation
+            // Recreate auto-off timeout if not paused
             if (!state.isPaused && deviceName) {
-              // Clear any existing timeout first
               if (fertigationTimer) {
                 clearTimeout(fertigationTimer);
               }
               const relayNum = parseInt(state.selectedRelay, 10);
               const timer = setTimeout(() => {
-                // Check if timer was manually stopped - if so, don't show "Timer Complete"
                 if (isManuallyStoppedRef.current) {
                   return;
                 }
-                
                 publishRelayCommand(relayNum, false);
                 setIsFertigating(false);
                 setIsPaused(false);
                 setRemainingTime(null);
                 setStartTime(null);
                 setCountdown(null);
+                expectedEndTimeRef.current = null;
+                localStorage.removeItem(`timer_state_${deviceName}`);
+                toast({
+                  title: "Timer Complete",
+                  description: `Timer cycle finished`,
+                });
+              }, remainingFromEt);
+              setFertigationTimer(timer);
+            }
+          } else {
+            // Timer expired, clear it
+            setIsFertigating(false);
+            setIsPaused(false);
+            setRemainingTime(null);
+            setStartTime(null);
+            setCountdown(null);
+            expectedEndTimeRef.current = null;
+            localStorage.removeItem(`timer_state_${deviceName}`);
+          }
+        } else if (state.startTime && state.remainingTime) {
+          // Fallback: Use old calculation method if expectedEndTime not available
+          let newRemaining: number;
+          
+          if (state.isPaused) {
+            newRemaining = state.remainingTime;
+          } else {
+            const elapsed = Date.now() - state.startTime;
+            newRemaining = state.remainingTime - elapsed;
+          }
+          
+          if (newRemaining > 0) {
+            setIsFertigating(true);
+            setIsPaused(state.isPaused || false);
+            setSelectedRelay(state.selectedRelay);
+            const now = Date.now();
+            setStartTime(now);
+            setRemainingTime(newRemaining);
+            setCountdown(newRemaining);
+            
+            if (!state.isPaused && deviceName) {
+              if (fertigationTimer) {
+                clearTimeout(fertigationTimer);
+              }
+              const relayNum = parseInt(state.selectedRelay, 10);
+              const timer = setTimeout(() => {
+                if (isManuallyStoppedRef.current) {
+                  return;
+                }
+                publishRelayCommand(relayNum, false);
+                setIsFertigating(false);
+                setIsPaused(false);
+                setRemainingTime(null);
+                setStartTime(null);
+                setCountdown(null);
+                expectedEndTimeRef.current = null;
                 localStorage.removeItem(`timer_state_${deviceName}`);
                 toast({
                   title: "Timer Complete",
@@ -403,7 +723,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
               setFertigationTimer(timer);
             }
           } else {
-            // Timer expired, clear it
             setIsFertigating(false);
             setIsPaused(false);
             setRemainingTime(null);
@@ -416,7 +735,52 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     } catch (e) {
       console.error('Error loading timer state:', e);
     }
-  }, [deviceName]);
+  }, [deviceName, selectedRelay]);
+
+  // Monitor for manually turned-on relays (persist state)
+  // Check BOTH relays and automatically switch to the one that's ON
+  useEffect(() => {
+    if (!deviceName) {
+      setIsManuallyOn(false);
+      return;
+    }
+    
+    const hasTimer = isFertigating || startTime !== null;
+    
+    // If timer is active, don't check for manual ON
+    if (hasTimer) {
+      setIsManuallyOn(false);
+      return;
+    }
+    
+    // Check both relays - switch to the one that's ON and maintain state
+    if (relayState.relay1_output) {
+      manuallyOnRelayRef.current = '1';
+      setSelectedRelay((current) => current !== '1' ? '1' : current);
+      shouldMaintainManualStateRef.current = true;
+      setIsManuallyOn(true);
+    } else if (relayState.relay2_output) {
+      manuallyOnRelayRef.current = '2';
+      setSelectedRelay((current) => current !== '2' ? '2' : current);
+      shouldMaintainManualStateRef.current = true;
+      setIsManuallyOn(true);
+    } else {
+      // Both relays are OFF - only clear if tracked relay is now OFF
+      const relayThatWasOn = manuallyOnRelayRef.current;
+      if (relayThatWasOn) {
+        const relayKey = `relay${relayThatWasOn}_output` as keyof RelayState;
+        if (!relayState[relayKey]) {
+          if (!shouldMaintainManualStateRef.current) {
+            setIsManuallyOn(false);
+            manuallyOnRelayRef.current = null;
+          }
+        } else {
+          shouldMaintainManualStateRef.current = true;
+          setIsManuallyOn(true);
+        }
+      }
+    }
+  }, [deviceName, relayState.relay1_output, relayState.relay2_output, isFertigating, startTime]);
 
   // Countdown timer effect
   useEffect(() => {
@@ -429,6 +793,12 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       // The countdown should already be set to the correct remaining time
       return;
     }
+
+    // Initialize countdown immediately to prevent showing wrong value on resume
+    // This ensures the correct countdown is shown as soon as resume happens
+    const elapsed = Date.now() - startTime;
+    const initialRemaining = Math.max(0, remainingTime - elapsed);
+    setCountdown(initialRemaining);
 
     const interval = setInterval(() => {
       if (startTime && remainingTime) {
@@ -455,7 +825,13 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
 
   // Publish relay command in JSON format: {"r1": 1, "t": 30} or {"r1": 0}
   // duration is in seconds, only included when turning relay ON
-  const publishRelayCommand = (relayNum: number, state: boolean, durationSeconds?: number) => {
+  // Returns a promise that resolves when command is acknowledged
+  const publishRelayCommand = async (
+    relayNum: number, 
+    state: boolean, 
+    durationSeconds?: number,
+    verifyAck: boolean = true
+  ): Promise<boolean> => {
     const macSuffix = deriveMacFromDeviceName(deviceName);
     if (!mqttClient || !isConnected || !macSuffix) {
       toast({
@@ -463,11 +839,23 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         description: "MQTT connection not established or no device selected",
         variant: "destructive"
       });
-      return;
+      return false;
     }
 
-    const MQTT_TOPIC_RELAY_UPDATE = `am100/${macSuffix}/relay_update`;
+    const MQTT_TOPIC_RELAY_UPDATE = `sf500/${macSuffix}/relay_update`;
+    const MQTT_TOPIC_RELAY_STATUS = `sf500/${macSuffix}/relay_status`;
     const relayKey = `r${relayNum}`;
+    
+    // Check current relay status before sending command (if turning ON)
+    if (state && verifyAck) {
+      const currentRelayKey = `relay${relayNum}_output` as keyof RelayState;
+      const currentState = relayState[currentRelayKey];
+      
+      if (currentState) {
+        console.log(`⚠️ Relay ${relayNum} is already ON. Current state:`, relayState);
+        // Still send command to ensure it's set correctly
+      }
+    }
     
     // Build command object
     const commandObj: any = { [relayKey]: state ? 1 : 0 };
@@ -479,15 +867,76 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     
     const command = JSON.stringify(commandObj);
 
-    mqttClient.publish(MQTT_TOPIC_RELAY_UPDATE, command, { qos: 0 }, (err: any) => {
-      if (err) {
-        console.error('❌ Failed to publish relay command:', err);
-        toast({
-          title: "Command Failed",
-          description: `Failed to send relay command`,
-          variant: "destructive"
-        });
+    return new Promise((resolve) => {
+      // Set up one-time listener for relay status acknowledgment
+      let ackTimeout: NodeJS.Timeout | null = null;
+      let statusListener: ((topic: string, message: Buffer) => void) | null = null;
+
+      if (verifyAck && mqttClient) {
+        statusListener = (topic: string, message: Buffer) => {
+          if (topic === MQTT_TOPIC_RELAY_STATUS) {
+            try {
+              const data = JSON.parse(message.toString());
+              const relayStatus = data[relayKey];
+              
+              // Check if relay status matches expected state
+              const expectedStatus = state ? 1 : 0;
+              if (relayStatus === expectedStatus) {
+                console.log(`✅ Relay ${relayNum} acknowledged: ${state ? 'ON' : 'OFF'}`);
+                
+                // Clean up
+                if (ackTimeout) clearTimeout(ackTimeout);
+                if (statusListener && mqttClient) {
+                  mqttClient.removeListener('message', statusListener);
+                }
+                resolve(true);
+              }
+            } catch (error) {
+              console.error('❌ Failed to parse relay status acknowledgment:', error);
+            }
+          }
+        };
+
+        // Listen for status update
+        mqttClient.on('message', statusListener);
+
+        // Timeout after 1.5 seconds if no acknowledgment (reduced for better responsiveness)
+        ackTimeout = setTimeout(() => {
+          console.warn(`⚠️ No acknowledgment received for relay ${relayNum} within 1.5 seconds`);
+          if (statusListener && mqttClient) {
+            mqttClient.removeListener('message', statusListener);
+          }
+          // If we're verifying ACK and didn't receive it, fail the command
+          // This ensures timer only starts when relay is confirmed ON
+          resolve(false);
+        }, 1500);
       }
+
+      // Publish the command
+      mqttClient.publish(MQTT_TOPIC_RELAY_UPDATE, command, { qos: 0 }, (err: any) => {
+        if (err) {
+          console.error('❌ Failed to publish relay command:', err);
+          toast({
+            title: "Command Failed",
+            description: `Failed to send relay command`,
+            variant: "destructive"
+          });
+          
+          // Clean up
+          if (ackTimeout) clearTimeout(ackTimeout);
+          if (statusListener && mqttClient) {
+            mqttClient.removeListener('message', statusListener);
+          }
+          resolve(false);
+        } else {
+          console.log(`📤 Relay command sent: ${relayKey} = ${state ? 1 : 0}${durationSeconds ? `, duration: ${durationSeconds}s` : ''}`);
+          
+          // If not verifying ack, resolve immediately
+          if (!verifyAck) {
+            resolve(true);
+          }
+        }
+      });
     });
   };
 
@@ -495,7 +944,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     publishRelayCommand(relayNum, state);
   };
 
-  const handleStart = () => {
+  const handleStart = async () => {
       // Clear any existing timeout to prevent multiple timers
       if (fertigationTimer) {
         clearTimeout(fertigationTimer);
@@ -505,29 +954,46 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       // Reset manual stop flag when starting new timer
       isManuallyStoppedRef.current = false;
       
-      setIsFertigating(true);
-    setIsPaused(false);
-      
     // Turn on relay based on selected relay
     const relayNum = parseInt(selectedRelay, 10);
     // Calculate duration in seconds for MQTT message
     const durationSeconds = Math.round(parseFloat(fertigationDuration) * 60);
-    publishRelayCommand(relayNum, true, durationSeconds);
-      
-      // Calculate duration in ms (support fractional minutes)
-      const durationMs = Math.round(parseFloat(fertigationDuration) * 60 * 1000);
+    
+    // Calculate duration in ms (support fractional minutes)
+    const durationMs = Math.round(parseFloat(fertigationDuration) * 60 * 1000);
+    
+    // Send command and WAIT for acknowledgment before starting timer
+    const commandSent = await publishRelayCommand(relayNum, true, durationSeconds, true);
+    
+    if (!commandSent) {
+      toast({
+        title: "Command Failed",
+        description: "Failed to send relay command or no acknowledgment received. Please check connection.",
+        variant: "destructive"
+      });
+      // Don't start timer if command failed or no ACK received
+      return;
+    }
+    
+    // Only start timer AFTER receiving acknowledgment
+    // Record the exact time when ACK was received (for accurate timer sync)
+    const ackReceivedTime = Date.now();
+    
+    // Start timer now that we've confirmed the relay is ON
+    setIsFertigating(true);
+    setIsPaused(false);
     setRemainingTime(durationMs);
-    const now = Date.now();
-    setStartTime(now);
+    setStartTime(ackReceivedTime);
     setCountdown(durationMs);
 
     // Save timer state to localStorage
+    // Note: expectedEndTime will be set when we receive et from device
     if (deviceName) {
       localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
         isFertigating: true,
         isPaused: false,
         selectedRelay,
-        startTime: now,
+        startTime: ackReceivedTime,
         remainingTime: durationMs
       }));
     }
@@ -564,6 +1030,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       setRemainingTime(null);
       setStartTime(null);
       setCountdown(null);
+      expectedEndTimeRef.current = null;
         // Clear timer state from localStorage
         if (deviceName) {
           localStorage.removeItem(`timer_state_${deviceName}`);
@@ -582,7 +1049,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       setFertigationTimer(timer);
   };
 
-  const handlePause = () => {
+  const handlePause = async () => {
     if (isPaused) {
       // Resume
       // Clear any existing timeout to prevent multiple timers
@@ -594,25 +1061,44 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       // Reset manual stop flag when resuming
       isManuallyStoppedRef.current = false;
       
-      // Ensure isFertigating is true when resuming
-      setIsFertigating(true);
-      setIsPaused(false);
       if (remainingTime && remainingTime > 0) {
         const relayNum = parseInt(selectedRelay, 10);
         // Convert remaining time from ms to seconds for MQTT message
         const remainingSeconds = Math.round(remainingTime / 1000);
-        publishRelayCommand(relayNum, true, remainingSeconds);
         
-        // Update start time to now so the countdown calculation works correctly
-        // The remainingTime is already set to the correct value from pause
+        // Send command and verify acknowledgment
+        const commandSent = await publishRelayCommand(relayNum, true, remainingSeconds, true);
+        
+        if (!commandSent) {
+          toast({
+            title: "Resume Failed",
+            description: "Failed to resume relay. Please check connection.",
+            variant: "destructive"
+          });
+          // Revert to paused state
+          setIsPaused(true);
+          setIsFertigating(true);
+          return;
+        }
+        
+        // CRITICAL: Set startTime and countdown BEFORE setting isPaused to false
+        // This prevents the countdown effect from running with stale data
         const now = Date.now();
         setStartTime(now);
-        setCountdown(remainingTime); // Set countdown to the preserved remaining time
+        setCountdown(remainingTime);
+        
+        // Now set isFertigating and isPaused after countdown is set
+        // This ensures the countdown effect uses the correct values
+        setIsFertigating(true);
+        setIsPaused(false);
         
         // CRITICAL FIX: Save resumed state to localStorage
-        // This ensures that if user navigates away, the resumed state is preserved
+        // Note: expectedEndTime will be updated when we receive et from device
         if (deviceName) {
+          const saved = localStorage.getItem(`timer_state_${deviceName}`);
+          const existingState = saved ? JSON.parse(saved) : {};
           localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+            ...existingState,
             isFertigating: true,
             isPaused: false,
             selectedRelay,
@@ -628,19 +1114,20 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           }
           
           publishRelayCommand(relayNum, false);
-          setIsFertigating(false);
-          setIsPaused(false);
-          setRemainingTime(null);
-          setStartTime(null);
-          setCountdown(null);
-          // Clear timer state from localStorage
-          if (deviceName) {
-            localStorage.removeItem(`timer_state_${deviceName}`);
-          }
-          toast({
-            title: "Timer Complete",
-            description: `Timer cycle finished`,
-          });
+        setIsFertigating(false);
+      setIsPaused(false);
+      setRemainingTime(null);
+      setStartTime(null);
+      setCountdown(null);
+      expectedEndTimeRef.current = null;
+        // Clear timer state from localStorage
+        if (deviceName) {
+          localStorage.removeItem(`timer_state_${deviceName}`);
+        }
+        toast({
+          title: "Timer Complete",
+          description: `Timer cycle finished`,
+        });
         }, remainingTime);
         
         setFertigationTimer(timer);
@@ -680,16 +1167,33 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       // Keep countdown at its current value (don't reset it)
       
       const relayNum = parseInt(selectedRelay, 10);
-      publishRelayCommand(relayNum, false);
+      
+      // Send command to turn off relay (pause)
+      const commandSent = await publishRelayCommand(relayNum, false, undefined, true);
+      
+      if (!commandSent) {
+        toast({
+          title: "Pause Failed",
+          description: "Failed to pause relay. Please check connection.",
+          variant: "destructive"
+        });
+        // Revert pause state
+        setIsPaused(false);
+        return;
+      }
       
       // Update timer state in localStorage
+      // Preserve expectedEndTime if it exists
       if (deviceName && startTime && pausedRemainingTime > 0) {
+        const saved = localStorage.getItem(`timer_state_${deviceName}`);
+        const existingState = saved ? JSON.parse(saved) : {};
         localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+          ...existingState,
           isFertigating: true,
           isPaused: true,
           selectedRelay,
-          startTime: startTime, // Keep original startTime for reference
-          remainingTime: pausedRemainingTime // Store the exact remaining time at pause
+          startTime: startTime,
+          remainingTime: pausedRemainingTime
         }));
       }
       toast({
@@ -704,7 +1208,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
   };
 
-  const handleStop = () => {
+  const handleStop = async () => {
       // Set flag to prevent "Timer Complete" notification
       isManuallyStoppedRef.current = true;
       
@@ -714,12 +1218,27 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       }
       
       const relayNum = parseInt(selectedRelay, 10);
-      publishRelayCommand(relayNum, false);
+      
+      // Send command to turn off relay and verify acknowledgment
+      const commandSent = await publishRelayCommand(relayNum, false, undefined, true);
+      
+      if (!commandSent) {
+        toast({
+          title: "Stop Failed",
+          description: "Failed to stop relay. Please check connection.",
+          variant: "destructive"
+        });
+        // Still clear the timer state even if command failed
+      }
       setIsFertigating(false);
-    setIsPaused(false);
-    setRemainingTime(null);
-    setStartTime(null);
-    setCountdown(null);
+      setIsPaused(false);
+      shouldMaintainManualStateRef.current = false;
+      setIsManuallyOn(false); // Clear manual flag when stopping
+      manuallyOnRelayRef.current = null; // Clear the ref
+      setRemainingTime(null);
+      setStartTime(null);
+      setCountdown(null);
+      expectedEndTimeRef.current = null;
     // Clear timer state from localStorage
     if (deviceName) {
       localStorage.removeItem(`timer_state_${deviceName}`);
@@ -737,9 +1256,22 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     });
   };
 
-  const handleToggleAutoDosing = () => {
+  const handleToggleAutoDosing = async () => {
     const newValue = !isAutoDosingEnabled;
     setIsAutoDosingEnabled(newValue);
+    
+    // If auto-dosing is turned off, automatically turn off mixing pump
+    if (!newValue && isMixingPumpEnabled) {
+      setIsMixingPumpEnabled(false);
+      if (deviceName) {
+        await saveDeviceMixingPump(deviceName, false);
+      }
+    }
+    
+    // Handle schedule disabling - disable Relay 1 schedules when auto-dosing is enabled
+    if (deviceName && newValue) {
+      await disableSchedulesByRelay(deviceName, 'relay01');
+    }
     
     // Call parent callback to save to database
     if (onAutoDosingChange) {
@@ -761,25 +1293,53 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const relays = [
     { num: 1, name: relayNames['1'] || 'Relay 1', output: relayState.relay1_output },
     { num: 2, name: relayNames['2'] || 'Relay 2', output: relayState.relay2_output },
-    { num: 3, name: relayNames['3'] || 'Relay 3', output: relayState.relay3_output },
-    { num: 4, name: relayNames['4'] || 'Relay 4', output: relayState.relay4_output },
   ];
 
-  const handleDialogOpenChange = (open: boolean) => {
+  const handleDialogOpenChange = async (open: boolean) => {
     setIsDialogOpen(open);
     if (open) {
       // Reset edit names to current names when opening
       setEditRelayNames(relayNames);
+      // Load dosing time and mixing pump when opening dialog
+      if (deviceName) {
+        await loadDosingTime();
+        await loadMixingPump();
+      }
     }
   };
 
-  const handleSaveRelayNames = () => {
+  const handleSaveRelayNames = async () => {
     setRelayNames(editRelayNames);
     localStorage.setItem('relayNames', JSON.stringify(editRelayNames));
+    
+    // Also save dosing time and mixing pump if device is selected
+    if (deviceName) {
+      setIsLoadingDosingTime(true);
+      try {
+        const result = await saveDeviceDosingTime(deviceName, dosingTime);
+        if (result.success) {
+          logActivity('relay', `Dosing time set to ${dosingTime}s`, {
+            dosing_time: dosingTime
+          });
+        }
+        // Save mixing pump
+        const mixingPumpResult = await saveDeviceMixingPump(deviceName, isMixingPumpEnabled);
+        if (mixingPumpResult.success) {
+          logActivity('relay', `Mixing pump ${isMixingPumpEnabled ? 'enabled' : 'disabled'}`, {
+            mixing_pump: isMixingPumpEnabled
+          });
+        }
+      } catch (error) {
+        console.error('Error saving settings:', error);
+      } finally {
+        setIsLoadingDosingTime(false);
+      }
+    }
+    
     setIsDialogOpen(false);
     toast({
-      title: "Relay names saved",
-      description: "Relay names have been updated successfully",
+      title: "Settings saved",
+      description: "Relay names and auto-dosing settings have been updated successfully",
     });
   };
 
@@ -829,28 +1389,43 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           
           <div className="grid grid-cols-2 gap-4 mb-4">
             <div>
-              <label className={`text-sm font-semibold mb-2 block ${isFertigating ? 'text-muted-foreground' : 'text-foreground'}`}>
+              <label className={`text-sm font-semibold mb-2 block ${(() => {
+                const selectedRelayNum = parseInt(selectedRelay, 10);
+                const selectedRelayKey = `relay${selectedRelayNum}_output` as keyof RelayState;
+                const relayIsOnManually = relayState[selectedRelayKey] && !isFertigating && !startTime;
+                return (isFertigating || relayIsOnManually) ? 'text-muted-foreground' : 'text-foreground';
+              })()}`}>
                 Relay
               </label>
-              <Select value={selectedRelay} onValueChange={setSelectedRelay} disabled={isFertigating}>
-                <SelectTrigger className={`bg-card border-2 border-border ${isFertigating ? 'opacity-50 cursor-not-allowed' : ''}`}>
+              <Select 
+                value={selectedRelay} 
+                onValueChange={(value) => {
+                  setSelectedRelay(value);
+                  // When relay changes, the monitoring useEffect will handle isManuallyOn
+                  // Don't set it here to avoid conflicts
+                }}
+                disabled={isFertigating || isManuallyOn}
+              >
+                <SelectTrigger className={`bg-card border-2 border-border ${(isFertigating || isManuallyOn) ? 'opacity-50 cursor-not-allowed' : ''}`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="1">{relayNames['1'] || 'Relay 1'}</SelectItem>
-                  <SelectItem value="2">{relayNames['2'] || 'Relay 2'}</SelectItem>
-                  <SelectItem value="3">{relayNames['3'] || 'Relay 3'}</SelectItem>
-                  <SelectItem value="4">{relayNames['4'] || 'Relay 4'}</SelectItem>
+                  {!isAutoDosingEnabled && (
+                    <SelectItem value="1">{relayNames['1'] || 'Relay 1'}</SelectItem>
+                  )}
+                  {!isMixingPumpEnabled && (
+                    <SelectItem value="2">{relayNames['2'] || 'Relay 2'}</SelectItem>
+                  )}
                 </SelectContent>
               </Select>
             </div>
             
             <div>
-              <label className={`text-sm font-semibold mb-2 block ${isFertigating ? 'text-muted-foreground' : 'text-foreground'}`}>
+              <label className={`text-sm font-semibold mb-2 block ${(isFertigating || isManuallyOn) ? 'text-muted-foreground' : 'text-foreground'}`}>
               Duration
             </label>
-              <Select value={fertigationDuration} onValueChange={setFertigationDuration} disabled={isFertigating}>
-                <SelectTrigger className={`bg-card border-2 border-border ${isFertigating ? 'opacity-50 cursor-not-allowed' : ''}`}>
+              <Select value={fertigationDuration} onValueChange={setFertigationDuration} disabled={isFertigating || isManuallyOn}>
+                <SelectTrigger className={`bg-card border-2 border-border ${(isFertigating || isManuallyOn) ? 'opacity-50 cursor-not-allowed' : ''}`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -884,199 +1459,72 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   <SelectItem value="14">14 minutes</SelectItem>
                   <SelectItem value="14.5">14.5 minutes</SelectItem>
                   <SelectItem value="15">15 minutes</SelectItem>
-                  <SelectItem value="15.5">15.5 minutes</SelectItem>
-                  <SelectItem value="16">16 minutes</SelectItem>
-                  <SelectItem value="16.5">16.5 minutes</SelectItem>
-                  <SelectItem value="17">17 minutes</SelectItem>
-                  <SelectItem value="17.5">17.5 minutes</SelectItem>
-                  <SelectItem value="18">18 minutes</SelectItem>
-                  <SelectItem value="18.5">18.5 minutes</SelectItem>
-                  <SelectItem value="19">19 minutes</SelectItem>
-                  <SelectItem value="19.5">19.5 minutes</SelectItem>
-                  <SelectItem value="20">20 minutes</SelectItem>
-                  <SelectItem value="20.5">20.5 minutes</SelectItem>
-                  <SelectItem value="21">21 minutes</SelectItem>
-                  <SelectItem value="21.5">21.5 minutes</SelectItem>
-                  <SelectItem value="22">22 minutes</SelectItem>
-                  <SelectItem value="22.5">22.5 minutes</SelectItem>
-                  <SelectItem value="23">23 minutes</SelectItem>
-                  <SelectItem value="23.5">23.5 minutes</SelectItem>
-                  <SelectItem value="24">24 minutes</SelectItem>
-                  <SelectItem value="24.5">24.5 minutes</SelectItem>
-                  <SelectItem value="25">25 minutes</SelectItem>
-                  <SelectItem value="25.5">25.5 minutes</SelectItem>
-                  <SelectItem value="26">26 minutes</SelectItem>
-                  <SelectItem value="26.5">26.5 minutes</SelectItem>
-                  <SelectItem value="27">27 minutes</SelectItem>
-                  <SelectItem value="27.5">27.5 minutes</SelectItem>
-                  <SelectItem value="28">28 minutes</SelectItem>
-                  <SelectItem value="28.5">28.5 minutes</SelectItem>
-                  <SelectItem value="29">29 minutes</SelectItem>
-                  <SelectItem value="29.5">29.5 minutes</SelectItem>
-                  <SelectItem value="30">30 minutes</SelectItem>
-                  <SelectItem value="30.5">30.5 minutes</SelectItem>
-                  <SelectItem value="31">31 minutes</SelectItem>
-                  <SelectItem value="31.5">31.5 minutes</SelectItem>
-                  <SelectItem value="32">32 minutes</SelectItem>
-                  <SelectItem value="32.5">32.5 minutes</SelectItem>
-                  <SelectItem value="33">33 minutes</SelectItem>
-                  <SelectItem value="33.5">33.5 minutes</SelectItem>
-                  <SelectItem value="34">34 minutes</SelectItem>
-                  <SelectItem value="34.5">34.5 minutes</SelectItem>
-                  <SelectItem value="35">35 minutes</SelectItem>
-                  <SelectItem value="35.5">35.5 minutes</SelectItem>
-                  <SelectItem value="36">36 minutes</SelectItem>
-                  <SelectItem value="36.5">36.5 minutes</SelectItem>
-                  <SelectItem value="37">37 minutes</SelectItem>
-                  <SelectItem value="37.5">37.5 minutes</SelectItem>
-                  <SelectItem value="38">38 minutes</SelectItem>
-                  <SelectItem value="38.5">38.5 minutes</SelectItem>
-                  <SelectItem value="39">39 minutes</SelectItem>
-                  <SelectItem value="39.5">39.5 minutes</SelectItem>
-                  <SelectItem value="40">40 minutes</SelectItem>
-                  <SelectItem value="40.5">40.5 minutes</SelectItem>
-                  <SelectItem value="41">41 minutes</SelectItem>
-                  <SelectItem value="41.5">41.5 minutes</SelectItem>
-                  <SelectItem value="42">42 minutes</SelectItem>
-                  <SelectItem value="42.5">42.5 minutes</SelectItem>
-                  <SelectItem value="43">43 minutes</SelectItem>
-                  <SelectItem value="43.5">43.5 minutes</SelectItem>
-                  <SelectItem value="44">44 minutes</SelectItem>
-                  <SelectItem value="44.5">44.5 minutes</SelectItem>
-                  <SelectItem value="45">45 minutes</SelectItem>
-                  <SelectItem value="45.5">45.5 minutes</SelectItem>
-                  <SelectItem value="46">46 minutes</SelectItem>
-                  <SelectItem value="46.5">46.5 minutes</SelectItem>
-                  <SelectItem value="47">47 minutes</SelectItem>
-                  <SelectItem value="47.5">47.5 minutes</SelectItem>
-                  <SelectItem value="48">48 minutes</SelectItem>
-                  <SelectItem value="48.5">48.5 minutes</SelectItem>
-                  <SelectItem value="49">49 minutes</SelectItem>
-                  <SelectItem value="49.5">49.5 minutes</SelectItem>
-                  <SelectItem value="50">50 minutes</SelectItem>
-                  <SelectItem value="50.5">50.5 minutes</SelectItem>
-                  <SelectItem value="51">51 minutes</SelectItem>
-                  <SelectItem value="51.5">51.5 minutes</SelectItem>
-                  <SelectItem value="52">52 minutes</SelectItem>
-                  <SelectItem value="52.5">52.5 minutes</SelectItem>
-                  <SelectItem value="53">53 minutes</SelectItem>
-                  <SelectItem value="53.5">53.5 minutes</SelectItem>
-                  <SelectItem value="54">54 minutes</SelectItem>
-                  <SelectItem value="54.5">54.5 minutes</SelectItem>
-                  <SelectItem value="55">55 minutes</SelectItem>
-                  <SelectItem value="55.5">55.5 minutes</SelectItem>
-                  <SelectItem value="56">56 minutes</SelectItem>
-                  <SelectItem value="56.5">56.5 minutes</SelectItem>
-                  <SelectItem value="57">57 minutes</SelectItem>
-                  <SelectItem value="57.5">57.5 minutes</SelectItem>
-                  <SelectItem value="58">58 minutes</SelectItem>
-                  <SelectItem value="58.5">58.5 minutes</SelectItem>
-                  <SelectItem value="59">59 minutes</SelectItem>
-                  <SelectItem value="59.5">59.5 minutes</SelectItem>
-                  <SelectItem value="60">60 minutes</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
-          {isFertigating ? (
-            <div className="flex gap-3">
+          {(() => {
+            // Check if selected relay is ON manually (no timer active)
+            // Use isManuallyOn flag which is maintained by the monitoring useEffect
+            const showControls = isFertigating || isManuallyOn;
+            
+            if (showControls) {
+              return (
+                <div className="flex gap-3">
+                  <Button
+                    onClick={handlePause}
+                    disabled={isManuallyOn} // Disable pause when relay is ON manually
+                    className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 hover:opacity-90 active:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                    style={{
+                      backgroundColor: isPaused ? '#0900E5' : '#0900E5',
+                      color: 'white',
+                      borderColor: '#4B5563'
+                    }}
+                  >
+                    {isPaused ? (
+                      <Play className="h-5 w-5 mr-2" />
+                    ) : (
+                      <Pause className="h-5 w-5 mr-2" />
+                    )}
+                    {isPaused ? 'Resume' : 'Pause'}
+                  </Button>
+                  <Button
+                    onClick={handleStop}
+                    className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-red-600 text-white hover:bg-red-600 hover:opacity-90 active:bg-red-600 active:opacity-90"
+                    style={{
+                      borderColor: '#4B5563'
+                    }}
+                  >
+                    <Square className="h-5 w-5 mr-2" />
+                    Stop
+                  </Button>
+                </div>
+              );
+            }
+            return (
               <Button
-                onClick={handlePause}
-                className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 hover:opacity-90 active:opacity-90"
+                onClick={handleStart}
+                disabled={false}
+                className="w-full py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-primary text-primary-foreground hover:opacity-90 active:opacity-90"
                 style={{
-                  backgroundColor: isPaused ? '#0900E5' : '#0900E5',
-                  color: 'white',
                   borderColor: '#4B5563'
                 }}
               >
-                {isPaused ? (
-                  <Play className="h-5 w-5 mr-2" />
-                ) : (
-                  <Pause className="h-5 w-5 mr-2" />
-                )}
-                {isPaused ? 'Resume' : 'Pause'}
+                <Play className="h-5 w-5 mr-2" />
+                Start
               </Button>
-          <Button
-                onClick={handleStop}
-                className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-red-600 text-white hover:bg-red-600 hover:opacity-90 active:bg-red-600 active:opacity-90"
-                style={{
-                  borderColor: '#4B5563'
-                }}
-          >
-                <Square className="h-5 w-5 mr-2" />
-                Stop
-          </Button>
+            );
+          })()}
+          </div>
         </div>
-          ) : (
-            <Button
-              onClick={handleStart}
-              className="w-full py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-primary text-primary-foreground hover:opacity-90 active:opacity-90"
-              style={{
-                borderColor: '#4B5563'
-              }}
-            >
-              <Play className="h-5 w-5 mr-2" />
-              Start
-            </Button>
-          )}
-                  </div>
-                </div>
                 
         {/* Auto-Dosing Toggle */}
-        <div className="px-4 py-3 rounded-xl border border-gray-300 bg-card mt-4">
+        <div className="px-4 py-5 rounded-xl border border-gray-300 bg-card mt-4">
           <div className="flex items-center justify-between gap-4">
-            <Dialog open={isDosingTimeDialogOpen} onOpenChange={handleDosingTimeDialogOpen}>
-              <DialogTrigger asChild>
-                <h3 className="text-base font-semibold text-foreground cursor-pointer hover:text-primary transition-colors">
-                  Auto-Dosing
-                </h3>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-sm">
-                <DialogHeader>
-                  <DialogTitle>Configure Auto-Dosing</DialogTitle>
-                </DialogHeader>
-                <div className="space-y-4 py-4">
-                  <div>
-                    <Label htmlFor="dosing-time" className="text-sm font-semibold mb-2 block">
-                      Dosing time (s)
-                    </Label>
-                    <Select 
-                      value={dosingTime.toString()} 
-                      onValueChange={(value) => setDosingTime(parseInt(value, 10))}
-                      disabled={isLoadingDosingTime}
-                    >
-                      <SelectTrigger className="bg-card border-2 border-border">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="15">15s</SelectItem>
-                        <SelectItem value="30">30s</SelectItem>
-                        <SelectItem value="60">60s</SelectItem>
-                        <SelectItem value="90">90s</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex gap-3 pt-2">
-                    <Button 
-                      variant="outline" 
-                      onClick={() => setIsDosingTimeDialogOpen(false)} 
-                      className="flex-1 border-slate-300"
-                      disabled={isLoadingDosingTime}
-                    >
-                      Cancel
-                    </Button>
-                    <Button 
-                      onClick={handleSaveDosingTime} 
-                      className="flex-1 bg-primary text-primary-foreground hover:opacity-90 border-slate-300"
-                      disabled={isLoadingDosingTime}
-                    >
-                      {isLoadingDosingTime ? 'Saving...' : 'Save'}
-                    </Button>
-                  </div>
-                </div>
-              </DialogContent>
-            </Dialog>
+            <h3 className="text-base font-semibold text-foreground">
+              Auto-Dosing (A/B Mixing)
+            </h3>
             <button
               type="button"
               onClick={handleToggleAutoDosing}
@@ -1105,82 +1553,134 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         <DialogHeader className="pb-6">
           <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
             <span className="text-lg font-semibold text-foreground">Manual Control</span>
-            <span className="text-sm font-medium text-muted-foreground mt-0.5">Customize relay names</span>
+            <span className="text-sm font-medium text-muted-foreground mt-0.5">Customize control settings</span>
           </DialogTitle>
         </DialogHeader>
         
         <div className="space-y-4 py-4">
-          <div className="flex items-center gap-4">
-            <Label htmlFor="relay-1" className="text-base font-semibold text-foreground w-20">
-              Relay 1
-            </Label>
-            <Input
-              id="relay-1"
-              type="text"
-              value={editRelayNames['1'] || 'Relay 1'}
-              onChange={(e) => setEditRelayNames({ ...editRelayNames, '1': e.target.value })}
-              placeholder="Relay 1"
-              className="flex-1 text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
-            />
+          {/* Relay Names Section */}
+          <div className="space-y-4">
+            <h3 className="text-base font-semibold text-foreground">Relay Names</h3>
+            <div className="flex items-center gap-4">
+              <Label htmlFor="relay-1" className="text-base font-semibold text-foreground w-20">
+                Relay 1
+              </Label>
+              <Input
+                id="relay-1"
+                type="text"
+                value={editRelayNames['1'] || 'Relay 1'}
+                onChange={(e) => setEditRelayNames({ ...editRelayNames, '1': e.target.value })}
+                placeholder="Relay 1"
+                className="flex-1 text-base py-3 border-border focus:border-primary focus:ring-primary/20"
+              />
+            </div>
+
+            <div className="flex items-center gap-4">
+              <Label htmlFor="relay-2" className="text-base font-semibold text-foreground w-20">
+                Relay 2
+              </Label>
+              <Input
+                id="relay-2"
+                type="text"
+                value={editRelayNames['2'] || 'Relay 2'}
+                onChange={(e) => setEditRelayNames({ ...editRelayNames, '2': e.target.value })}
+                placeholder="Relay 2"
+                className="flex-1 text-base py-3 border-border focus:border-primary focus:ring-primary/20"
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            <Label htmlFor="relay-2" className="text-base font-semibold text-foreground w-20">
-              Relay 2
-            </Label>
-            <Input
-              id="relay-2"
-              type="text"
-              value={editRelayNames['2'] || 'Relay 2'}
-              onChange={(e) => setEditRelayNames({ ...editRelayNames, '2': e.target.value })}
-              placeholder="Relay 2"
-              className="flex-1 text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
-            />
+          {/* Auto-Dosing Configuration Section */}
+          <div className="space-y-4 pt-4">
+            <h3 className="text-base font-semibold text-foreground">Auto-Dosing Configuration</h3>
+            <div className="p-4 rounded-lg border border-border bg-muted/30">
+              <Label htmlFor="dosing-time" className="text-base font-semibold mb-2 block">
+                Dosing time (s)
+              </Label>
+              <Select 
+                value={dosingTime.toString()} 
+                onValueChange={(value) => setDosingTime(parseInt(value, 10))}
+                disabled={isLoadingDosingTime}
+              >
+                <SelectTrigger className="bg-card border-2 border-border">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="15">15s</SelectItem>
+                  <SelectItem value="30">30s</SelectItem>
+                  <SelectItem value="60">60s</SelectItem>
+                  <SelectItem value="90">90s</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="p-4 rounded-lg border border-border bg-muted/30 flex items-center justify-between gap-4">
+              <Label htmlFor="mixing-pump" className="text-base font-semibold">
+                Mixing Pump
+              </Label>
+              <button
+                type="button"
+                onClick={async () => {
+                  // If trying to enable mixing pump, auto-dosing must be enabled first
+                  if (!isMixingPumpEnabled && !isAutoDosingEnabled) {
+                    toast({
+                      title: "Auto-Dosing Required",
+                      description: "Please enable Auto-Dosing first before enabling Mixing Pump",
+                      variant: "destructive"
+                    });
+                    return;
+                  }
+                  
+                  const newValue = !isMixingPumpEnabled;
+                  setIsMixingPumpEnabled(newValue);
+                  
+                  // Handle schedule disabling - disable Relay 3 schedules when mixing pump is enabled
+                  if (deviceName && newValue) {
+                    await disableSchedulesByRelay(deviceName, 'relay02');
+                  }
+                  
+                  // Save to database
+                  if (deviceName) {
+                    await saveDeviceMixingPump(deviceName, newValue);
+                  }
+                }}
+                disabled={!isAutoDosingEnabled}
+                className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
+                  !isAutoDosingEnabled
+                    ? 'bg-slate-200 cursor-not-allowed opacity-50'
+                    : isMixingPumpEnabled
+                    ? 'bg-primary focus-visible:ring-primary/50'
+                    : 'bg-slate-300 focus-visible:ring-slate-400'
+                }`}
+                aria-pressed={isMixingPumpEnabled}
+                aria-label="Toggle mixing pump"
+                aria-disabled={!isAutoDosingEnabled}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-300 ${
+                    isMixingPumpEnabled ? 'translate-x-7' : 'translate-x-2'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            <Label htmlFor="relay-3" className="text-base font-semibold text-foreground w-20">
-              Relay 3
-            </Label>
-            <Input
-              id="relay-3"
-              type="text"
-              value={editRelayNames['3'] || 'Relay 3'}
-              onChange={(e) => setEditRelayNames({ ...editRelayNames, '3': e.target.value })}
-              placeholder="Relay 3"
-              className="flex-1 text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
-            />
-          </div>
-
-          <div className="flex items-center gap-4">
-            <Label htmlFor="relay-4" className="text-base font-semibold text-foreground w-20">
-              Relay 4
-            </Label>
-            <Input
-              id="relay-4"
-              type="text"
-              value={editRelayNames['4'] || 'Relay 4'}
-              onChange={(e) => setEditRelayNames({ ...editRelayNames, '4': e.target.value })}
-              placeholder="Relay 4"
-              className="flex-1 text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
-            />
-          </div>
-
-          <div className="flex gap-3">
+          <div className="flex gap-3 pt-2">
             <Button 
               variant="outline" 
               onClick={() => setIsDialogOpen(false)} 
-              className="flex-1 py-3 border-border text-foreground hover:bg-muted"
+              className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
+              disabled={isLoadingDosingTime}
             >
               Cancel
             </Button>
             <Button 
               onClick={handleSaveRelayNames} 
               className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                shadow-lg hover:shadow-xl transition-all duration-200 border-0"
+                shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+              disabled={isLoadingDosingTime}
             >
               <Save className="h-4 w-4 mr-2" />
-              Save Changes
+              {isLoadingDosingTime ? 'Saving...' : 'Save Changes'}
             </Button>
           </div>
         </div>

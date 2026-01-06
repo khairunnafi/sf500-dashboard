@@ -34,7 +34,7 @@ const DeviceRegistration: React.FC = () => {
     device_mac: '',
     device_name: '',
     location: '',
-    device_type: 'ESP32 AM100',
+    device_type: 'ESP32 SF500',
     firmware_version: ''
   });
 
@@ -112,18 +112,12 @@ const DeviceRegistration: React.FC = () => {
         return;
       }
       
-      console.log('🔍 Searching for device...');
-      console.log('- MAC input:', formData.device_mac);
-      console.log('- Name input:', formData.device_name);
-      console.log('- Normalized MAC:', normalizedMac);
-      
       // Search for device - handle case-insensitive and underscore/hyphen variations
       let existingDevice = null;
       let deviceError = null;
 
       if (normalizedMac) {
         // Search by MAC address (exact match)
-        console.log('📡 Searching by MAC:', normalizedMac);
         const { data, error } = await supabase
           .from('device_management')
           .select('*')
@@ -134,7 +128,6 @@ const DeviceRegistration: React.FC = () => {
       } else if (formData.device_name.trim()) {
         // Search by device name (case-insensitive, handles underscores/hyphens)
         const normalizedInput = normalizeDeviceName(formData.device_name);
-        console.log('📡 Searching by name (normalized):', normalizedInput);
         
         // Fetch devices and compare normalized names
         const { data: devices, error } = await supabase
@@ -152,10 +145,6 @@ const DeviceRegistration: React.FC = () => {
           }) || null;
         }
       }
-
-      console.log('📦 Device search result:');
-      console.log('- Device found:', existingDevice);
-      console.log('- Error:', deviceError);
 
       if (deviceError || !existingDevice) {
         console.error('❌ Device not found in database');
@@ -176,13 +165,9 @@ const DeviceRegistration: React.FC = () => {
         return;
       }
 
-      console.log('✅ Device found! ID:', existingDevice.id, 'Name:', existingDevice.device);
-
       // Since we no longer maintain a user_device table, persist selection locally
       localStorage.setItem('selectedDeviceMAC', existingDevice.mac);
       localStorage.setItem('selectedDeviceName', existingDevice.device);
-
-      console.log('✅ Device stored locally. MAC:', existingDevice.mac);
 
       // Link device to user profile (user_profiles.device array)
       try {
@@ -227,7 +212,7 @@ const DeviceRegistration: React.FC = () => {
         description: `${existingDevice.device?.replace(/_/g, '-')} is ready to use on the dashboard.`,
       });
 
-      // Use React Router navigation so it respects the /am100 basename in production
+      // Use React Router navigation so it respects the /sf500 basename in production
       // and avoids hard-refreshing to the wrong path.
       setTimeout(() => {
         navigate('/dashboard');
@@ -266,7 +251,7 @@ const DeviceRegistration: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
-        setDeviceName(data.device_name || data.name || 'AM100 Device');
+        setDeviceName(data.device_name || data.name || 'SF500 Device');
         setIsOnHotspot(true);
         setProvisioningStatus('idle');
       } else {
@@ -284,7 +269,7 @@ const DeviceRegistration: React.FC = () => {
         });
         if (testResponse.ok || testResponse.status === 0) {
           setIsOnHotspot(true);
-          setDeviceName('AM100 Device');
+          setDeviceName('SF500 Device');
         } else {
           setIsOnHotspot(false);
         }
@@ -831,9 +816,9 @@ const DeviceRegistration: React.FC = () => {
                         <div className="flex-1">
                           <p className="text-sm font-medium text-blue-800 mb-2">Connect to Device Hotspot</p>
                           <ol className="text-xs text-blue-700 space-y-1.5 list-decimal list-inside">
-                            <li>Make sure your AM100 device is powered on</li>
+                            <li>Make sure your SF500 device is powered on</li>
                             <li>Go to your device WiFi settings</li>
-                            <li>Look for a WiFi network starting with <span className="font-semibold">"am100-"</span></li>
+                            <li>Look for a WiFi network starting with <span className="font-semibold">"sf500-"</span></li>
                             <li>Connect to that network (no password required)</li>
                             <li>Return to this page - it will detect the connection automatically</li>
                           </ol>
@@ -1004,13 +989,6 @@ const DeviceRegistration: React.FC = () => {
             Go to dashboard →
           </button>
         )}
-
-        {/* Footer */}
-        <div className="mt-12 text-center">
-          <p className="text-sm text-muted-foreground font-medium">
-            Powered by REDtone IOT
-          </p>
-        </div>
 
       </div>
     </div>

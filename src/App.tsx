@@ -1,9 +1,9 @@
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import Index from "./pages/Index";
 import Dashboard from "./pages/Dashboard";
@@ -20,16 +20,19 @@ import InstallPrompt from "./components/InstallPrompt";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { getCurrentUserProfile } from "@/lib/supabase";
 
-const queryClient = new QueryClient();
+export const queryClient = new QueryClient();
 
 const App = () => {
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [hasDevice, setHasDevice] = useState<boolean | null>(null);
+  // Use ref to persist previousUserId across renders
+  const previousUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
+      previousUserIdRef.current = session?.user?.id || null;
       if (session) {
         checkUserDevice();
       } else {
@@ -39,12 +42,33 @@ const App = () => {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      const currentUserId = session?.user?.id || null;
+      const previousUserId = previousUserIdRef.current;
+      
+      // If user changed (different user logged in), clear all caches
+      if (currentUserId && previousUserId && currentUserId !== previousUserId) {
+        console.log('🔄 User changed, clearing all caches...');
+        const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
+        clearUserLocalStorage();
+        await clearReactQueryCache(queryClient);
+      }
+      
+      // Update ref before checking logout
+      previousUserIdRef.current = currentUserId;
       setSession(session);
+      
       if (session) {
         checkUserDevice();
       } else {
         setHasDevice(null);
+        // Clear all caches on logout
+        if (previousUserId) {
+          console.log('🚪 User logged out, clearing all caches...');
+          const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
+          clearUserLocalStorage();
+          await clearReactQueryCache(queryClient);
+        }
       }
     });
 
@@ -89,7 +113,7 @@ const App = () => {
           <Toaster />
           <Sonner />
           <InstallPrompt />
-          <BrowserRouter basename={import.meta.env.PROD ? "/am100" : "/"}>
+          <BrowserRouter basename={import.meta.env.PROD ? "/sf500/" : "/"}>
             <Routes>
               {/* Public routes */}
               <Route 

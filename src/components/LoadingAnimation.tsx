@@ -7,11 +7,6 @@ interface LoadingAnimationProps {
 }
 
 const LoadingAnimation = ({ isVisible, duration = 1000 }: LoadingAnimationProps) => {
-  useEffect(() => {
-    if (isVisible) {
-      console.log('🎬 Loading animation is now visible');
-    }
-  }, [isVisible]);
 
   if (!isVisible) return null;
 

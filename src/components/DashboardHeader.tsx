@@ -1,18 +1,16 @@
-import { PhoneOff, LogOut, User, Shield, Edit2, Check, X, Settings, Bell, BellOff, Download, Smartphone, Calendar, Loader2 } from 'lucide-react';
+import { PhoneOff, LogOut, User, Shield, Settings, Bell, BellOff, Download, Smartphone, Calendar, Loader2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { supabase, getUserLocation } from '@/lib/supabase';
+import { supabase, getUserLocation, getUserSiteName } from '@/lib/supabase';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import { useEffect, useState } from 'react';
 
 interface DashboardHeaderProps {
-  farmName?: string;
   lastUpdate: Date;
   isOnline: boolean;
   deviceStatus?: 'online' | 'offline' | 'connecting';
@@ -25,7 +23,6 @@ interface DashboardHeaderProps {
 }
 
 const DashboardHeader = ({ 
-  farmName: initialFarmName = "Hydroponic Farm", 
   lastUpdate, 
   isOnline,
   deviceStatus = 'offline',
@@ -38,59 +35,89 @@ const DashboardHeader = ({
   const navigate = useNavigate();
   const { toast } = useToast();
   const { data: userProfile } = useCurrentUserProfile();
-  const [isEditing, setIsEditing] = useState(false);
-  const [farmName, setFarmName] = useState(() => {
-    const saved = localStorage.getItem('dashboard_farmName');
-    return saved || initialFarmName;
+  // Initialize site name and location from localStorage for immediate display, then update from database
+  const [siteName, setSiteName] = useState(() => {
+    const cached = localStorage.getItem('dashboard_siteName');
+    return cached || '';
   });
-  const [location, setLocation] = useState('');
-  const [editFarmName, setEditFarmName] = useState(farmName);
+  const [location, setLocation] = useState(() => {
+    const cached = localStorage.getItem('dashboard_location');
+    return cached || '';
+  });
 
   useEffect(() => {
-    // Load location from device_management via user profile devices
-    const loadLocation = async () => {
+    // Load location and site name from device_management for the currently selected device
+    const loadData = async () => {
       try {
-        const locationResult = await getUserLocation();
+        // Get the currently selected device from localStorage
+        const selectedDeviceName = localStorage.getItem('selectedDeviceName');
+        
+        const [locationResult, siteNameResult] = await Promise.all([
+          getUserLocation(selectedDeviceName || undefined),
+          getUserSiteName(selectedDeviceName || undefined),
+        ]);
+        
         if (locationResult.success) {
           const city = locationResult.city || '';
           const state = locationResult.state || '';
           const formatted = city && state ? `${city}, ${state}` : city || state || '';
           setLocation(formatted);
+          // Cache in localStorage for faster initial load next time
+          if (formatted) {
+            localStorage.setItem('dashboard_location', formatted);
+          } else {
+            localStorage.removeItem('dashboard_location');
+          }
+        }
+        
+        if (siteNameResult.success) {
+          const newSiteName = siteNameResult.site_name || '';
+          setSiteName(newSiteName);
+          // Cache in localStorage for faster initial load next time
+          if (newSiteName) {
+            localStorage.setItem('dashboard_siteName', newSiteName);
+          } else {
+            localStorage.removeItem('dashboard_siteName');
+          }
         }
       } catch (err) {
-        console.error('Error loading dashboard location:', err);
+        console.error('Error loading dashboard data:', err);
       }
     };
 
-    loadLocation();
+    loadData();
+    
+    // Reload when selected device changes (cross-tab)
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'selectedDeviceName') {
+        loadData();
+      }
+    };
+    
+    window.addEventListener('storage', handleStorageChange);
+    
+    // Also check for device changes periodically (for same-window changes)
+    const intervalId = setInterval(() => {
+      const currentDevice = localStorage.getItem('selectedDeviceName');
+      if (currentDevice !== (window as any).__lastSelectedDevice) {
+        (window as any).__lastSelectedDevice = currentDevice;
+        loadData();
+      }
+    }, 1000); // Check every second
+    
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      clearInterval(intervalId);
+    };
   }, []);
 
-  const handleSave = () => {
-    if (!editFarmName.trim()) {
-      toast({
-        title: "Error",
-        description: "Farm name cannot be empty",
-        variant: "destructive"
-      });
-      return;
-    }
-    
-    setFarmName(editFarmName.trim());
-    localStorage.setItem('dashboard_farmName', editFarmName.trim());
-    setIsEditing(false);
-    
-    toast({
-      title: "Saved",
-      description: "Dashboard information updated",
-    });
-  };
-
-  const handleCancel = () => {
-    setEditFarmName(farmName);
-    setIsEditing(false);
-  };
 
   const handleLogout = async () => {
+    // Clear all user data before logout
+    const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
+    clearUserLocalStorage();
+    await clearReactQueryCache(); // Will import queryClient internally
+    
     const { error } = await supabase.auth.signOut();
     
     if (error) {
@@ -135,56 +162,17 @@ const DashboardHeader = ({
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="flex items-start gap-4 flex-1">
           <div className="flex flex-col flex-1">
-            {isEditing ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={editFarmName}
-                    onChange={(e) => setEditFarmName(e.target.value)}
-                    className="text-2xl font-bold bg-background/10 text-background border-background/20 focus:border-background/40 h-10 w-[300px]"
-                    placeholder="Farm Name"
-                  />
-                  <Button
-                    onClick={handleSave}
-                    size="sm"
-                    className="w-8 h-8 p-0 bg-primary text-primary-foreground hover:opacity-90"
-                    title={isOnline ? 'Connected' : 'Disconnected'}
-                  >
-                    <Check className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    onClick={handleCancel}
-                    size="sm"
-                    variant="outline"
-                    className="w-8 h-8 p-0 bg-background/10 text-background border-background/20 hover:bg-background/20"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
+            <div className="flex flex-col">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight drop-shadow-sm text-background font-sans">
+                {siteName}
+              </h1>
+              <p className="text-sm text-background/70 font-medium drop-shadow-sm mt-1 font-sans">
+                {location}
+              </p>
+              <div className="text-sm text-background/70 font-medium drop-shadow-sm mt-1 font-sans">
+                {formatDate(lastUpdate)}
               </div>
-            ) : (
-              <div className="flex items-start gap-2">
-                <div className="flex flex-col">
-                  <h1 className="text-3xl sm:text-4xl font-bold tracking-tight drop-shadow-sm text-background font-sans">
-                    {farmName}
-                  </h1>
-                  <p className="text-sm text-background/70 font-medium drop-shadow-sm mt-1 font-sans">
-                    {location}
-                  </p>
-                  <div className="text-sm text-background/70 font-medium drop-shadow-sm mt-1 font-sans">
-                    {formatDate(lastUpdate)}
-                  </div>
-                </div>
-                <Button
-                  onClick={() => setIsEditing(true)}
-                  size="sm"
-                  variant="ghost"
-                  className="w-8 h-8 p-0 text-background/60 hover:text-background hover:bg-background/10 mt-1"
-                >
-                  <Edit2 className="h-4 w-4" />
-                </Button>
-              </div>
-            )}
+            </div>
           </div>
         </div>
         

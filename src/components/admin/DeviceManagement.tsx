@@ -55,7 +55,7 @@ const DeviceManagement: React.FC = () => {
     device_name: '',
     location: '',
     status: 'pending',
-    device_type: 'ESP32 AM100',
+    device_type: 'ESP32 SF500',
     firmware_version: 'v2.0 (Dynamic Config)'
   });
   
@@ -333,7 +333,7 @@ const DeviceManagement: React.FC = () => {
       device_name: device.device_name,
       location: device.location || '',
       status: device.status,
-      device_type: device.device_type || 'ESP32 AM100',
+      device_type: device.device_type || 'ESP32 SF500',
       firmware_version: device.firmware_version || 'v2.0'
     });
     setIsEditDeviceOpen(true);
@@ -389,7 +389,7 @@ const DeviceManagement: React.FC = () => {
       device_name: '',
       location: '',
       status: 'pending',
-      device_type: 'ESP32 AM100',
+      device_type: 'ESP32 SF500',
       firmware_version: 'v2.0 (Dynamic Config)'
     });
   };
@@ -639,7 +639,7 @@ const DeviceManagement: React.FC = () => {
                           </div>
                         </TableCell>
                         <TableCell className="text-sm">
-                          {device.device_type || 'ESP32 AM100'}
+                          {device.device_type || 'ESP32 SF500'}
                         </TableCell>
                         <TableCell>
                           {getStatusBadge(device.status)}
@@ -802,7 +802,7 @@ const DeviceManagement: React.FC = () => {
               <Label htmlFor="device_type">Device Type</Label>
               <Input
                 id="device_type"
-                value={deviceForm.device_type || 'ESP32 AM100'}
+                value={deviceForm.device_type || 'ESP32 SF500'}
                 onChange={(e) => setDeviceForm({...deviceForm, device_type: e.target.value})}
               />
             </div>

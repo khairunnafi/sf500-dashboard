@@ -169,12 +169,6 @@ const ECMonitorCard = ({
   // Get current EC value (latest reading) - convert from µS/cm to mS/cm
   const currentEC = sensorData && sensorData.length > 0 ? sensorData[0].ec_val / 1000 : 0;
   
-  // Debug: Log when EC value changes
-  useEffect(() => {
-    if (sensorData && sensorData.length > 0) {
-      console.log(`📈 ECMonitorCard - Current EC: ${currentEC.toFixed(2)} mS/cm (from sensorData[0].ec_val: ${sensorData[0].ec_val} µS/cm)`);
-    }
-  }, [currentEC, sensorData]);
 
   const getStatus = () => {
     if (currentEC < optimalRange.min) return { status: 'low', color: 'destructive', label: 'Low', isAlarm: true };
@@ -596,7 +590,7 @@ const ECMonitorCard = ({
             <Button 
               variant="outline" 
               onClick={handleReset} 
-              className="flex-1 py-3 border-border text-foreground hover:bg-muted"
+              className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
             >
               <RotateCcw className="h-4 w-4 mr-2" />
               Reset to Default
@@ -605,7 +599,7 @@ const ECMonitorCard = ({
             <Button 
               onClick={handleSave} 
               className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                shadow-lg hover:shadow-xl transition-all duration-200 border-0"
+                shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
             >
               <Save className="h-4 w-4 mr-2" />
               Save Changes

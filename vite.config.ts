@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { VitePWA } from 'vite-plugin-pwa';
 
-const base = process.env.NODE_ENV === 'production' ? "/am100/" : "/";
+const base = process.env.NODE_ENV === 'production' ? "/sf500/" : "/";
 
 export default defineConfig({
   base,
@@ -16,9 +16,9 @@ export default defineConfig({
       scope: base,
       includeAssets: ['organic.gif', 'robots.txt', 'vite.svg'],
       manifest: {
-        name: 'RIOT Monitoring System',
-        short_name: 'RIOT Monitor',
-        description: 'RIOT Monitoring System - Real-time monitoring',
+        name: 'REDtone IOT',
+        short_name: 'REDtone IOT',
+        description: 'REDtone IOT - Real-time monitoring',
         theme_color: '#88B04B',
         background_color: '#F5F0E1',
         display: 'standalone',
@@ -58,7 +58,9 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,gif,woff,woff2}'],
+        // Exclude HTML files from precaching - they should always be fetched fresh
+        globPatterns: ['**/*.{js,css,ico,png,svg,gif,woff,woff2}'],
+        globIgnores: ['**/*.html'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024, // 3 MB limit
         runtimeCaching: [
           {
@@ -70,6 +72,19 @@ export default defineConfig({
                 maxEntries: 10,
                 maxAgeSeconds: 60 * 60 * 24 * 365
               }
+            }
+          },
+          {
+            // Use NetworkFirst for HTML files to always get fresh versions
+            urlPattern: /\.html$/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'html-cache',
+              expiration: {
+                maxEntries: 10,
+                maxAgeSeconds: 0 // Don't cache HTML
+              },
+              networkTimeoutSeconds: 3
             }
           }
         ],

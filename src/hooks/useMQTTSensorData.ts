@@ -20,7 +20,7 @@ function deriveTopicFromDeviceName(deviceName: string | null): string | null {
   if (!deviceName) return null;
   const suffix = deviceName.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toLowerCase();
   if (!suffix) return null;
-  return `am100/${suffix}/data`;
+  return `sf500/${suffix}/data`;
 }
 
 // Helper function to get localStorage key for a device
@@ -109,7 +109,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     
     // If no device is selected, immediately clear data to show "no data" state
     if (!deviceMAC || !deviceName) {
-      console.log('🧹 Clearing MQTT sensor data - no device selected');
       latestDataRef.current = {
         ec_val: 0,
         watertemp: 0,
@@ -124,7 +123,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     // Device has changed/been selected:
     // reset history to avoid showing old device data while new data is loading
     const lastValues = loadLastValues(deviceName);
-    console.log('🔄 Initializing values for device:', deviceName, lastValues);
 
     if (lastValues) {
       latestDataRef.current = {
@@ -167,7 +165,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     clientRef.current = client;
 
     client.on('connect', () => {
-      console.log('✅ Connected to MQTT broker');
       setIsConnected(true);
       setError(null);
       
@@ -175,8 +172,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
         if (err) {
           console.error('Subscribe error:', err);
           setError(`Subscribe error: ${err.message}`);
-        } else {
-          console.log(`📡 Subscribed to: ${topic}`);
         }
       });
     });
@@ -193,7 +188,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             const ecValue = Number(jsonData.ec);
             if (!Number.isNaN(ecValue)) {
               latestDataRef.current.ec_val = ecValue * 1000; // convert mS/cm → µS/cm
-              console.log(`⚡ MQTT EC update: ${ecValue} mS/cm (${latestDataRef.current.ec_val} µS/cm)`);
               updated = true;
             }
           }
@@ -215,8 +209,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
               updated = true;
               if (wlValue > 30000) {
                 console.warn(`⚠️ Invalid water level received: ${wlValue} mmH₂O (set to 0)`);
-              } else {
-                console.log(`💧 MQTT water level: ${validatedWl} mmH₂O`);
               }
             }
           }
@@ -234,8 +226,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             waterlevel: latestDataRef.current.waterlevel,
             updated_at: new Date().toISOString(),
           };
-
-          console.log(`📊 MQTT data updated - EC: ${(latestDataRef.current.ec_val / 1000).toFixed(2)} mS/cm, Water Level: ${latestDataRef.current.waterlevel} mmH₂O, Temp: ${latestDataRef.current.watertemp}°C`);
 
           // Save latest values to localStorage for persistence
           saveLastValues(deviceName, {
@@ -263,16 +253,14 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     });
     
     client.on('close', () => {
-      console.log('🔌 Disconnected from MQTT broker');
       setIsConnected(false);
     });
     
     client.on('reconnect', () => {
-      console.log('🔄 Reconnecting to MQTT broker...');
+      // Reconnecting to MQTT broker
     });
 
     return () => {
-      console.log('🛑 Cleaning up MQTT connection');
       client.end(true);
     };
   }, [deviceMAC, deviceName]); // Reconnect when device info changes

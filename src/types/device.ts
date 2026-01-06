@@ -4,7 +4,7 @@ export interface Device {
   id?: string;              // UUID (from device_management table)
   device_mac: string;       // MAC address with colons (e.g., "08:92:72:9A:D3:EC")
   device_name: string;      // User-friendly name
-  device_type?: string;     // Device type (e.g., "ESP32 AM100")
+  device_type?: string;     // Device type (e.g., "ESP32 SF500")
   location?: string;        // Physical location
   status: 'online' | 'offline' | 'pending' | 'maintenance';
   firmware_version?: string;
