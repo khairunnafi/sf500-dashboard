@@ -2,7 +2,7 @@
 
 > A production-ready IoT farm automation system for real-time hydroponic monitoring and control
 
-A comprehensive real-time hydroponic monitoring dashboard built with React, TypeScript, and Supabase integration. AM100 provides professional-grade monitoring, automation, and control capabilities for hydroponic farming operations with multi-device support, role-based access control, and progressive web app capabilities.
+A comprehensive real-time hydroponic monitoring dashboard built with React, TypeScript, and Supabase integration. SF500 provides professional-grade monitoring, automation, and control capabilities for hydroponic farming operations with multi-device support, role-based access control, and progressive web app capabilities.
 
 ---
 
@@ -31,7 +31,7 @@ A comprehensive real-time hydroponic monitoring dashboard built with React, Type
 
 ## About
 
-AM100 is a **full-featured real-time hydroponic farm monitoring and automation dashboard** designed for commercial and research hydroponic operations. It combines real-time sensor data from MQTT-enabled devices with a powerful web interface for monitoring, control, and automation.
+SF500 is a **full-featured real-time hydroponic farm monitoring and automation dashboard** designed for commercial and research hydroponic operations. It combines real-time sensor data from MQTT-enabled devices with a powerful web interface for monitoring, control, and automation.
 
 ### Key Capabilities
 
@@ -79,7 +79,7 @@ AM100 is a **full-featured real-time hydroponic farm monitoring and automation d
 
 #### MQTT Real-Time Integration
 - Connects to EMQX broker via WebSocket
-- Topic format: `am100/{deviceSuffix}/data`
+- Topic format: `sf500/{deviceSuffix}/data`
 - Maintains 50-item rolling history buffer
 - Caches last values in localStorage for offline resilience
 - Automatic device suffix derivation from device name
@@ -266,7 +266,7 @@ AM100 is a **full-featured real-time hydroponic farm monitoring and automation d
 
 ## Prerequisites
 
-Before installing AM100, ensure you have the following:
+Before installing SF500, ensure you have the following:
 
 ### Required Software
 - **Node.js**: Version 20 or higher (20.x recommended)
@@ -348,20 +348,20 @@ docker-compose up --build
 docker-compose up -d --build
 ```
 
-Access the application at: `http://localhost:6265/am100`
+Access the application at: `http://localhost:6265/sf500`
 
 #### 2. Using Docker Commands
 
 ```bash
 # Build the image
-docker build -t am100-dashboard .
+docker build -t sf500-dashboard .
 
 # Run the container
 docker run -d \
-  --name am100-dashboard \
+  --name sf500-dashboard \
   -p 6265:80 \
   -e NODE_ENV=production \
-  am100-dashboard
+  sf500-dashboard
 ```
 
 #### 3. Stop and Remove
@@ -371,8 +371,8 @@ docker run -d \
 docker-compose down
 
 # Using Docker
-docker stop am100-dashboard
-docker rm am100-dashboard
+docker stop sf500-dashboard
+docker rm sf500-dashboard
 ```
 
 ---
@@ -507,7 +507,7 @@ ALTER TABLE device_management ENABLE ROW LEVEL SECURITY;
 
 #### Default Configuration
 
-AM100 uses the public EMQX broker by default:
+SF500 uses the public EMQX broker by default:
 
 - **Broker**: `broker.emqx.io`
 - **Protocol**: WebSocket (WS) in development, TLS WebSocket (WSS) in production
@@ -516,7 +516,7 @@ AM100 uses the public EMQX broker by default:
 #### Subscribe Topics
 
 ```
-am100/{deviceSuffix}/data
+sf500/{deviceSuffix}/data
 ```
 
 Where `{deviceSuffix}` is derived from the last 6 alphanumeric characters of the device name.
@@ -599,7 +599,7 @@ npm run build
 npm run preview
 ```
 
-Access at: `http://localhost:4173/am100`
+Access at: `http://localhost:4173/sf500`
 
 ---
 
@@ -619,7 +619,7 @@ Output directory: `dist/`
 npm run build:dev
 ```
 
-Builds with development mode configuration (base path `/` instead of `/am100/`).
+Builds with development mode configuration (base path `/` instead of `/sf500/`).
 
 ---
 
@@ -645,23 +645,23 @@ docker-compose down
 
 ```bash
 # Build
-docker build -t am100-dashboard .
+docker build -t sf500-dashboard .
 
 # Run
 docker run -d \
-  --name am100-dashboard \
+  --name sf500-dashboard \
   -p 6265:80 \
   --restart unless-stopped \
   -e NODE_ENV=production \
-  am100-dashboard
+  sf500-dashboard
 
 # Check health
 docker ps
-docker logs am100-dashboard
+docker logs sf500-dashboard
 
 # Stop
-docker stop am100-dashboard
-docker rm am100-dashboard
+docker stop sf500-dashboard
+docker rm sf500-dashboard
 ```
 
 ---
@@ -691,7 +691,7 @@ Ensure the `homepage` field in `package.json` points to your GitHub Pages URL:
 
 ```json
 {
-  "homepage": "https://yourusername.github.io/am100"
+  "homepage": "https://yourusername.github.io/sf500"
 }
 ```
 
@@ -781,7 +781,7 @@ sudo docker-compose up -d --build
 sudo docker-compose ps
 
 # View logs
-sudo docker-compose logs -f am100-dashboard
+sudo docker-compose logs -f sf500-dashboard
 ```
 
 4. **Configure Reverse Proxy (Optional)**
@@ -794,8 +794,8 @@ server {
     listen 80;
     server_name iot.redtone.com;
 
-    location /am100/ {
-        proxy_pass http://localhost:6265/am100/;
+    location /sf500/ {
+        proxy_pass http://localhost:6265/sf500/;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
@@ -815,12 +815,12 @@ sudo certbot --nginx -d iot.redtone.com
 
 ### Production
 
-- **External URL**: https://iot.redtone.com/am100
-- **Internal Server**: http://10.80.10.190:6265/am100
+- **External URL**: https://iot.redtone.com/sf500
+- **Internal Server**: http://10.80.10.190:6265/sf500
 
 ### Local Development
 
-- **Local URL**: http://localhost:6265/am100 (Docker)
+- **Local URL**: http://localhost:6265/sf500 (Docker)
 - **Vite Dev Server**: http://localhost:5173 (npm run dev)
 
 ---
@@ -828,7 +828,7 @@ sudo certbot --nginx -d iot.redtone.com
 ## Project Structure
 
 ```
-am100/
+sf500/
 ├── .github/
 │   └── workflows/
 │       └── deploy.yml           # GitHub Actions deployment workflow
@@ -1022,12 +1022,12 @@ Stores user activity and system events.
 #### Sensor Data
 
 ```
-am100/{deviceSuffix}/data
+sf500/{deviceSuffix}/data
 ```
 
 **Device Suffix Calculation**: Last 6 alphanumeric characters of device name
 
-**Example**: Device name `AM100-FARM-ABC123` → suffix = `ABC123`
+**Example**: Device name `SF500-FARM-ABC123` → suffix = `ABC123`
 
 **Message Format (JSON)**:
 
@@ -1304,9 +1304,9 @@ TypeScript is configured with relaxed settings. For stricter checking, update `t
 |--------|---------|-------------|
 | **dev** | `npm run dev` | Start Vite development server with HMR at `http://localhost:5173` |
 | **build** | `npm run build` | Build optimized production bundle to `dist/` directory |
-| **build:dev** | `npm run build:dev` | Build in development mode (base path `/` instead of `/am100/`) |
+| **build:dev** | `npm run build:dev` | Build in development mode (base path `/` instead of `/sf500/`) |
 | **lint** | `npm run lint` | Run ESLint on all source files to check code quality |
-| **preview** | `npm run preview` | Preview production build locally at `http://localhost:4173/am100` |
+| **preview** | `npm run preview` | Preview production build locally at `http://localhost:4173/sf500` |
 | **predeploy** | `npm run predeploy` | Automatically runs before `deploy` to build the project |
 | **deploy** | `npm run deploy` | Deploy to GitHub Pages using `gh-pages` package |
 
@@ -1314,7 +1314,7 @@ TypeScript is configured with relaxed settings. For stricter checking, update `t
 
 ## Contributing
 
-We welcome contributions to AM100! Here's how you can help:
+We welcome contributions to SF500! Here's how you can help:
 
 ### How to Contribute
 
@@ -1403,7 +1403,7 @@ If you encounter any issues or bugs:
 
 - **Technical Support**: IoT Team at REDtone
 - **Email**: iot@redtone.com
-- **Internal Server**: http://10.80.10.190:6265/am100
+- **Internal Server**: http://10.80.10.190:6265/sf500
 
 ### Documentation
 
