@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Waves, AlertTriangle, Settings, Loader2 } from 'lucide-react';
+import { Waves, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -9,40 +9,129 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/components/ActivityCard';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { fetchWaterLevelHistory, History24hData } from '@/lib/supabase';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
+
+type ChartRange = '6h' | '12h' | '24h';
+
+const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> = {
+  '6h':  { hours: 6,  slotMinutes: 30  },
+  '12h': { hours: 12, slotMinutes: 60  },
+  '24h': { hours: 24, slotMinutes: 120 },
+};
+
+interface WLChartData {
+  timestamp: number;
+  timeLabel: string;
+  value: number | null;
+}
+
+// (maxCapacity / maxHeight) × depth — works for any tank shape
+function calcVolume(depthMm: number, maxCapacityL: number, maxHeightMm: number): number {
+  if (depthMm <= 0 || maxCapacityL <= 0 || maxHeightMm <= 0) return 0;
+  return (maxCapacityL / maxHeightMm) * depthMm;
+}
+
+function niceTickInterval(range: number): number {
+  const candidates = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+  const target = range / 5;
+  return candidates.find(c => c >= target) ?? 1000;
+}
 
 interface WaterLevelCardProps {
-  tankHeightMm?: number; // maximum tank height in mm
-  lowThreshold?: number; // percentage below which level is considered low
-  onTankHeightChange?: (newHeight: number) => void; // callback for height changes
+  tankHeightMm?: number;
+  maxCapacityLitres?: number;
+  lowThreshold?: number;
+  onTankHeightChange?: (newHeight: number) => void;
+  onMaxCapacityChange?: (litres: number) => void;
   sensorData?: SensorDataHistory[] | null;
+  deviceName?: string | null;
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
 }
 
-const WaterLevelCard = ({ 
-  tankHeightMm = 320, 
-  lowThreshold = 20, 
+const WaterLevelCard = ({
+  tankHeightMm = 320,
+  maxCapacityLitres = 0,
+  lowThreshold = 20,
   onTankHeightChange,
+  onMaxCapacityChange,
   sensorData,
+  deviceName,
   loading = false,
   error = null,
   isConnected = false
 }: WaterLevelCardProps) => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [heightInput, setHeightInput] = useState(tankHeightMm.toString());
+  const [maxCapacityInput, setMaxCapacityInput] = useState(maxCapacityLitres > 0 ? maxCapacityLitres.toString() : '');
+  const [historyData, setHistoryData] = useState<History24hData[] | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [chartRange, setChartRange] = useState<ChartRange>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.WL_CHART_RANGE);
+    return (saved === '6h' || saved === '12h' || saved === '24h') ? saved : '6h';
+  });
   const { toast } = useToast();
-  
-  // Refetch function for error state
-  const refetch = () => {
-    window.location.reload(); // Simple refresh for now
-  };
-  
-  // Get current water level (latest reading only - no history processing)
+
+  useEffect(() => {
+    if (!deviceName) { setHistoryData(null); return; }
+    const { hours } = RANGE_CONFIG[chartRange];
+    const load = async () => {
+      setHistoryLoading(true);
+      try {
+        const result = await fetchWaterLevelHistory(deviceName, hours);
+        setHistoryData(result.success && result.data ? result.data : null);
+      } catch { setHistoryData(null); }
+      finally { setHistoryLoading(false); }
+    };
+    load();
+    const interval = setInterval(load, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [deviceName, chartRange]);
+
+  const chartData: WLChartData[] = (() => {
+    const { hours: totalHours, slotMinutes: intervalMinutes } = RANGE_CONFIG[chartRange];
+    const totalSlots = totalHours * (60 / intervalMinutes);
+    const source = historyData || [];
+
+    const slotDurationMs = intervalMinutes * 60 * 1000;
+    const slotMap = new Map<number, { value: number; diff: number }>();
+    source.forEach(item => {
+      const readingMs = new Date(item.local_ts).getTime();
+      const slotMs = Math.floor(readingMs / slotDurationMs) * slotDurationMs;
+      const diff = Math.abs(readingMs - slotMs);
+      const value = typeof item.value === 'number' ? item.value : parseFloat(item.value);
+      const existing = slotMap.get(slotMs);
+      if (!existing || diff < existing.diff) slotMap.set(slotMs, { value, diff });
+    });
+
+    const now = new Date();
+    const lastSlotMs = Math.floor(now.getTime() / slotDurationMs) * slotDurationMs;
+    const startMs = lastSlotMs - totalHours * 60 * 60 * 1000;
+
+    const points: WLChartData[] = [];
+    for (let i = 0; i <= totalSlots; i++) {
+      const slotMs = startMs + i * slotDurationMs;
+      const slotTime = new Date(slotMs);
+      const entry = slotMap.get(slotMs);
+      points.push({
+        timestamp: slotMs,
+        timeLabel: intervalMinutes < 60
+          ? slotTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
+          : (slotTime.getMinutes() === 0 ? slotTime.toLocaleTimeString('en-US', { hour: 'numeric' }) : ''),
+        value: entry ? parseFloat(calcVolume(entry.value, maxCapacityLitres, tankHeightMm).toFixed(2)) : null,
+      });
+    }
+    return points;
+  })();
+
+  const refetch = () => { window.location.reload(); };
+
   const latestReadingHeight = sensorData && sensorData.length > 0 ? sensorData[0].waterlevel : null;
-  
-  
-  // Calculate level percentage from latest reading
+
   const level = latestReadingHeight !== null && tankHeightMm
     ? Number(((latestReadingHeight / tankHeightMm) * 100).toFixed(1))
     : 0;
@@ -50,10 +139,14 @@ const WaterLevelCard = ({
 
   const isLow = level < lowThreshold;
   const isCritical = level < 10;
-  
-  // Calculate actual water height in mm
-  const currentWaterHeight = Math.round((level / 100) * tankHeightMm);
-  
+
+  const vol = (depthMm: number) => calcVolume(depthMm, maxCapacityLitres, tankHeightMm);
+  const currentVolume = waterLevelMm !== null && maxCapacityLitres > 0 ? vol(waterLevelMm) : null;
+  const maxVolume = maxCapacityLitres > 0 ? vol(tankHeightMm) : null;
+  const freeVolume = waterLevelMm !== null && maxCapacityLitres > 0 ? vol(Math.max(tankHeightMm - waterLevelMm, 0)) : null;
+  const lowThresholdVolume = maxCapacityLitres > 0 ? vol((lowThreshold / 100) * tankHeightMm) : null;
+  const criticalVolume = maxCapacityLitres > 0 ? vol(0.1 * tankHeightMm) : null;
+
   const getStatusColor = () => {
     if (isCritical) return 'destructive';
     if (isLow) return 'warning';
@@ -66,48 +159,32 @@ const WaterLevelCard = ({
     return 'Normal';
   };
 
-  const handleSaveTankHeight = () => {
+  const handleSave = () => {
     const newHeight = parseFloat(heightInput);
-    
-    // Validation
-    if (isNaN(newHeight) || newHeight <= 0) {
-      toast({
-        title: "Invalid input",
-        description: "Please enter a valid positive number for tank height.",
-        variant: "destructive",
-      });
+    if (isNaN(newHeight) || newHeight < 100 || newHeight > 2000) {
+      toast({ title: "Invalid height", description: "Tank height must be between 100mm and 2000mm.", variant: "destructive" });
       return;
     }
-
-    if (newHeight < 100 || newHeight > 2000) {
-      toast({
-        title: "Out of range",
-        description: "Tank height must be between 100mm and 2000mm for safety.",
-        variant: "destructive",
-      });
+    const newCapacity = parseFloat(maxCapacityInput);
+    if (isNaN(newCapacity) || newCapacity <= 0) {
+      toast({ title: "Invalid capacity", description: "Please enter a valid max capacity in litres.", variant: "destructive" });
       return;
     }
-
     onTankHeightChange?.(newHeight);
-    logActivity('tank_max', `Tank max height updated to ${newHeight}mm`, {
-      height: newHeight
-    });
+    onMaxCapacityChange?.(newCapacity);
+    logActivity('tank_config', `Tank: height ${newHeight}mm, max capacity ${newCapacity}L`, { height: newHeight, maxCapacity: newCapacity });
+    toast({ title: "Tank settings updated", description: `Height: ${newHeight}mm · Max: ${newCapacity} L` });
     setIsDialogOpen(false);
-    toast({
-      title: "Tank height updated",
-      description: `Maximum tank height set to ${newHeight}mm`,
-    });
   };
 
   const handleDialogOpenChange = (open: boolean) => {
     setIsDialogOpen(open);
     if (open) {
-      // Reset input when opening
       setHeightInput(tankHeightMm.toString());
+      setMaxCapacityInput(maxCapacityLitres > 0 ? maxCapacityLitres.toString() : '');
     }
   };
 
-  // Show loading state
   if (loading) {
     return (
       <Card className="shadow border border-gray-300 bg-card backdrop-blur-sm rounded-2xl overflow-hidden">
@@ -134,7 +211,6 @@ const WaterLevelCard = ({
     );
   }
 
-  // Show error state
   if (error) {
     return (
       <Card className="shadow border border-destructive/20 bg-card backdrop-blur-sm rounded-2xl overflow-hidden">
@@ -163,15 +239,13 @@ const WaterLevelCard = ({
 
   return (
     <Dialog open={isDialogOpen} onOpenChange={handleDialogOpenChange}>
-      <Card className={`shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm 
+      <Card className={`shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm
         transition-all duration-300 ease-in-out transform hover:scale-[1.02] hover:-translate-y-1
         ${isLow || isCritical ? 'ring-2 ring-destructive/50' : ''}
         rounded-2xl overflow-hidden relative group h-full flex flex-col`}>
-        {/* Background overlay */}
         <div className="absolute inset-0 bg-muted/20"></div>
-        
-        <CardHeader className="pb-6 bg-muted/50 
-          relative z-10">
+
+        <CardHeader className="pb-6 bg-muted/50 relative z-10">
           <div className="flex items-center justify-between">
             <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
               <DialogTrigger asChild>
@@ -181,86 +255,175 @@ const WaterLevelCard = ({
               </DialogTrigger>
               <span className="text-xl font-bold text-foreground tracking-tight">Water Level</span>
             </CardTitle>
-          <Badge 
-            variant={getStatusColor() === 'success' ? 'default' : getStatusColor() === 'warning' ? 'default' : 'destructive'}
-            className={`
-              ${getStatusColor() === 'success' ? 'bg-primary text-primary-foreground' : ''}
-              ${getStatusColor() === 'warning' ? 'bg-warning text-foreground' : ''}
-              ${getStatusColor() === 'destructive' ? 'bg-destructive text-destructive-foreground' : ''}
-              font-semibold px-4 py-2 rounded-full text-sm border-0
-            `}
-          >
-            {getStatusLabel()}
-          </Badge>
-        </div>
-      </CardHeader>
-      
-      <CardContent className="space-y-6 relative z-10 flex-1">
-        <div className="flex items-baseline gap-3 mt-4">
-          <span className="text-3xl font-bold text-foreground">
-            {waterLevelMm !== null ? level.toFixed(1) : '--'}%
-          </span>
-          <span className="text-lg font-medium text-muted-foreground">
-            ({waterLevelMm !== null ? waterLevelMm.toFixed(0) : '--'}mm / {tankHeightMm}mm)
-            </span>
-        </div>
-        
-                {/* Simple Tank Visualization */}
-            <div className="relative group/tank">
-              <div className="w-full h-48 bg-muted rounded-lg border-2 border-border relative overflow-hidden">
-                
-
-                
-                {/* Water fill */}
-                <div 
-                  className="absolute bottom-0 left-0 right-0 transition-all duration-1000 ease-out"
-                  style={{ height: `${level}%`, backgroundColor: '#63C9E5' }}
-                />
-                
-                {/* Level markers */}
-                <div className="absolute inset-0 flex flex-col justify-between py-2">
-                  {[100, 75, 50, 25, 0].map((mark) => (
-                    <div key={mark} className="flex items-center justify-between px-2">
-                      <div className="w-2 h-px bg-foreground/30" />
-                      <span className="text-xs bg-transparent px-1 text-foreground">
-                        {mark}%
-                      </span>
-                      <div className="w-2 h-px bg-foreground/30" />
-                    </div>
-                  ))}
-                </div>
-                
-                {/* Current level indicator */}
-                <div 
-                  className="absolute left-0 right-0 h-px bg-destructive z-10"
-                  style={{ bottom: `${level}%` }}
-                >
-                  <div className="absolute -right-1 w-2 h-2 bg-destructive rounded-full border border-background" />
-                </div>
-              </div>
-            </div>
-        
-        <div className="text-sm text-muted-foreground font-medium border-t border-gray-300 pt-4">
-          <div className="flex justify-between">
-            <span>Low threshold: {lowThreshold}%</span>
-            <span>Critical: 10%</span>
+            <Badge
+              variant={getStatusColor() === 'success' ? 'default' : getStatusColor() === 'warning' ? 'default' : 'destructive'}
+              className={`
+                ${getStatusColor() === 'success' ? 'bg-primary text-primary-foreground' : ''}
+                ${getStatusColor() === 'warning' ? 'bg-warning text-foreground' : ''}
+                ${getStatusColor() === 'destructive' ? 'bg-destructive text-destructive-foreground' : ''}
+                font-semibold px-4 py-2 rounded-full text-sm border-0
+              `}
+            >
+              {getStatusLabel()}
+            </Badge>
           </div>
-        </div>
-      </CardContent>
+        </CardHeader>
 
-      {/* Professional Tank Configuration Dialog */}
-      <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
-            <DialogHeader className="pb-6">
-              <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
-                <span className="text-lg font-semibold text-foreground">Tank Configuration</span>
-                <span className="text-sm font-medium text-muted-foreground mt-0.5">Configure maximum tank height</span>
-              </DialogTitle>
-            </DialogHeader>
-            
-            <div className="space-y-6 py-4">
-              <div className="space-y-3">
-                <Label htmlFor="tank-height" className="text-base font-semibold text-foreground">
-                  Maximum Tank Height (mm)
+        <CardContent className="space-y-6 relative z-10 flex-1">
+          <div className="flex items-baseline gap-3 mt-4 flex-wrap">
+            <span className="text-3xl font-bold text-foreground">
+              {currentVolume !== null ? `${Math.round(currentVolume).toLocaleString()} L` : '-- L'}
+            </span>
+            <span className="text-lg font-medium text-muted-foreground">
+              {waterLevelMm !== null ? `(${level.toFixed(1)}%)` : '(--)'}
+            </span>
+          </div>
+
+          {/* Tank + Chart side by side */}
+          <div className="flex gap-5 h-48">
+
+            {/* Chart — 3/4 width */}
+            <div className="flex-1 h-full bg-white rounded-lg overflow-hidden">
+              {historyLoading ? (
+                <div className="h-full flex items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                (() => {
+                  const { slotMinutes: intervalMinutes } = RANGE_CONFIG[chartRange];
+                  const wlValues = chartData.map(d => d.value).filter((v): v is number => v !== null);
+                  const wlMin = wlValues.length > 0 ? Math.min(...wlValues) : 0;
+                  const wlMax = wlValues.length > 0 ? Math.max(...wlValues) : vol(tankHeightMm);
+                  const range = Math.max(wlMax - wlMin, 1);
+                  const pad = Math.max(0.1, range * 0.12);
+                  const yMin = Math.max(0, wlMin - pad);
+                  const yMax = wlMax + pad;
+                  const yDomain: [number, number] = [yMin, yMax];
+                  const interval = niceTickInterval(yMax - yMin);
+                  const yTicks: number[] = [];
+                  const firstTick = Math.ceil(yMin / interval) * interval;
+                  for (let t = firstTick; t <= yMax + 1e-9; t = parseFloat((t + interval).toFixed(6))) yTicks.push(parseFloat(t.toFixed(6)));
+                  return (
+                    <ResponsiveContainer width="100%" height={192}>
+                      <LineChart data={chartData} margin={{ top: 8, right: 12, left: 8, bottom: 4 }}>
+                        <XAxis
+                          dataKey="timestamp"
+                          type="number"
+                          domain={['dataMin', 'dataMax']}
+                          ticks={(() => {
+                            const labeled = chartData.filter(d => d.timeLabel);
+                            const step = intervalMinutes < 60 ? 3 : 1;
+                            return labeled.filter((_, i) => i % step === 0).map(d => d.timestamp);
+                          })()}
+                          axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
+                          tickLine={false}
+                          tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
+                          tickFormatter={(v: number) => chartData.find(d => d.timestamp === v)?.timeLabel || ''}
+                        />
+                        <YAxis
+                          domain={yDomain}
+                          ticks={yTicks}
+                          axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
+                          tickLine={false}
+                          tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
+                          tickFormatter={(v: number) => v >= 1000 ? `${+(v / 1000).toFixed(1)}k` : v < 10 ? v.toFixed(1) : String(Math.round(v))}
+                          width={42}
+                        />
+                        <Tooltip
+                          content={({ active, payload, label }) => {
+                            if (active && payload && payload.length) {
+                              const val = payload[0].value;
+                              return (
+                                <div style={{
+                                  backgroundColor: 'white', border: '1px solid #e5e7eb',
+                                  borderRadius: '10px', padding: '4px 10px',
+                                  boxShadow: '0 4px 12px rgba(0,0,0,0.08)'
+                                }}>
+                                  <div style={{ color: '#63C9E5', fontWeight: '600', fontSize: '12px' }}>
+                                    {Number(val).toFixed(1)} L
+                                  </div>
+                                  <div style={{ color: '#6b7280', fontSize: '11px', marginTop: '1px' }}>
+                                    {label ? new Date(label).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}
+                                  </div>
+                                </div>
+                              );
+                            }
+                            return null;
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="value"
+                          stroke="#63C9E5"
+                          strokeWidth={2.5}
+                          dot={false}
+                          activeDot={{ r: 4, fill: '#63C9E5', strokeWidth: 0 }}
+                          connectNulls
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  );
+                })()
+              )}
+            </div>
+
+            {/* Tank — ~22% width */}
+            <div className="w-[22%] flex-shrink-0 bg-muted rounded-lg border-2 border-border relative overflow-hidden">
+              <div
+                className="absolute bottom-0 left-0 right-0 transition-all duration-1000 ease-out"
+                style={{ height: `${level}%`, backgroundColor: '#63C9E5' }}
+              />
+              <div className="absolute inset-0 flex flex-col justify-between py-2 pointer-events-none">
+                {[100, 75, 50, 25, 0].map((mark) => (
+                  <div key={mark} className="flex items-center justify-between px-1">
+                    <div className="w-2 h-px bg-foreground/40" />
+                    <div className="w-2 h-px bg-foreground/40" />
+                  </div>
+                ))}
+              </div>
+              <div
+                className="absolute left-0 right-0 h-px bg-destructive z-10"
+                style={{ bottom: `${level}%` }}
+              >
+                <div className="absolute -right-1 w-2 h-2 bg-destructive rounded-full border border-background" />
+              </div>
+              {waterLevelMm !== null && (
+                <div
+                  className="absolute inset-x-0 flex justify-center pointer-events-none z-20"
+                  style={{ bottom: `${Math.min(level + 2, 86)}%` }}
+                >
+                  <span className="text-[11px] font-semibold text-foreground/75 leading-tight">
+                    {currentVolume !== null ? `${Math.round(currentVolume).toLocaleString()}L` : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+
+          </div>
+
+          <div className="text-sm text-muted-foreground font-medium border-t border-gray-300 pt-4">
+            <div className="flex justify-between">
+              <span>Low: {lowThreshold}% {lowThresholdVolume !== null ? `(${lowThresholdVolume.toFixed(1)} L)` : ''}</span>
+              <span>Critical: 10% {criticalVolume !== null ? `(${criticalVolume.toFixed(1)} L)` : ''}</span>
+            </div>
+          </div>
+        </CardContent>
+
+        {/* Tank Configuration Dialog */}
+        <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
+          <DialogHeader className="pb-4">
+            <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
+              <span className="text-lg font-semibold text-foreground">Tank Configuration</span>
+              <span className="text-sm font-medium text-muted-foreground mt-0.5">Set tank height and rated capacity</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-5 py-2">
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="tank-height" className="text-sm font-medium text-foreground">
+                  Max Tank Height (mm)
                 </Label>
                 <Input
                   id="tank-height"
@@ -271,55 +434,63 @@ const WaterLevelCard = ({
                   value={heightInput}
                   onChange={(e) => setHeightInput(e.target.value)}
                   placeholder="320"
-                  className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
+                  className="text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
                 />
-                <p className="text-sm text-muted-foreground font-medium">
-                  Current: {tankHeightMm}mm • Valid range: 100-2000mm
+                <p className="text-xs text-muted-foreground">Current: {tankHeightMm}mm</p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="max-capacity" className="text-sm font-medium text-foreground">
+                  Max Capacity (litres)
+                </Label>
+                <Input
+                  id="max-capacity"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={maxCapacityInput}
+                  onChange={(e) => setMaxCapacityInput(e.target.value)}
+                  placeholder="e.g. 500"
+                  className="text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
+                />
+                <p className="text-xs text-muted-foreground">
+                  {maxCapacityLitres > 0 && tankHeightMm > 0 ? `${(maxCapacityLitres / tankHeightMm).toFixed(3)} L/mm` : 'Not set'}
                 </p>
               </div>
-              
-              <div className="p-5 bg-muted rounded-xl border border-border">
-                <h4 className="font-bold text-foreground mb-3 text-lg">Current Status</h4>
-                <div className="grid grid-cols-1 gap-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="font-medium text-muted-foreground">Water Level:</span>
-                    <span className="font-bold text-foreground">
-                      {waterLevelMm !== null ? `${level.toFixed(1)}% (${waterLevelMm.toFixed(0)}mm)` : 'No data'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="font-medium text-muted-foreground">Tank Height:</span>
-                    <span className="font-bold text-foreground">{tankHeightMm}mm</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="font-medium text-muted-foreground">Free Space:</span>
-                    <span className="font-bold text-foreground">
-                      {waterLevelMm !== null ? `${(tankHeightMm - waterLevelMm).toFixed(1)}mm` : 'No data'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              
-              <div className="flex gap-3">
-                <Button 
-                  variant="outline" 
-                  onClick={() => setIsDialogOpen(false)} 
-                  className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
-                >
-                  Cancel
-                </Button>
-                <Button 
-                  onClick={handleSaveTankHeight} 
-                  className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                    shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
-                >
-                  Save Changes
-                </Button>
-              </div>
             </div>
-          </DialogContent>
-        </Card>
-      </Dialog>
+
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-foreground">Chart Range</Label>
+              <Select value={chartRange} onValueChange={(v) => { const r = v as ChartRange; setChartRange(r); localStorage.setItem(STORAGE_KEYS.WL_CHART_RANGE, r); }}>
+                <SelectTrigger className="border-border">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="6h">6 hours</SelectItem>
+                  <SelectItem value="12h">12 hours</SelectItem>
+                  <SelectItem value="24h">24 hours</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex gap-3">
+              <Button
+                variant="outline"
+                onClick={() => setIsDialogOpen(false)}
+                className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleSave}
+                className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90 shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+              >
+                Save Changes
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Card>
+    </Dialog>
   );
 };
 

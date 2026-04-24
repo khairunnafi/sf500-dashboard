@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 
 export interface SensorDataHistory {
   id: number;
@@ -11,23 +12,20 @@ export interface SensorDataHistory {
 }
 
 const MAX_HISTORY = 50;
-// Use secure WebSocket (wss://) in production (Railway, HTTPS), plain ws in development
-const MQTT_BROKER = import.meta.env.PROD
-  ? 'wss://broker.emqx.io:8084/mqtt'
-  : 'ws://broker.emqx.io:8083/mqtt';
+import { MQTT_BROKER } from '@/lib/mqtt-config';
+import { deriveDeviceSuffix } from '@/lib/device-utils';
 
 function deriveTopicFromDeviceName(deviceName: string | null): string | null {
-  if (!deviceName) return null;
-  const suffix = deviceName.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toLowerCase();
+  const suffix = deriveDeviceSuffix(deviceName);
   if (!suffix) return null;
   return `sf500/${suffix}/data`;
 }
 
 // Helper function to get localStorage key for a device
 function getStorageKey(deviceName: string | null): string {
-  if (!deviceName) return 'mqtt_sensor_data_default';
-  const suffix = deviceName.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toLowerCase();
-  return `mqtt_sensor_data_${suffix}`;
+  const suffix = deriveDeviceSuffix(deviceName);
+  if (!suffix) return `${STORAGE_KEYS.MQTT_SENSOR_DATA_PREFIX}default`;
+  return `${STORAGE_KEYS.MQTT_SENSOR_DATA_PREFIX}${suffix}`;
 }
 
 // Helper function to load last values from localStorage

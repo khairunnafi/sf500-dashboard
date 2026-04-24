@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -98,7 +99,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
 
   // Load relay names from localStorage (same as manual control card) - only relays 1 & 3
   const [relayNames, setRelayNames] = useState<{ [key: string]: string }>(() => {
-    const saved = localStorage.getItem('relayNames');
+    const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -116,7 +117,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
   // Update relay names when localStorage changes or dialog opens
   useEffect(() => {
     const updateRelayNames = () => {
-      const saved = localStorage.getItem('relayNames');
+      const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
@@ -364,7 +365,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       finalScheduleName = `Schedule_${nextNumber.toString().padStart(2, '0')}`;
     }
 
-    const resolvedDeviceId = deviceId ?? localStorage.getItem('selectedDeviceName') ?? 'sf500_9ad3ec';
+    const resolvedDeviceId = deviceId ?? localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME) ?? 'sf500_9ad3ec';
 
     if (!resolvedDeviceId) {
       toast({
