@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useSelectedDevice } from '@/hooks/useSelectedDevice';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Clock, Power, Target, Droplets, Sliders, Calendar, Play, ChevronLeft, ChevronRight, Settings } from 'lucide-react';
@@ -27,15 +29,17 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
   
   // Activity category toggles - default both enabled
   const [showConfiguration, setShowConfiguration] = useState(() => {
-    const saved = localStorage.getItem('activityShowConfiguration');
+    const saved = localStorage.getItem(STORAGE_KEYS.ACTIVITY_SHOW_CONFIGURATION);
     return saved !== null ? saved === 'true' : true;
   });
   const [showRelay, setShowRelay] = useState(() => {
-    const saved = localStorage.getItem('activityShowRelay');
+    const saved = localStorage.getItem(STORAGE_KEYS.ACTIVITY_SHOW_RELAY);
     return saved !== null ? saved === 'true' : true;
   });
   
-  const ITEMS_PER_PAGE = 6;
+  const selectedDeviceName = useSelectedDevice();
+
+  const ITEMS_PER_PAGE = 5;
   const MAX_PAGES = 10;
   const MAX_ITEMS = ITEMS_PER_PAGE * MAX_PAGES; // 50 items total
 
@@ -43,9 +47,6 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
   useEffect(() => {
     const loadInitialActivities = async () => {
       const merged: ActivityLog[] = [];
-
-      // 1) Load relay status history from Supabase (relay_metrics) for current device
-      const selectedDeviceName = localStorage.getItem('selectedDeviceName');
       
       if (selectedDeviceName) {
         try {
@@ -131,7 +132,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
       // Exclude configuration activities (ec_range, tank_max) since we fetch them from sensor_config
       // If no device is selected, don't load any activities from localStorage
       if (selectedDeviceName) {
-        const saved = localStorage.getItem('activityLogs');
+        const saved = localStorage.getItem(STORAGE_KEYS.ACTIVITY_LOGS);
         if (saved) {
           try {
             const parsed = JSON.parse(saved) as ActivityLog[];
@@ -186,149 +187,13 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
       setActivities(finalActivities);
       // Only save to localStorage if device is selected (to avoid saving empty list when device is removed)
       if (selectedDeviceName) {
-        localStorage.setItem('activityLogs', JSON.stringify(finalActivities));
+        localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(finalActivities));
       }
     };
 
     loadInitialActivities();
-  }, []);
+  }, [selectedDeviceName]);
 
-  // Reload activities when device changes
-  useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'selectedDeviceName') {
-        // Reload activities when device changes
-        const loadInitialActivities = async () => {
-          const merged: ActivityLog[] = [];
-          const selectedDeviceName = localStorage.getItem('selectedDeviceName');
-          
-          if (selectedDeviceName) {
-            try {
-              const { supabase } = await import('@/lib/supabase');
-              const { data, error } = await supabase
-                .from('relay_metrics')
-                .select('*')
-                .eq('device', selectedDeviceName)
-                .order('updated_at', { ascending: false })
-                .limit(MAX_ITEMS);
-
-              if (!error && data && data.length > 0) {
-                const metricActivities: ActivityLog[] = data
-                  .map((row: any) => {
-                    const ts: string = row.updated_at || new Date().toISOString();
-
-                    const relayId = row.relay_id || '';
-                    const relayMatch = relayId.match(/(\d+)/);
-                    if (!relayMatch) return null;
-
-                    const relayNum = relayMatch[1].replace(/^0+/, '') || relayMatch[1];
-
-                    if (relayNum !== '1' && relayNum !== '2') return null;
-
-                    const name = relayNum === '1' ? 'Dosing' : relayNum === '2' ? 'Mixing' : `Relay ${relayNum}`;
-                    const status = row.status || 'UNKNOWN';
-                    const stateStr = status.toUpperCase() === 'ON' ? 'ON' : 'OFF';
-
-                    return {
-                      id: `metric_${row.id ?? ts}`,
-                      type: 'relay' as const,
-                      message: `${name} switched ${stateStr}`,
-                      timestamp: ts,
-                      device: selectedDeviceName,
-                      details: row,
-                    };
-                  })
-                  .filter((a) => a !== null) as ActivityLog[];
-
-                merged.push(...metricActivities);
-              }
-            } catch (err) {
-              console.error('❌ Error reloading relay_metrics:', err);
-            }
-
-            // Load configuration changes
-            try {
-              const { getConfigurationChanges } = await import('@/lib/supabase');
-              const configChanges = await getConfigurationChanges(selectedDeviceName, MAX_ITEMS);
-              if (configChanges && configChanges.length > 0) {
-                const configActivities: ActivityLog[] = configChanges.map((change) => ({
-                  id: `config_${change.type}_${change.device}_${change.timestamp}`,
-                  type: change.type,
-                  message: change.message,
-                  timestamp: change.timestamp,
-                  device: change.device,
-                  details: change.details,
-                }));
-                merged.push(...configActivities);
-              }
-            } catch (err) {
-              console.error('❌ Error reloading configuration changes:', err);
-            }
-          }
-
-          // Load localStorage activities only if device is selected
-          if (selectedDeviceName) {
-            const saved = localStorage.getItem('activityLogs');
-            if (saved) {
-              try {
-                const parsed = JSON.parse(saved) as ActivityLog[];
-                // Filter activities by current device and exclude config activities
-                const filtered = parsed.filter((activity) => {
-                  if (activity.device) {
-                    if (activity.device !== selectedDeviceName) return false;
-                  } else {
-                    // Exclude device-less activities when device is selected
-                    return false;
-                  }
-                  // Exclude config activities from localStorage (we get them from sensor_config)
-                  if (activity.type === 'ec_range' || activity.type === 'tank_max') {
-                    return false;
-                  }
-                  return true;
-                });
-                merged.push(...filtered);
-              } catch {}
-            }
-          }
-
-          // Deduplicate by id and message+timestamp
-          const seenIds = new Set<string>();
-          const seenMessages = new Set<string>();
-          const deduplicated = merged.filter((a) => {
-            if (!a || !a.timestamp || !a.id) return false;
-            
-            // Check by ID
-            if (seenIds.has(a.id)) return false;
-            seenIds.add(a.id);
-            
-            // Also check by message + timestamp
-            const messageKey = `${a.message}_${a.timestamp}`;
-            if (seenMessages.has(messageKey)) return false;
-            seenMessages.add(messageKey);
-            
-            return true;
-          });
-
-          const sorted = deduplicated
-            .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-            .slice(0, MAX_ITEMS);
-
-          // Ensure we never exceed MAX_ITEMS
-          const finalActivities = sorted.slice(0, MAX_ITEMS);
-          setActivities(finalActivities);
-          // Only save to localStorage if device is selected (to avoid saving empty list when device is removed)
-          if (selectedDeviceName) {
-            localStorage.setItem('activityLogs', JSON.stringify(finalActivities));
-          }
-        };
-
-        loadInitialActivities();
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
 
   // Listen for new activities
   useEffect(() => {
@@ -337,7 +202,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
       const handleNewActivity = (activity: ActivityLog) => {
         const newActivities = [activity, ...activities].slice(0, MAX_ITEMS); // Keep last MAX_ITEMS
         setActivities(newActivities);
-        localStorage.setItem('activityLogs', JSON.stringify(newActivities));
+        localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(newActivities));
         // Reset to first page when new activity is added
         setCurrentPage(1);
       };
@@ -354,7 +219,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
   // Also listen to localStorage changes (for cross-tab updates)
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'activityLogs' && e.newValue) {
+      if (e.key === STORAGE_KEYS.ACTIVITY_LOGS && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue);
           // Limit to MAX_ITEMS (50)
@@ -492,7 +357,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
     if (activities.length > MAX_ITEMS) {
       const limited = activities.slice(0, MAX_ITEMS);
       setActivities(limited);
-      localStorage.setItem('activityLogs', JSON.stringify(limited));
+      localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(limited));
       return;
     }
 
@@ -537,7 +402,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
                       onClick={() => {
                         const newValue = !showConfiguration;
                         setShowConfiguration(newValue);
-                        localStorage.setItem('activityShowConfiguration', String(newValue));
+                        localStorage.setItem(STORAGE_KEYS.ACTIVITY_SHOW_CONFIGURATION, String(newValue));
                       }}
                       className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
                         showConfiguration
@@ -564,7 +429,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
                       onClick={() => {
                         const newValue = !showRelay;
                         setShowRelay(newValue);
-                        localStorage.setItem('activityShowRelay', String(newValue));
+                        localStorage.setItem(STORAGE_KEYS.ACTIVITY_SHOW_RELAY, String(newValue));
                       }}
                       className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
                         showRelay
@@ -653,7 +518,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({ onActivityLog }) => {
 // Helper function to log activities (can be called from anywhere)
 export const logActivity = (type: ActivityLog['type'], message: string, details?: Record<string, any>) => {
   // Get current device name from localStorage
-  const selectedDeviceName = localStorage.getItem('selectedDeviceName');
+  const selectedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
   
   const activity: ActivityLog = {
     id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
@@ -664,7 +529,7 @@ export const logActivity = (type: ActivityLog['type'], message: string, details?
     details
   };
 
-  const saved = localStorage.getItem('activityLogs');
+  const saved = localStorage.getItem(STORAGE_KEYS.ACTIVITY_LOGS);
   let activities: ActivityLog[] = [];
   
   if (saved) {
@@ -675,14 +540,14 @@ export const logActivity = (type: ActivityLog['type'], message: string, details?
     }
   }
 
-  // Use the same MAX_ITEMS constant as the component (60 items = 6 per page * 10 pages)
-  const MAX_ITEMS = 6 * 10; // 6 items per page * 10 pages = 60 items (matches component constants)
+  // Use the same MAX_ITEMS constant as the component (50 items = 5 per page * 10 pages)
+  const MAX_ITEMS = 5 * 10; // 5 items per page * 10 pages = 50 items (matches component constants)
   const newActivities = [activity, ...activities].slice(0, MAX_ITEMS); // Keep last 60
-  localStorage.setItem('activityLogs', JSON.stringify(newActivities));
+  localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(newActivities));
 
   // Trigger storage event for cross-tab updates
   window.dispatchEvent(new StorageEvent('storage', {
-    key: 'activityLogs',
+    key: STORAGE_KEYS.ACTIVITY_LOGS,
     newValue: JSON.stringify(newActivities)
   }));
 

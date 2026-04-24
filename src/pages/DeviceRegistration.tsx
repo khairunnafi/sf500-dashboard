@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -68,7 +69,7 @@ const DeviceRegistration: React.FC = () => {
     if (!formData.device_mac.trim() && !formData.device_name.trim()) {
       toast({
         title: 'Validation Error',
-        description: 'Device MAC address or Device name is required',
+        description: 'Device name is required',
         variant: 'destructive'
       });
       return;
@@ -166,8 +167,8 @@ const DeviceRegistration: React.FC = () => {
       }
 
       // Since we no longer maintain a user_device table, persist selection locally
-      localStorage.setItem('selectedDeviceMAC', existingDevice.mac);
-      localStorage.setItem('selectedDeviceName', existingDevice.device);
+      localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_MAC, existingDevice.mac);
+      localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_NAME, existingDevice.device);
 
       // Link device to user profile (user_profiles.device array)
       try {
@@ -636,24 +637,6 @@ const DeviceRegistration: React.FC = () => {
                 {/* Form Fields */}
                 <div className="space-y-5">
                   
-                  {/* Device MAC Address */}
-                  <div className="space-y-2">
-                    <Label htmlFor="device_mac" className="text-sm font-semibold text-foreground">
-                      Device MAC Address
-                    </Label>
-                    <Input
-                      id="device_mac"
-                      placeholder="34:EA:E7:F0:70:1C or 34EAE7F0701C"
-                      value={formData.device_mac}
-                      onChange={(e) => handleInputChange('device_mac', e.target.value.toUpperCase())}
-                      className="h-12 rounded-xl border-border bg-muted focus:bg-card focus:border-primary transition-all"
-                      maxLength={17}
-                    />
-                    <p className="text-xs text-muted-foreground">Found on product label</p>
-                  </div>
-
-                  <div className="text-center text-sm text-muted-foreground font-semibold">OR</div>
-
                   {/* Device Name */}
                   <div className="space-y-2">
                     <Label htmlFor="device_name" className="text-sm font-semibold text-foreground">

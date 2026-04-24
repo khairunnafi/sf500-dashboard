@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { STORAGE_KEYS } from './storage-keys'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -10,29 +11,27 @@ export function cn(...inputs: ClassValue[]) {
  * This should be called on logout and when a new user logs in
  */
 export function clearUserLocalStorage() {
-  // List of all user-specific localStorage keys that should be cleared
   const userSpecificKeys = [
-    'selectedDeviceMAC',
-    'selectedDeviceName',
-    'activityLogs',
-    'activityShowConfiguration',
-    'activityShowRelay',
-    'dashboard_location',
-    'dashboard_siteName',
-    'relayNames',
-    'pwa-install-dismissed', // Optional: keep this if you want PWA prompt to show again
+    STORAGE_KEYS.SELECTED_DEVICE_MAC,
+    STORAGE_KEYS.SELECTED_DEVICE_NAME,
+    STORAGE_KEYS.ACTIVITY_LOGS,
+    STORAGE_KEYS.ACTIVITY_SHOW_CONFIGURATION,
+    STORAGE_KEYS.ACTIVITY_SHOW_RELAY,
+    STORAGE_KEYS.DASHBOARD_LOCATION,
+    STORAGE_KEYS.DASHBOARD_SITE_NAME,
+    STORAGE_KEYS.RELAY_NAMES,
+    STORAGE_KEYS.PWA_INSTALL_DISMISSED,
   ];
 
-  // Clear all user-specific keys
   userSpecificKeys.forEach(key => {
     localStorage.removeItem(key);
   });
 
-  // Clear all timer states (they follow the pattern: timer_state_${deviceName})
+  // Clear all timer states (pattern: timer_state_${deviceName})
   const timerStateKeys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (key && key.startsWith('timer_state_')) {
+    if (key && key.startsWith(STORAGE_KEYS.TIMER_STATE_PREFIX)) {
       timerStateKeys.push(key);
     }
   }
@@ -40,11 +39,11 @@ export function clearUserLocalStorage() {
     localStorage.removeItem(key);
   });
 
-  // Clear all MQTT sensor data cache (they follow the pattern: mqtt_sensor_data_${deviceName})
+  // Clear all MQTT sensor data cache (pattern: mqtt_sensor_data_${deviceName})
   const mqttCacheKeys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (key && (key.startsWith('mqtt_sensor_data_') || key.startsWith('mqtt_lastValues_'))) {
+    if (key && key.startsWith(STORAGE_KEYS.MQTT_SENSOR_DATA_PREFIX)) {
       mqttCacheKeys.push(key);
     }
   }

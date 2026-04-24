@@ -1,4 +1,4 @@
-import { PhoneOff, LogOut, User, Shield, Settings, Bell, BellOff, Download, Smartphone, Calendar, Loader2 } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Bell, BellOff, Download, Smartphone, Calendar, Loader2, HelpCircle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -6,6 +6,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { supabase, getUserLocation, getUserSiteName } from '@/lib/supabase';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
+import { useSelectedDevice } from '@/hooks/useSelectedDevice';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import { useEffect, useState } from 'react';
@@ -35,49 +37,45 @@ const DashboardHeader = ({
   const navigate = useNavigate();
   const { toast } = useToast();
   const { data: userProfile } = useCurrentUserProfile();
+  const selectedDeviceName = useSelectedDevice();
   // Initialize site name and location from localStorage for immediate display, then update from database
   const [siteName, setSiteName] = useState(() => {
-    const cached = localStorage.getItem('dashboard_siteName');
+    const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_SITE_NAME);
     return cached || '';
   });
   const [location, setLocation] = useState(() => {
-    const cached = localStorage.getItem('dashboard_location');
+    const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_LOCATION);
     return cached || '';
   });
 
   useEffect(() => {
-    // Load location and site name from device_management for the currently selected device
     const loadData = async () => {
       try {
-        // Get the currently selected device from localStorage
-        const selectedDeviceName = localStorage.getItem('selectedDeviceName');
-        
         const [locationResult, siteNameResult] = await Promise.all([
           getUserLocation(selectedDeviceName || undefined),
           getUserSiteName(selectedDeviceName || undefined),
         ]);
-        
+
         if (locationResult.success) {
           const city = locationResult.city || '';
           const state = locationResult.state || '';
-          const formatted = city && state ? `${city}, ${state}` : city || state || '';
+          const country = locationResult.country || '';
+          const formatted = [city, state, country].filter(Boolean).join(', ');
           setLocation(formatted);
-          // Cache in localStorage for faster initial load next time
           if (formatted) {
-            localStorage.setItem('dashboard_location', formatted);
+            localStorage.setItem(STORAGE_KEYS.DASHBOARD_LOCATION, formatted);
           } else {
-            localStorage.removeItem('dashboard_location');
+            localStorage.removeItem(STORAGE_KEYS.DASHBOARD_LOCATION);
           }
         }
-        
+
         if (siteNameResult.success) {
           const newSiteName = siteNameResult.site_name || '';
           setSiteName(newSiteName);
-          // Cache in localStorage for faster initial load next time
           if (newSiteName) {
-            localStorage.setItem('dashboard_siteName', newSiteName);
+            localStorage.setItem(STORAGE_KEYS.DASHBOARD_SITE_NAME, newSiteName);
           } else {
-            localStorage.removeItem('dashboard_siteName');
+            localStorage.removeItem(STORAGE_KEYS.DASHBOARD_SITE_NAME);
           }
         }
       } catch (err) {
@@ -86,30 +84,7 @@ const DashboardHeader = ({
     };
 
     loadData();
-    
-    // Reload when selected device changes (cross-tab)
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'selectedDeviceName') {
-        loadData();
-      }
-    };
-    
-    window.addEventListener('storage', handleStorageChange);
-    
-    // Also check for device changes periodically (for same-window changes)
-    const intervalId = setInterval(() => {
-      const currentDevice = localStorage.getItem('selectedDeviceName');
-      if (currentDevice !== (window as any).__lastSelectedDevice) {
-        (window as any).__lastSelectedDevice = currentDevice;
-        loadData();
-      }
-    }, 1000); // Check every second
-    
-    return () => {
-      window.removeEventListener('storage', handleStorageChange);
-      clearInterval(intervalId);
-    };
-  }, []);
+  }, [selectedDeviceName]);
 
 
   const handleLogout = async () => {
@@ -172,6 +147,13 @@ const DashboardHeader = ({
               <div className="text-sm text-background/70 font-medium drop-shadow-sm mt-1 font-sans">
                 {formatDate(lastUpdate)}
               </div>
+              {selectedDeviceName && (
+                <div className="inline-flex items-center mt-2 px-2.5 py-1 rounded-full bg-background/15 w-fit">
+                  <span className="text-xs font-medium text-background/80 tracking-wide">
+                    {selectedDeviceName.replace(/_/g, '-').toUpperCase()}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -282,25 +264,52 @@ const DashboardHeader = ({
               </DropdownMenuContent>
             </DropdownMenu>
             
-              <Button
-                onClick={() => navigate('/profile')}
-                variant="outline"
-                size="sm"
-                className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all"
-                title="Profile"
-              >
-                <User className="h-5 w-5" />
-              </Button>
-              
-              <Button
-                onClick={handleLogout}
-                variant="outline"
-                size="sm"
-                className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all"
-                title="Logout"
-              >
-                <LogOut className="h-5 w-5" />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all font-semibold text-sm tracking-wide"
+                    title="Account"
+                  >
+                    <User className="h-5 w-5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52 bg-card shadow-xl border-border p-2">
+                  {/* User info header */}
+                  <div className="px-3 py-2 mb-1">
+                    <p className="text-sm font-semibold text-foreground truncate">{userProfile?.name ?? 'Account'}</p>
+                    <p className="text-xs text-muted-foreground truncate">{userProfile?.email ?? ''}</p>
+                  </div>
+                  <DropdownMenuSeparator className="mb-1" />
+
+                  <DropdownMenuItem
+                    onClick={() => navigate('/profile')}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <User className="h-4 w-4 mr-3 text-muted-foreground" />
+                    <span className="font-medium text-foreground">Profile</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem
+                    onClick={() => navigate('/helpdesk')}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <HelpCircle className="h-4 w-4 mr-3 text-muted-foreground" />
+                    <span className="font-medium text-foreground">Help & Support</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuSeparator className="my-1" />
+
+                  <DropdownMenuItem
+                    onClick={handleLogout}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <LogOut className="h-4 w-4 mr-3 text-destructive" />
+                    <span className="font-medium text-destructive">Log Out</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
           </div>
           </TooltipProvider>
         </div>

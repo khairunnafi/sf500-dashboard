@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -7,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Power, Sliders, Activity, Droplets, Play, Pause, Square, Save } from 'lucide-react';
+import { Power, Sliders, Activity, Droplets, Play, Pause, Square } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/components/ActivityCard';
 import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, disableSchedulesByRelay, supabase } from '@/lib/supabase';
@@ -28,18 +29,10 @@ interface RelayControlCardProps {
   onAutoDosingChange?: (enabled: boolean) => void;
 }
 
-// Use secure WebSocket (wss://) in production (Railway, HTTPS), plain ws in development
-const MQTT_BROKER = import.meta.env.PROD
-  ? 'wss://broker.emqx.io:8084/mqtt'
-  : 'ws://broker.emqx.io:8083/mqtt';
+import { MQTT_BROKER } from '@/lib/mqtt-config';
+import { deriveDeviceSuffix } from '@/lib/device-utils';
 
 // Derive 6 alphanumeric characters from device name (last 6 chars)
-function deriveMacFromDeviceName(deviceName: string | null): string | null {
-  if (!deviceName) return null;
-  const suffix = deviceName.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toLowerCase();
-  if (!suffix || suffix.length !== 6) return null;
-  return suffix;
-}
 
 const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange }) => {
   const [mqttClient, setMqttClient] = useState<any>(null);
@@ -86,7 +79,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   
   // Relay names state - load from localStorage or use defaults
   const [relayNames, setRelayNames] = useState<{ [key: string]: string }>(() => {
-    const saved = localStorage.getItem('relayNames');
+    const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -229,7 +222,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   // Connect to MQTT broker
   useEffect(() => {
     // Derive MAC suffix from device name
-    const macSuffix = deriveMacFromDeviceName(deviceName);
+    const macSuffix = deriveDeviceSuffix(deviceName);
     if (!macSuffix) {
       return;
     }
@@ -320,7 +313,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     setFertigationTimer(null);
                   }
                   if (deviceName) {
-                    localStorage.removeItem(`timer_state_${deviceName}`);
+                    localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                   }
                 } else if (etChanged || !timerState.isFertigating) {
                   // New et or timer not active - sync timer from device
@@ -338,7 +331,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   
                   // Store to localStorage with expectedEndTime
                   if (deviceName) {
-                    localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+                    localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
                       isFertigating: true,
                       isPaused: false,
                       selectedRelay: relayWithTimer,
@@ -365,7 +358,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     setCountdown(null);
                     expectedEndTimeRef.current = null;
                     if (deviceName) {
-                      localStorage.removeItem(`timer_state_${deviceName}`);
+                      localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                     }
                     toast({
                       title: "Timer Complete",
@@ -378,10 +371,10 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   setRemainingTime(remainingFromEt);
                   setCountdown(remainingFromEt);
                   if (deviceName) {
-                    const saved = localStorage.getItem(`timer_state_${deviceName}`);
+                    const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                     if (saved) {
                       const state = JSON.parse(saved);
-                      localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+                      localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
                         ...state,
                         remainingTime: remainingFromEt,
                         expectedEndTime: expectedEndTimeMs
@@ -414,7 +407,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   setFertigationTimer(null);
                 }
                 if (deviceName) {
-                  localStorage.removeItem(`timer_state_${deviceName}`);
+                  localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                 }
               }
             } else if (!timerState.isFertigating && !timerState.startTime) {
@@ -477,7 +470,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     setStartTime(null);
                     setCountdown(null);
                     expectedEndTimeRef.current = null;
-                    localStorage.removeItem(`timer_state_${deviceName}`);
+                    localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                   }, newRemaining);
                   setFertigationTimer(timer);
                 } else {
@@ -487,7 +480,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     setRemainingTime(null);
                     setStartTime(null);
                     expectedEndTimeRef.current = null;
-                    localStorage.removeItem(`timer_state_${deviceName}`);
+                    localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                 }
               }
             }
@@ -623,7 +616,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
 
     // Load timer state from localStorage
     try {
-      const saved = localStorage.getItem(`timer_state_${deviceName}`);
+      const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
       if (saved) {
         const state = JSON.parse(saved);
         
@@ -660,7 +653,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 setStartTime(null);
                 setCountdown(null);
                 expectedEndTimeRef.current = null;
-                localStorage.removeItem(`timer_state_${deviceName}`);
+                localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                 toast({
                   title: "Timer Complete",
                   description: `Timer cycle finished`,
@@ -676,7 +669,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             setStartTime(null);
             setCountdown(null);
             expectedEndTimeRef.current = null;
-            localStorage.removeItem(`timer_state_${deviceName}`);
+            localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
           }
         } else if (state.startTime && state.remainingTime) {
           // Fallback: Use old calculation method if expectedEndTime not available
@@ -714,7 +707,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 setStartTime(null);
                 setCountdown(null);
                 expectedEndTimeRef.current = null;
-                localStorage.removeItem(`timer_state_${deviceName}`);
+                localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
                 toast({
                   title: "Timer Complete",
                   description: `Timer cycle finished`,
@@ -728,7 +721,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             setRemainingTime(null);
             setStartTime(null);
             setCountdown(null);
-            localStorage.removeItem(`timer_state_${deviceName}`);
+            localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
           }
         }
       }
@@ -814,7 +807,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           setRemainingTime(null);
           setStartTime(null);
           if (deviceName) {
-            localStorage.removeItem(`timer_state_${deviceName}`);
+            localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
           }
         }
       }
@@ -832,7 +825,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     durationSeconds?: number,
     verifyAck: boolean = true
   ): Promise<boolean> => {
-    const macSuffix = deriveMacFromDeviceName(deviceName);
+    const macSuffix = deriveDeviceSuffix(deviceName);
     if (!mqttClient || !isConnected || !macSuffix) {
       toast({
         title: "Not Connected",
@@ -900,16 +893,14 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         // Listen for status update
         mqttClient.on('message', statusListener);
 
-        // Timeout after 1.5 seconds if no acknowledgment (reduced for better responsiveness)
+        // Wait up to 5 seconds for ACK — MQTT round-trip through broker can exceed 1-2s
         ackTimeout = setTimeout(() => {
-          console.warn(`⚠️ No acknowledgment received for relay ${relayNum} within 1.5 seconds`);
+          console.warn(`⚠️ No acknowledgment received for relay ${relayNum} within 5 seconds`);
           if (statusListener && mqttClient) {
             mqttClient.removeListener('message', statusListener);
           }
-          // If we're verifying ACK and didn't receive it, fail the command
-          // This ensures timer only starts when relay is confirmed ON
           resolve(false);
-        }, 1500);
+        }, 5000);
       }
 
       // Publish the command
@@ -989,7 +980,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     // Save timer state to localStorage
     // Note: expectedEndTime will be set when we receive et from device
     if (deviceName) {
-      localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+      localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
         isFertigating: true,
         isPaused: false,
         selectedRelay,
@@ -1033,7 +1024,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       expectedEndTimeRef.current = null;
         // Clear timer state from localStorage
         if (deviceName) {
-          localStorage.removeItem(`timer_state_${deviceName}`);
+          localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
         }
         toast({
         title: "Timer Complete",
@@ -1095,9 +1086,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         // CRITICAL FIX: Save resumed state to localStorage
         // Note: expectedEndTime will be updated when we receive et from device
         if (deviceName) {
-          const saved = localStorage.getItem(`timer_state_${deviceName}`);
+          const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
           const existingState = saved ? JSON.parse(saved) : {};
-          localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+          localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
             ...existingState,
             isFertigating: true,
             isPaused: false,
@@ -1122,7 +1113,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       expectedEndTimeRef.current = null;
         // Clear timer state from localStorage
         if (deviceName) {
-          localStorage.removeItem(`timer_state_${deviceName}`);
+          localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
         }
         toast({
           title: "Timer Complete",
@@ -1185,9 +1176,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       // Update timer state in localStorage
       // Preserve expectedEndTime if it exists
       if (deviceName && startTime && pausedRemainingTime > 0) {
-        const saved = localStorage.getItem(`timer_state_${deviceName}`);
+        const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
         const existingState = saved ? JSON.parse(saved) : {};
-        localStorage.setItem(`timer_state_${deviceName}`, JSON.stringify({
+        localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
           ...existingState,
           isFertigating: true,
           isPaused: true,
@@ -1241,7 +1232,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       expectedEndTimeRef.current = null;
     // Clear timer state from localStorage
     if (deviceName) {
-      localStorage.removeItem(`timer_state_${deviceName}`);
+      localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
     }
       
       toast({
@@ -1310,7 +1301,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
 
   const handleSaveRelayNames = async () => {
     setRelayNames(editRelayNames);
-    localStorage.setItem('relayNames', JSON.stringify(editRelayNames));
+    localStorage.setItem(STORAGE_KEYS.RELAY_NAMES, JSON.stringify(editRelayNames));
     
     // Also save dosing time and mixing pump if device is selected
     if (deviceName) {
@@ -1413,7 +1404,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   {!isAutoDosingEnabled && (
                     <SelectItem value="1">{relayNames['1'] || 'Relay 1'}</SelectItem>
                   )}
-                  {!isMixingPumpEnabled && (
+                  {!(isAutoDosingEnabled && isMixingPumpEnabled) && (
                     <SelectItem value="2">{relayNames['2'] || 'Relay 2'}</SelectItem>
                   )}
                 </SelectContent>
@@ -1560,9 +1551,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         <div className="space-y-4 py-4">
           {/* Relay Names Section */}
           <div className="space-y-4">
-            <h3 className="text-base font-semibold text-foreground">Relay Names</h3>
+            <h3 className="text-sm font-semibold text-foreground">Relay Names</h3>
             <div className="flex items-center gap-4">
-              <Label htmlFor="relay-1" className="text-base font-semibold text-foreground w-20">
+              <Label htmlFor="relay-1" className="text-sm font-medium text-foreground w-20">
                 Relay 1
               </Label>
               <Input
@@ -1571,12 +1562,12 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 value={editRelayNames['1'] || 'Relay 1'}
                 onChange={(e) => setEditRelayNames({ ...editRelayNames, '1': e.target.value })}
                 placeholder="Relay 1"
-                className="flex-1 text-base py-3 border-border focus:border-primary focus:ring-primary/20"
+                className="flex-1 text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
 
             <div className="flex items-center gap-4">
-              <Label htmlFor="relay-2" className="text-base font-semibold text-foreground w-20">
+              <Label htmlFor="relay-2" className="text-sm font-medium text-foreground w-20">
                 Relay 2
               </Label>
               <Input
@@ -1585,24 +1576,25 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 value={editRelayNames['2'] || 'Relay 2'}
                 onChange={(e) => setEditRelayNames({ ...editRelayNames, '2': e.target.value })}
                 placeholder="Relay 2"
-                className="flex-1 text-base py-3 border-border focus:border-primary focus:ring-primary/20"
+                className="flex-1 text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
           </div>
 
           {/* Auto-Dosing Configuration Section */}
-          <div className="space-y-4 pt-4">
-            <h3 className="text-base font-semibold text-foreground">Auto-Dosing Configuration</h3>
+          <div className="space-y-3 pt-4">
+            <h3 className="text-sm font-semibold text-foreground">Auto-Dosing Configuration</h3>
+            <div className="grid grid-cols-2 gap-3">
             <div className="p-4 rounded-lg border border-border bg-muted/30">
-              <Label htmlFor="dosing-time" className="text-base font-semibold mb-2 block">
+              <Label htmlFor="dosing-time" className="text-sm font-medium text-foreground mb-1.5 block">
                 Dosing time (s)
               </Label>
-              <Select 
-                value={dosingTime.toString()} 
+              <Select
+                value={dosingTime.toString()}
                 onValueChange={(value) => setDosingTime(parseInt(value, 10))}
                 disabled={isLoadingDosingTime}
               >
-                <SelectTrigger className="bg-card border-2 border-border">
+                <SelectTrigger className="bg-card border-border">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1613,8 +1605,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 </SelectContent>
               </Select>
             </div>
-            <div className="p-4 rounded-lg border border-border bg-muted/30 flex items-center justify-between gap-4">
-              <Label htmlFor="mixing-pump" className="text-base font-semibold">
+            <div className="p-4 rounded-lg border border-border bg-muted/30 flex items-center justify-between gap-2">
+              <Label htmlFor="mixing-pump" className="text-sm font-medium text-foreground">
                 Mixing Pump
               </Label>
               <button
@@ -1662,24 +1654,23 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 />
               </button>
             </div>
+            </div>
           </div>
 
-          <div className="flex gap-3 pt-2">
-            <Button 
-              variant="outline" 
-              onClick={() => setIsDialogOpen(false)} 
+          <div className="flex gap-3">
+            <Button
+              variant="outline"
+              onClick={() => setIsDialogOpen(false)}
               className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
               disabled={isLoadingDosingTime}
             >
               Cancel
             </Button>
-            <Button 
-              onClick={handleSaveRelayNames} 
-              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+            <Button
+              onClick={handleSaveRelayNames}
+              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90 shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
               disabled={isLoadingDosingTime}
             >
-              <Save className="h-4 w-4 mr-2" />
               {isLoadingDosingTime ? 'Saving...' : 'Save Changes'}
             </Button>
           </div>

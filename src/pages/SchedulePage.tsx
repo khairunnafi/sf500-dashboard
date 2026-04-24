@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { useSelectedDevice } from '@/hooks/useSelectedDevice';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -70,7 +72,7 @@ const SchedulePage: React.FC = () => {
   const [schedules, setSchedules] = useState<ExtendedSchedule[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const selectedDeviceId = useSelectedDevice();
   const [page, setPage] = useState(1);
   const [scheduleToEdit, setScheduleToEdit] = useState<RelaySchedule | null>(null);
 
@@ -79,7 +81,7 @@ const SchedulePage: React.FC = () => {
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
 
   const [relayNames, setRelayNames] = useState<Record<string, string>>(() => {
-    const saved = localStorage.getItem('relayNames');
+    const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -95,7 +97,7 @@ const SchedulePage: React.FC = () => {
   });
 
   const loadRelayNames = () => {
-    const saved = localStorage.getItem('relayNames');
+    const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -163,20 +165,9 @@ const SchedulePage: React.FC = () => {
 
   useEffect(() => {
     loadRelayNames();
-    const initialDevice = localStorage.getItem('selectedDeviceName');
-    setSelectedDeviceId(initialDevice);
-    loadSchedules(initialDevice);
-    loadDeviceConfig(initialDevice);
-    const handleStorage = () => {
-      loadRelayNames();
-      const updatedDevice = localStorage.getItem('selectedDeviceName');
-      setSelectedDeviceId(updatedDevice);
-      loadSchedules(updatedDevice);
-      loadDeviceConfig(updatedDevice);
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, [loadSchedules, loadDeviceConfig]);
+    loadSchedules(selectedDeviceId);
+    loadDeviceConfig(selectedDeviceId);
+  }, [selectedDeviceId, loadSchedules, loadDeviceConfig]);
 
   useEffect(() => {
     if (selectedDeviceId) {

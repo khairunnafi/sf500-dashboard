@@ -3,6 +3,7 @@
 import { supabase } from './supabase';
 import type { Device, DeviceSensor, DeviceFormData, SensorFormData } from '@/types/device';
 import mqtt from 'mqtt';
+import { MQTT_BROKER } from './mqtt-config';
 
 // ========================================
 // DEVICE CRUD OPERATIONS
@@ -200,10 +201,6 @@ export async function pushConfigToDevice(deviceId: string): Promise<{ success: b
     }
 
     const mqttTopic = `dtu/${deviceId}/config`;
-    // Use secure WebSocket (wss://) in production (Railway, HTTPS), plain ws in development
-    const MQTT_BROKER = import.meta.env.PROD
-      ? 'wss://broker.emqx.io:8084/mqtt'
-      : 'ws://broker.emqx.io:8083/mqtt';
 
     return new Promise((resolve) => {
       const client = mqtt.connect(MQTT_BROKER, {

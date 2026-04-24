@@ -1,0 +1,15 @@
+export const STORAGE_KEYS = {
+  SELECTED_DEVICE_NAME: 'selectedDeviceName',
+  SELECTED_DEVICE_MAC: 'selectedDeviceMAC',
+  RELAY_NAMES: 'relayNames',
+  ACTIVITY_LOGS: 'activityLogs',
+  ACTIVITY_SHOW_CONFIGURATION: 'activityShowConfiguration',
+  ACTIVITY_SHOW_RELAY: 'activityShowRelay',
+  DASHBOARD_LOCATION: 'dashboard_location',
+  DASHBOARD_SITE_NAME: 'dashboard_siteName',
+  PWA_INSTALL_DISMISSED: 'pwa-install-dismissed',
+  TIMER_STATE_PREFIX: 'timer_state_',
+  MQTT_SENSOR_DATA_PREFIX: 'mqtt_sensor_data_',
+  EC_CHART_RANGE: 'ec_chart_range',
+  WL_CHART_RANGE: 'wl_chart_range',
+} as const;
