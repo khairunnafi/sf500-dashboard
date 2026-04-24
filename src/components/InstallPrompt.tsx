@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -49,12 +50,12 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
   const handleDismiss = () => {
     setShowPrompt(false);
     // Save dismissal to localStorage
-    localStorage.setItem('pwa-install-dismissed', Date.now().toString());
+    localStorage.setItem(STORAGE_KEYS.PWA_INSTALL_DISMISSED, Date.now().toString());
   };
 
   // Check if user dismissed recently (within 7 days)
   useEffect(() => {
-    const dismissed = localStorage.getItem('pwa-install-dismissed');
+    const dismissed = localStorage.getItem(STORAGE_KEYS.PWA_INSTALL_DISMISSED);
     if (dismissed) {
       const dismissedTime = parseInt(dismissed);
       const now = Date.now();

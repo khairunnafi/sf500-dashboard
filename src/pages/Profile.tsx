@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,8 @@ const Profile: React.FC = () => {
   const [editedSiteName, setEditedSiteName] = useState('');
   const [editedCity, setEditedCity] = useState('');
   const [editedState, setEditedState] = useState('');
+  const [editedCountry, setEditedCountry] = useState('');
+  const [countryLookingUp, setCountryLookingUp] = useState(false);
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -40,6 +43,31 @@ const Profile: React.FC = () => {
     loadProfile();
     checkEmailVerification();
   }, []);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const query = [editedCity.trim(), editedState.trim()].filter(Boolean).join(', ');
+    if (!query) return;
+
+    const timer = setTimeout(async () => {
+      setCountryLookingUp(true);
+      try {
+        const params = new URLSearchParams({ q: query, format: 'json', limit: '1', addressdetails: '1' });
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+          headers: { 'Accept-Language': 'en' },
+        });
+        const data = await res.json();
+        const country = data?.[0]?.address?.country;
+        if (country) setEditedCountry(country);
+      } catch {
+        // silently ignore network errors
+      } finally {
+        setCountryLookingUp(false);
+      }
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [editedCity, editedState, isEditing]);
 
   const checkEmailVerification = async () => {
     try {
@@ -57,7 +85,7 @@ const Profile: React.FC = () => {
     setError(null);
     try {
       // Get the currently selected device from localStorage
-      const selectedDeviceName = localStorage.getItem('selectedDeviceName');
+      const selectedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
       
       // Fetch profile, location, and site name in parallel to reduce wait time
       const [data, locationResult, siteNameResult] = await Promise.all([
@@ -71,18 +99,21 @@ const Profile: React.FC = () => {
         setEditedSiteName('');
         setEditedCity('');
         setEditedState('');
+        setEditedCountry('');
         setError('User not found.');
         return;
       }
       const city = locationResult.city || '';
       const state = locationResult.state || '';
+      const country = locationResult.country || '';
       const siteName = siteNameResult.site_name || '';
-      
+
       setProfile(data);
       setEditedName(data.full_name || '');
       setEditedSiteName(siteName);
       setEditedCity(city);
       setEditedState(state);
+      setEditedCountry(country);
     } catch (err) {
       console.error('loadProfile error', err);
       setProfile(null);
@@ -91,6 +122,7 @@ const Profile: React.FC = () => {
       setEditedSiteName('');
       setEditedCity('');
       setEditedState('');
+      setEditedCountry('');
     } finally {
       setLoading(false);
     }
@@ -130,18 +162,17 @@ const Profile: React.FC = () => {
     // Update location in device_management table
     const locationSuccess = await saveUserLocation(
       editedCity.trim(),
-      editedState.trim()
+      editedState.trim(),
+      editedCountry.trim()
     );
-    
+
     // Update localStorage cache for dashboard header
     if (locationSuccess.success) {
-      const city = editedCity.trim();
-      const state = editedState.trim();
-      const formatted = city && state ? `${city}, ${state}` : city || state || '';
+      const formatted = [editedCity.trim(), editedState.trim(), editedCountry.trim()].filter(Boolean).join(', ');
       if (formatted) {
-        localStorage.setItem('dashboard_location', formatted);
+        localStorage.setItem(STORAGE_KEYS.DASHBOARD_LOCATION, formatted);
       } else {
-        localStorage.removeItem('dashboard_location');
+        localStorage.removeItem(STORAGE_KEYS.DASHBOARD_LOCATION);
       }
     }
 
@@ -152,9 +183,9 @@ const Profile: React.FC = () => {
     if (siteNameSuccess.success) {
       const trimmedSiteName = editedSiteName.trim();
       if (trimmedSiteName) {
-        localStorage.setItem('dashboard_siteName', trimmedSiteName);
+        localStorage.setItem(STORAGE_KEYS.DASHBOARD_SITE_NAME, trimmedSiteName);
       } else {
-        localStorage.removeItem('dashboard_siteName');
+        localStorage.removeItem(STORAGE_KEYS.DASHBOARD_SITE_NAME);
       }
     }
 
@@ -186,7 +217,7 @@ const Profile: React.FC = () => {
     // Reload location and site name from device_management when canceling
     const loadData = async () => {
       // Get the currently selected device from localStorage
-      const selectedDeviceName = localStorage.getItem('selectedDeviceName');
+      const selectedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
       
       const [locationResult, siteNameResult] = await Promise.all([
         getUserLocation(selectedDeviceName || undefined),
@@ -194,6 +225,7 @@ const Profile: React.FC = () => {
       ]);
       setEditedCity(locationResult.city || '');
       setEditedState(locationResult.state || '');
+      setEditedCountry(locationResult.country || '');
       setEditedSiteName(siteNameResult.site_name || '');
     };
     loadData();
@@ -530,6 +562,27 @@ const Profile: React.FC = () => {
                   <p className="text-base text-slate-900">{editedState || 'Not set'}</p>
                 )}
               </div>
+
+              {/* COUNTRY */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Map className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    Country
+                  </label>
+                  {countryLookingUp && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
+                </div>
+                {isEditing ? (
+                  <Input
+                    value={editedCountry}
+                    onChange={(e) => setEditedCountry(e.target.value)}
+                    placeholder="Auto-filled from city & state"
+                    className="h-10 text-base border-slate-300"
+                  />
+                ) : (
+                  <p className="text-base text-slate-900">{editedCountry || 'Not set'}</p>
+                )}
+              </div>
             </div>
 
             {/* Action Buttons - Stacked vertically */}
@@ -564,15 +617,14 @@ const Profile: React.FC = () => {
                 <>
                   <Button
                     variant="outline"
-                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2"
+                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
                     onClick={() => setIsEditing(true)}
                   >
-                    <Edit2 className="h-4 w-4" />
                     Edit Profile
                   </Button>
                   <Button
                     variant="outline"
-                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2"
+                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
                     onClick={async () => {
                       if (profile.email) {
                         // Build redirect URL with base path for production
@@ -604,11 +656,10 @@ const Profile: React.FC = () => {
                       }
                     }}
                   >
-                    <Key className="h-4 w-4" />
                     Reset Password
                   </Button>
                   <Button
-                    className="w-full h-11 bg-red-600 text-white hover:bg-red-700 flex items-center justify-center gap-2"
+                    className="w-full h-11 bg-red-600 text-white hover:bg-red-700"
                     onClick={async () => {
                       // Clear all user data before logout
                       const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
@@ -617,7 +668,6 @@ const Profile: React.FC = () => {
                       await supabase.auth.signOut();
                     }}
                   >
-                    <LogOut className="h-4 w-4" />
                     Log Out
                   </Button>
                 </>

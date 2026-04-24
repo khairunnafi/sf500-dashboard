@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
+import { STORAGE_KEYS } from './storage-keys'
 
 const supabaseUrl = 'https://qkqeysggrqhxizkdmbhx.supabase.co'
 const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrcWV5c2dncnFoeGl6a2RtYmh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTI1MjgsImV4cCI6MjA3OTI2ODUyOH0.86jmhXmxIcohMizA2y5kbv_3x5a_BCq2ZTWZCGZnsSY'
@@ -236,73 +237,58 @@ export interface DeviceSensorConfig {
   updated_at?: string
 }
 
+// Shared helper: check-then-upsert a row in sensor_config
+async function upsertSensorConfig(
+  deviceName: string,
+  sensorId: string,
+  payload: Record<string, unknown>,
+  context: string
+): Promise<{ success: boolean; error?: string }> {
+  const { data: existing, error: checkError } = await supabase
+    .from('sensor_config')
+    .select('id')
+    .eq('device', deviceName)
+    .eq('sensor_id', sensorId)
+    .maybeSingle()
+
+  if (checkError) {
+    console.error('❌ Error checking existing config:', checkError)
+    return { success: false, error: `Check failed: ${checkError.message}` }
+  }
+
+  const configData = { device: deviceName, sensor_id: sensorId, ...payload, updated_at: new Date().toISOString() }
+
+  const { error } = existing
+    ? await supabase.from('sensor_config').update(configData).eq('device', deviceName).eq('sensor_id', sensorId)
+    : await supabase.from('sensor_config').insert(configData)
+
+  if (error) {
+    const errorMsg = `Database error: ${error.message || JSON.stringify(error)}`
+    console.error(`❌ ${context} error:`, error)
+    return { success: false, error: errorMsg }
+  }
+
+  return { success: true }
+}
+
 /**
  * Save EC sensor configuration to sensor_config table
  */
 export async function saveECConfig(deviceName: string, min: number, max: number): Promise<{ success: boolean; error?: string }> {
   try {
-    // Get device sensors to find EC sensor_id
     const sensors = await getDeviceSensorInfo(deviceName)
-    
     if (!sensors || sensors.length === 0) {
       const errorMsg = `No sensors found for device: ${deviceName}`
       console.error('❌', errorMsg)
       return { success: false, error: errorMsg }
     }
-
-    // Find EC sensor
     const ecSensor = sensors.find(s => s.sensor_id.startsWith('ec_'))
     if (!ecSensor) {
       const errorMsg = `EC sensor not found for device: ${deviceName}. Available sensors: ${sensors.map(s => s.sensor_id).join(', ')}`
       console.error('❌', errorMsg)
       return { success: false, error: errorMsg }
     }
-
-    // Check if config already exists
-    const { data: existing, error: checkError } = await supabase
-      .from('sensor_config')
-      .select('id')
-      .eq('device', deviceName)
-      .eq('sensor_id', ecSensor.sensor_id)
-      .maybeSingle()
-
-    if (checkError) {
-      console.error('❌ Error checking existing config:', checkError)
-      return { success: false, error: `Check failed: ${checkError.message}` }
-    }
-
-    const configData = {
-      device: deviceName,
-      sensor_id: ecSensor.sensor_id,
-      min_thres: min,
-      max_thres: max,
-      updated_at: new Date().toISOString()
-    }
-
-    let error = null
-    if (existing) {
-      // Update existing record
-      const { error: updateError } = await supabase
-        .from('sensor_config')
-        .update(configData)
-        .eq('device', deviceName)
-        .eq('sensor_id', ecSensor.sensor_id)
-      error = updateError
-    } else {
-      // Insert new record
-      const { error: insertError } = await supabase
-        .from('sensor_config')
-        .insert(configData)
-      error = insertError
-    }
-
-    if (error) {
-      const errorMsg = `Database error: ${error.message || JSON.stringify(error)}`
-      console.error('❌ saveECConfig error:', error)
-      return { success: false, error: errorMsg }
-    }
-
-    return { success: true }
+    return upsertSensorConfig(deviceName, ecSensor.sensor_id, { min_thres: min, max_thres: max }, 'saveECConfig')
   } catch (err: any) {
     const errorMsg = `Exception: ${err?.message || String(err)}`
     console.error('❌ saveECConfig exception:', err)
@@ -441,68 +427,19 @@ export async function getECConfig(deviceName: string): Promise<{ success: boolea
  */
 export async function saveWaterLevelConfig(deviceName: string, tankMax: number): Promise<{ success: boolean; error?: string }> {
   try {
-    // Get device sensors to find Water Level sensor_id
     const sensors = await getDeviceSensorInfo(deviceName)
-    
     if (!sensors || sensors.length === 0) {
       const errorMsg = `No sensors found for device: ${deviceName}`
       console.error('❌', errorMsg)
       return { success: false, error: errorMsg }
     }
-
-    // Find Water Level sensor
     const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
     if (!wlSensor) {
       const errorMsg = `Water Level sensor not found for device: ${deviceName}. Available sensors: ${sensors.map(s => s.sensor_id).join(', ')}`
       console.error('❌', errorMsg)
       return { success: false, error: errorMsg }
     }
-
-    // Check if config already exists
-    const { data: existing, error: checkError } = await supabase
-      .from('sensor_config')
-      .select('id')
-      .eq('device', deviceName)
-      .eq('sensor_id', wlSensor.sensor_id)
-      .maybeSingle()
-
-    if (checkError) {
-      console.error('❌ Error checking existing config:', checkError)
-      return { success: false, error: `Check failed: ${checkError.message}` }
-    }
-
-    const configData = {
-      device: deviceName,
-      sensor_id: wlSensor.sensor_id,
-      min_thres: null,  // Water level doesn't use min_thres for tank max
-      max_thres: tankMax,
-      updated_at: new Date().toISOString()
-    }
-
-    let error = null
-    if (existing) {
-      // Update existing record
-      const { error: updateError } = await supabase
-        .from('sensor_config')
-        .update(configData)
-        .eq('device', deviceName)
-        .eq('sensor_id', wlSensor.sensor_id)
-      error = updateError
-    } else {
-      // Insert new record
-      const { error: insertError } = await supabase
-        .from('sensor_config')
-        .insert(configData)
-      error = insertError
-    }
-
-    if (error) {
-      const errorMsg = `Database error: ${error.message || JSON.stringify(error)}`
-      console.error('❌ saveWaterLevelConfig error:', error)
-      return { success: false, error: errorMsg }
-    }
-
-    return { success: true }
+    return upsertSensorConfig(deviceName, wlSensor.sensor_id, { min_thres: null, max_thres: tankMax }, 'saveWaterLevelConfig')
   } catch (err: any) {
     const errorMsg = `Exception: ${err?.message || String(err)}`
     console.error('❌ saveWaterLevelConfig exception:', err)
@@ -515,7 +452,7 @@ export async function saveWaterLevelConfig(deviceName: string, tankMax: number):
  * Gets location from the specified device, or the first device if not specified
  * @param deviceName - Optional device name to get location from. If not provided, uses selectedDeviceName from localStorage or first device
  */
-export async function getUserLocation(deviceName?: string): Promise<{ success: boolean; city?: string; state?: string; error?: string }> {
+export async function getUserLocation(deviceName?: string): Promise<{ success: boolean; city?: string; state?: string; country?: string; error?: string }> {
   try {
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
@@ -535,7 +472,7 @@ export async function getUserLocation(deviceName?: string): Promise<{ success: b
     let targetDevice = deviceName;
     if (!targetDevice) {
       // Try to get from localStorage (currently selected device)
-      const selectedDeviceName = typeof window !== 'undefined' ? localStorage.getItem('selectedDeviceName') : null;
+      const selectedDeviceName = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME) : null;
       if (selectedDeviceName && allowedDevices.includes(selectedDeviceName)) {
         targetDevice = selectedDeviceName;
       } else {
@@ -565,27 +502,28 @@ export async function getUserLocation(deviceName?: string): Promise<{ success: b
       return { success: true }; // No location set
     }
 
-    // Parse location - could be "City, State" format or JSON
+    // Parse location - could be "City, State, Country" format or JSON
     let city = '';
     let state = '';
-    
+    let country = '';
+
     if (typeof data.location === 'string') {
-      // Try to parse as JSON first
       try {
         const parsed = JSON.parse(data.location);
         if (typeof parsed === 'object') {
           city = parsed.city || parsed.City || '';
           state = parsed.state || parsed.State || '';
+          country = parsed.country || parsed.Country || '';
         }
       } catch {
-        // Not JSON, try "City, State" format
         const parts = data.location.split(',').map(p => p.trim());
         if (parts.length >= 1) city = parts[0];
         if (parts.length >= 2) state = parts[1];
+        if (parts.length >= 3) country = parts[2];
       }
     }
 
-    return { success: true, city, state };
+    return { success: true, city, state, country };
   } catch (err: any) {
     const errorMsg = `Exception: ${err?.message || String(err)}`;
     console.error('❌ getUserLocation exception:', err);
@@ -597,7 +535,7 @@ export async function getUserLocation(deviceName?: string): Promise<{ success: b
  * Save user's location (city/state) to device_management table
  * Saves to all of the user's devices
  */
-export async function saveUserLocation(city: string, state: string): Promise<{ success: boolean; error?: string }> {
+export async function saveUserLocation(city: string, state: string, country: string = ''): Promise<{ success: boolean; error?: string }> {
   try {
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
@@ -613,8 +551,8 @@ export async function saveUserLocation(city: string, state: string): Promise<{ s
       return { success: false, error: 'No devices found. Please register a device first.' };
     }
 
-    // Format location as "City, State"
-    const locationString = [city.trim(), state.trim()].filter(Boolean).join(', ') || null;
+    // Format location as "City, State, Country"
+    const locationString = [city.trim(), state.trim(), country.trim()].filter(Boolean).join(', ') || null;
 
     // Update location for all user's devices
     const { error } = await supabase
@@ -660,7 +598,7 @@ export async function getUserSiteName(deviceName?: string): Promise<{ success: b
     let targetDevice = deviceName;
     if (!targetDevice) {
       // Try to get from localStorage (currently selected device)
-      const selectedDeviceName = typeof window !== 'undefined' ? localStorage.getItem('selectedDeviceName') : null;
+      const selectedDeviceName = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME) : null;
       if (selectedDeviceName && allowedDevices.includes(selectedDeviceName)) {
         targetDevice = selectedDeviceName;
       } else {
@@ -772,36 +710,38 @@ export async function getDeviceAutoDosingConfig(deviceName: string): Promise<{ s
   }
 }
 
-/**
- * Save device auto_dosing and ec_target to device_management table
- */
-export async function saveDeviceAutoDosingConfig(deviceName: string, auto_dosing: boolean, ec_target?: number): Promise<{ success: boolean; error?: string }> {
+// Shared helper: update a row in device_management by device name
+async function updateDeviceManagement(
+  deviceName: string,
+  payload: Record<string, unknown>,
+  context: string
+): Promise<{ success: boolean; error?: string }> {
   try {
-    const updateData: any = {
-      auto_dosing,
-      updated_at: new Date().toISOString()
-    }
-
-    if (ec_target !== undefined) {
-      updateData.ec_target = ec_target
-    }
-
     const { error } = await supabase
       .from('device_management')
-      .update(updateData)
+      .update({ ...payload, updated_at: new Date().toISOString() })
       .eq('device', deviceName)
 
     if (error) {
-      console.error('❌ Error saving device auto_dosing config:', error)
+      console.error(`❌ Error saving ${context}:`, error)
       return { success: false, error: error.message }
     }
 
     return { success: true }
   } catch (err: any) {
     const errorMsg = `Exception: ${err?.message || String(err)}`
-    console.error('❌ saveDeviceAutoDosingConfig exception:', err)
+    console.error(`❌ ${context} exception:`, err)
     return { success: false, error: errorMsg }
   }
+}
+
+/**
+ * Save device auto_dosing and ec_target to device_management table
+ */
+export function saveDeviceAutoDosingConfig(deviceName: string, auto_dosing: boolean, ec_target?: number): Promise<{ success: boolean; error?: string }> {
+  const payload: Record<string, unknown> = { auto_dosing }
+  if (ec_target !== undefined) payload.ec_target = ec_target
+  return updateDeviceManagement(deviceName, payload, 'device auto_dosing config')
 }
 
 /**
@@ -838,29 +778,8 @@ export async function getDeviceDosingTime(deviceName: string): Promise<{ success
 /**
  * Save device dosing_time to device_management table
  */
-export async function saveDeviceDosingTime(deviceName: string, dosing_time: number): Promise<{ success: boolean; error?: string }> {
-  try {
-    const updateData: any = {
-      dosing_time,
-      updated_at: new Date().toISOString()
-    }
-
-    const { error } = await supabase
-      .from('device_management')
-      .update(updateData)
-      .eq('device', deviceName)
-
-    if (error) {
-      console.error('❌ Error saving device dosing_time:', error)
-      return { success: false, error: error.message }
-    }
-
-    return { success: true }
-  } catch (err: any) {
-    const errorMsg = `Exception: ${err?.message || String(err)}`
-    console.error('❌ saveDeviceDosingTime exception:', err)
-    return { success: false, error: errorMsg }
-  }
+export function saveDeviceDosingTime(deviceName: string, dosing_time: number): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { dosing_time }, 'device dosing_time')
 }
 
 /**
@@ -897,29 +816,8 @@ export async function getDeviceMixingPump(deviceName: string): Promise<{ success
 /**
  * Save device mixing_pump to device_management table
  */
-export async function saveDeviceMixingPump(deviceName: string, mixing_pump: boolean): Promise<{ success: boolean; error?: string }> {
-  try {
-    const updateData: any = {
-      mixing_pump,
-      updated_at: new Date().toISOString()
-    }
-
-    const { error } = await supabase
-      .from('device_management')
-      .update(updateData)
-      .eq('device', deviceName)
-
-    if (error) {
-      console.error('❌ Error saving device mixing_pump:', error)
-      return { success: false, error: error.message }
-    }
-
-    return { success: true }
-  } catch (err: any) {
-    const errorMsg = `Exception: ${err?.message || String(err)}`
-    console.error('❌ saveDeviceMixingPump exception:', err)
-    return { success: false, error: errorMsg }
-  }
+export function saveDeviceMixingPump(deviceName: string, mixing_pump: boolean): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { mixing_pump }, 'device mixing_pump')
 }
 
 /**
@@ -1006,27 +904,25 @@ export async function getWaterLevelConfig(deviceName: string): Promise<{ success
  * order by local_ts;
  * $$ LANGUAGE sql;
  */
-export async function fetchECHistory(deviceName: string, sensorId: string = 'ec_03'): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
-  // Use direct query instead of RPC function (RPC function may not exist in database)
-  // This query fetches the last 12 hours of data for the specified device and sensor
-  return await fetchECHistoryFallback(deviceName, sensorId)
+export async function fetchECHistory(deviceName: string, sensorId: string = 'ec_03', hours: number = 12): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
+  return await fetchECHistoryFallback(deviceName, sensorId, hours)
 }
 
 /**
  * Fallback function to fetch EC history using simpler query builder
  * This is used if the RPC function doesn't exist
  */
-async function fetchECHistoryFallback(deviceName: string, sensorId: string): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
+async function fetchECHistoryFallback(deviceName: string, sensorId: string, hours: number): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
   try {
-    const twelveHoursAgo = new Date()
-    twelveHoursAgo.setHours(twelveHoursAgo.getHours() - 12)
+    const cutoff = new Date()
+    cutoff.setHours(cutoff.getHours() - hours)
     
     const { data, error } = await supabase
       .from('history_24h')
       .select('device, sensor_id, value, linechart, updated_at')
       .eq('device', deviceName)
       .like('sensor_id', sensorId)
-      .gte('updated_at', twelveHoursAgo.toISOString())
+      .gte('updated_at', cutoff.toISOString())
       .order('updated_at', { ascending: true })
 
     if (error) {
@@ -1048,6 +944,58 @@ async function fetchECHistoryFallback(deviceName: string, sensorId: string): Pro
     const errorMsg = `Exception: ${err?.message || String(err)}`
     console.error('❌ fetchECHistoryFallback exception:', err)
     return { success: false, error: errorMsg }
+  }
+}
+
+export async function fetchWaterLevelHistory(deviceName: string, hours: number = 6): Promise<{ success: boolean; data?: History24hData[]; sensorId?: string; error?: string }> {
+  try {
+    const cutoff = new Date()
+    cutoff.setHours(cutoff.getHours() - hours)
+
+    const { data, error } = await supabase
+      .from('history_24h')
+      .select('device, sensor_id, value, linechart, updated_at')
+      .eq('device', deviceName)
+      .like('sensor_id', 'wl_%')
+      .gte('updated_at', cutoff.toISOString())
+      .order('updated_at', { ascending: true })
+
+    if (error) {
+      return { success: false, error: error.message }
+    }
+
+    if (!data || data.length === 0) {
+      return { success: true, data: [], sensorId: undefined }
+    }
+
+    // Pick the sensor_id with the most recent reading in the window
+    const latestBySensor = new Map<string, string>()
+    data.forEach(item => {
+      const existing = latestBySensor.get(item.sensor_id)
+      if (!existing || item.updated_at > existing) {
+        latestBySensor.set(item.sensor_id, item.updated_at)
+      }
+    })
+
+    let activeSensorId = ''
+    let latestTime = ''
+    latestBySensor.forEach((time, id) => {
+      if (time > latestTime) { latestTime = time; activeSensorId = id }
+    })
+
+    const transformedData: History24hData[] = data
+      .filter(item => item.sensor_id === activeSensorId)
+      .map(item => ({
+        device: item.device,
+        sensor_id: item.sensor_id,
+        value: item.value,
+        linechart: item.linechart,
+        local_ts: item.updated_at,
+      }))
+
+    return { success: true, data: transformedData, sensorId: activeSensorId }
+  } catch (err: any) {
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
   }
 }
 
@@ -1244,7 +1192,7 @@ export async function disableSchedulesByRelay(deviceName: string, relayId: strin
 export interface UserProfile {
   id: string
   full_name: string | null
-  role: 'admin' | 'user'
+  role: 'admin' | 'user' | 'technical'
   avatar_url: string | null
   phone: string | null
   email?: string
@@ -1404,8 +1352,8 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
     payload.role = updates.role
   }
 
-  // Handle phone update (column: phone) - may not exist in all schemas
-  if (typeof updates.phone !== 'undefined') {
+  // Handle phone update (column: phone) - only include if non-empty (column may not exist)
+  if (updates.phone) {
     payload.phone = updates.phone
   }
 
@@ -1485,7 +1433,7 @@ export async function createNewUser(userData: {
   full_name: string
   email: string
   password: string
-  role: 'admin' | 'user'
+  role: 'admin' | 'user' | 'technical'
   status: 'active' | 'inactive' | 'suspended'
 }): Promise<boolean> {
   try {
@@ -1568,7 +1516,7 @@ export async function deleteUser(userId: string): Promise<boolean> {
 /**
  * Update user role (admin only)
  */
-export async function updateUserRole(userId: string, role: 'admin' | 'user'): Promise<boolean> {
+export async function updateUserRole(userId: string, role: 'admin' | 'user' | 'technical'): Promise<boolean> {
   const { error } = await supabase
     .from('user_profiles')
     .update({ role, updated_at: new Date().toISOString() })

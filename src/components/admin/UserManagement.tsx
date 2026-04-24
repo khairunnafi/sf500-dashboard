@@ -1,20 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { UserPlus, Edit2, Trash2, Filter, Users, MoreVertical } from 'lucide-react';
-import { 
-  getAllUserProfiles, 
-  createNewUser, 
-  updateUserProfile, 
+import { Plus, Edit2, Trash2, MoreVertical, Search, Loader2 } from 'lucide-react';
+import {
+  getAllUserProfiles,
+  createNewUser,
+  updateUserProfile,
   deleteUser,
-  UserProfile 
+  UserProfile,
+  supabase,
 } from '@/lib/supabase';
 
 const UserManagement: React.FC = () => {
@@ -27,25 +28,21 @@ const UserManagement: React.FC = () => {
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const { toast } = useToast();
 
-  // Form states for Add User
   const [newUser, setNewUser] = useState({
     full_name: '',
     email: '',
     password: '',
-    role: 'user' as 'admin' | 'user',
-    status: 'active' as 'active' | 'inactive' | 'suspended' // kept for backend compatibility, not editable in UI
+    role: 'user' as 'admin' | 'user' | 'technical',
+    status: 'active' as 'active' | 'inactive' | 'suspended',
   });
 
-  // Form states for Edit User
   const [editUser, setEditUser] = useState({
     full_name: '',
-    role: 'user' as 'admin' | 'user',
-    phone: ''
+    role: 'user' as 'admin' | 'user' | 'technical',
+    phone: '',
   });
 
-  useEffect(() => {
-    loadUsers();
-  }, []);
+  useEffect(() => { loadUsers(); }, []);
 
   const loadUsers = async () => {
     setLoading(true);
@@ -55,380 +52,270 @@ const UserManagement: React.FC = () => {
   };
 
   const handleAddUser = async () => {
-    // Validation
     if (!newUser.full_name || !newUser.email || !newUser.password) {
-      toast({
-        title: "Validation Error",
-        description: "Please fill in all required fields",
-        variant: "destructive"
-      });
+      toast({ title: 'Please fill in all required fields', variant: 'destructive' });
       return;
     }
-
     if (newUser.password.length < 8) {
-      toast({
-        title: "Validation Error",
-        description: "Password must be at least 8 characters",
-        variant: "destructive"
-      });
+      toast({ title: 'Password must be at least 8 characters', variant: 'destructive' });
       return;
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(newUser.email)) {
-      toast({
-        title: "Validation Error",
-        description: "Please enter a valid email address",
-        variant: "destructive"
-      });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newUser.email)) {
+      toast({ title: 'Please enter a valid email address', variant: 'destructive' });
       return;
     }
-
     const success = await createNewUser(newUser);
-    
     if (success) {
-      toast({
-        title: "User Created",
-        description: `Successfully created user: ${newUser.full_name}`
-      });
+      toast({ title: 'User created', description: newUser.full_name });
       setIsAddDialogOpen(false);
-      setNewUser({
-        full_name: '',
-        email: '',
-        password: '',
-        role: 'user',
-        status: 'active'
-      });
+      setNewUser({ full_name: '', email: '', password: '', role: 'user', status: 'active' });
       loadUsers();
     } else {
-      toast({
-        title: "Error",
-        description: "Failed to create user. Email may already exist.",
-        variant: "destructive"
-      });
+      toast({ title: 'Failed to create user. Email may already exist.', variant: 'destructive' });
     }
   };
 
   const handleEditUser = async () => {
     if (!selectedUser) return;
-
-    const success = await updateUserProfile(selectedUser.id, {
-      full_name: editUser.full_name,
-      role: editUser.role,
-      phone: editUser.phone
-    });
-
-    if (success) {
-      toast({
-        title: "User Updated",
-        description: `Successfully updated user: ${editUser.full_name}`
-      });
-      setIsEditDialogOpen(false);
-      setSelectedUser(null);
-      loadUsers();
-    } else {
-      toast({
-        title: "Error",
-        description: "Failed to update user",
-        variant: "destructive"
-      });
+    const { error } = await supabase
+      .from('user_profiles')
+      .update({
+        name: editUser.full_name,
+        role: editUser.role,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_id', selectedUser.id);
+    if (error) {
+      console.error('handleEditUser error:', error);
+      toast({ title: 'Failed to update user', description: error.message, variant: 'destructive' });
+      return;
     }
+    toast({ title: 'User updated', description: editUser.full_name });
+    setIsEditDialogOpen(false);
+    setSelectedUser(null);
+    loadUsers();
   };
 
   const handleDeleteUser = async (userId: string, userName: string) => {
-    if (!confirm(`Are you sure you want to delete user: ${userName}?`)) {
-      return;
-    }
-
+    if (!confirm(`Delete user: ${userName}?`)) return;
     const success = await deleteUser(userId);
-    
     if (success) {
-      toast({
-        title: "User Deleted",
-        description: `Successfully deleted user: ${userName}`
-      });
+      toast({ title: 'User deleted', description: userName });
       loadUsers();
     } else {
-      toast({
-        title: "Error",
-        description: "Failed to delete user",
-        variant: "destructive"
-      });
+      toast({ title: 'Failed to delete user', variant: 'destructive' });
     }
   };
 
   const openEditDialog = (user: UserProfile) => {
     setSelectedUser(user);
-    setEditUser({
-      full_name: user.full_name || user.name || '',
-      role: user.role,
-      phone: user.phone || ''
-    });
+    setEditUser({ full_name: user.full_name || user.name || '', role: user.role, phone: user.phone || '' });
     setIsEditDialogOpen(true);
   };
 
-  // Filter users based on search and filters
-  const filteredUsers = users.filter(user => {
-    const matchesSearch = 
+  const filteredUsers = users.filter((user) => {
+    const matchesSearch =
       user.full_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       user.email?.toLowerCase().includes(searchQuery.toLowerCase());
-    
     const matchesRole = roleFilter === 'all' || user.role === roleFilter;
-
     return matchesSearch && matchesRole;
   });
 
-  const getRoleColor = (_role: string) => {
-    // Match the neutral role badge styling used on the Profile page
-    return 'bg-slate-200 text-slate-700 border-none';
+  const formatDate = (dateString?: string) => {
+    if (!dateString) return '—';
+    const d = new Date(dateString);
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
   };
 
-  const formatDate = (dateString?: string) => {
-    if (!dateString) return 'N/A';
-    const date = new Date(dateString);
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = String(date.getFullYear()).slice(-2);
-    return `${day}/${month}/${year}`;
-  };
+  const adminCount = users.filter((u) => u.role === 'admin').length;
+  const technicalCount = users.filter((u) => u.role === 'technical').length;
+  const userCount = users.filter((u) => u.role === 'user').length;
 
   return (
-    <Card className="shadow-lg border-slate-200 bg-white/95 backdrop-blur-sm rounded-2xl overflow-hidden max-w-4xl mx-auto">
-      <CardHeader className="bg-white border-b border-slate-200 rounded-t-2xl">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center">
-            <CardTitle className="text-2xl font-bold text-slate-800">User Management</CardTitle>
+    <div className="space-y-6">
+
+      {/* Summary stats */}
+      <div className="grid grid-cols-4 gap-4">
+        {[
+          { label: 'Total', value: users.length, color: 'text-foreground' },
+          { label: 'Admins', value: adminCount, color: 'text-primary' },
+          { label: 'Technical', value: technicalCount, color: 'text-blue-600' },
+          { label: 'Users', value: userCount, color: 'text-muted-foreground' },
+        ].map((stat) => (
+          <div key={stat.label} className="bg-muted/60 rounded-xl p-4 text-center border border-border">
+            <div className={`text-2xl font-bold ${stat.color}`}>{stat.value}</div>
+            <div className="text-xs text-muted-foreground font-medium mt-0.5">{stat.label}</div>
           </div>
-          <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-            <DialogTrigger asChild>
-              <Button className="bg-blue-600 hover:bg-blue-700 w-10 h-10 rounded-full flex items-center justify-center p-0">
-                <UserPlus className="h-4 w-4" />
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-md">
-              <DialogHeader>
-                <DialogTitle>Add New User</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 pt-4 pb-2">
-                <div className="space-y-2">
-                  <Label htmlFor="full_name">Full Name *</Label>
-                  <Input
-                    id="full_name"
-                    value={newUser.full_name}
-                    onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
-                    placeholder="Enter full name"
-                    className="border-slate-300"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email *</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    value={newUser.email}
-                    onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-                    placeholder="user@example.com"
-                    className="border-slate-300"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="password">Password *</Label>
-                  <Input
-                    id="password"
-                    type="password"
-                    value={newUser.password}
-                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                    placeholder="Min. 8 characters"
-                    className="border-slate-300"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="role">Role *</Label>
-                  <Select value={newUser.role} onValueChange={(value: 'admin' | 'user') => setNewUser({ ...newUser, role: value })}>
-                    <SelectTrigger className="border-slate-300">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="user">User</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button onClick={handleAddUser} className="w-full bg-blue-600 hover:bg-blue-700">
-                  Create User
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
-        </div>
-      </CardHeader>
+        ))}
+      </div>
 
-      <CardContent className="p-6">
-        {/* Filters */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-                <div className="space-y-2">
-                  <Label>User Role</Label>
-                  <Select value={roleFilter} onValueChange={setRoleFilter}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="All Roles" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Roles</SelectItem>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="user">User</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-          
-          <div className="space-y-2">
-            <Label>Search</Label>
-            <Input
-              placeholder="Search users by name or email..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
+      {/* Toolbar */}
+      <div className="flex items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Input
+            placeholder="Search by name or email…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-9"
+          />
         </div>
+        <Select value={roleFilter} onValueChange={setRoleFilter}>
+          <SelectTrigger className="w-36">
+            <SelectValue placeholder="All Roles" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Roles</SelectItem>
+            <SelectItem value="admin">Admin</SelectItem>
+            <SelectItem value="technical">Technical</SelectItem>
+            <SelectItem value="user">User</SelectItem>
+          </SelectContent>
+        </Select>
+        <Button onClick={() => setIsAddDialogOpen(true)} className="gap-2">
+          <Plus className="h-4 w-4" /> Add User
+        </Button>
+      </div>
 
-        {/* User Count */}
-        <div className="mb-4 flex items-center gap-2 text-slate-600">
-          <Users className="h-4 w-4" />
-          <span className="text-sm font-medium">All Users ({filteredUsers.length})</span>
-        </div>
+      {/* Table */}
+      <div className="rounded-xl border border-border overflow-hidden bg-card">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/50">
+              <TableHead className="font-semibold">Name</TableHead>
+              <TableHead className="font-semibold">Email</TableHead>
+              <TableHead className="font-semibold">Role</TableHead>
+              <TableHead className="font-semibold">Joined</TableHead>
+              <TableHead className="w-12" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
+                  <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
+                  Loading users…
+                </TableCell>
+              </TableRow>
+            ) : filteredUsers.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
+                  No users found
+                </TableCell>
+              </TableRow>
+            ) : (
+              filteredUsers.map((user) => (
+                <TableRow key={user.id} className="hover:bg-muted/40 transition-colors">
+                  <TableCell className="font-medium">{user.full_name || user.name || '—'}</TableCell>
+                  <TableCell className="text-muted-foreground">{user.email || '—'}</TableCell>
+                  <TableCell>
+                    <Badge className="bg-slate-200 text-slate-700 border-none text-xs">
+                      {user.role === 'admin' ? 'Admin' : user.role === 'technical' ? 'Technical' : 'User'}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">{formatDate(user.created_at)}</TableCell>
+                  <TableCell>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-28">
+                        <DropdownMenuItem onClick={() => openEditDialog(user)} className="cursor-pointer">
+                          <Edit2 className="h-3 w-3 mr-2" /> Edit
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => handleDeleteUser(user.id, user.full_name || user.email || 'user')}
+                          className="cursor-pointer text-red-600 focus:text-red-600"
+                        >
+                          <Trash2 className="h-3 w-3 mr-2" /> Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
 
-        {/* Users Table */}
-        <div className="border border-slate-300 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-slate-50 border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Name</th>
-                  <th className="px-4 py-3 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider">Email</th>
-                  <th className="px-4 py-3 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider">Role</th>
-                  <th className="px-4 py-3 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider">Date Joined</th>
-                  <th className="px-4 py-3 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-slate-200">
-                {loading ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-sm text-center text-slate-500">
-                      Loading users...
-                    </td>
-                  </tr>
-                ) : filteredUsers.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-sm text-center text-slate-500">
-                      No users found
-                    </td>
-                  </tr>
-                ) : (
-                  filteredUsers.map((user) => (
-                    <tr key={user.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-4 py-3 text-sm">
-                        <span className="font-medium text-slate-900">
-                          {user.full_name || user.name || '-'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-slate-700 text-center">{user.email || 'N/A'}</td>
-                      <td className="px-4 py-3 text-center">
-                        <Badge className={`${getRoleColor(user.role)} inline-flex justify-center text-xs`}>
-                          {user.role === 'admin' ? 'Admin' : 'User'}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-slate-700 text-center">{formatDate(user.created_at)}</td>
-                      <td className="px-4 py-3 text-center">
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              className="inline-flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors"
-                              aria-label="More actions"
-                            >
-                              <MoreVertical className="h-4 w-4" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-32">
-                            <DropdownMenuItem
-                              onClick={() => openEditDialog(user)}
-                              className="cursor-pointer"
-                            >
-                              <Edit2 className="h-3 w-3 mr-2" />
-                              Edit
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => handleDeleteUser(user.id, user.full_name || user.email || 'user')}
-                              className="cursor-pointer text-red-600 focus:text-red-600"
-                            >
-                              <Trash2 className="h-3 w-3 mr-2" />
-                              Delete
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </CardContent>
-
-      {/* Edit User Dialog */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-        <DialogContent className="max-w-md">
+      {/* Add User Dialog */}
+      <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+        <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
-            <DialogTitle>Edit User</DialogTitle>
+            <DialogTitle className="text-lg font-bold">Add User</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          <div className="space-y-4 pt-2">
             <div className="space-y-2">
-              <Label htmlFor="edit_full_name">Full Name</Label>
-              <Input
-                id="edit_full_name"
-                value={editUser.full_name}
-                onChange={(e) => setEditUser({ ...editUser, full_name: e.target.value })}
-                placeholder="Enter full name"
-                className="border-slate-300"
-              />
+              <Label>Full Name</Label>
+              <Input value={newUser.full_name} onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })} placeholder="Enter full name" />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="edit_phone">Phone Number</Label>
-              <Input
-                id="edit_phone"
-                value={editUser.phone}
-                onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })}
-                placeholder="Enter phone number"
-                className="border-slate-300"
-              />
+              <Label>Email</Label>
+              <Input type="email" value={newUser.email} onChange={(e) => setNewUser({ ...newUser, email: e.target.value })} placeholder="user@example.com" />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="edit_role">Role *</Label>
-              <Select value={editUser.role} onValueChange={(value: 'admin' | 'user') => setEditUser({ ...editUser, role: value })}>
-                <SelectTrigger className="border-slate-300">
-                  <SelectValue />
-                </SelectTrigger>
+              <Label>Password</Label>
+              <Input type="password" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} placeholder="Min. 8 characters" />
+            </div>
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select value={newUser.role} onValueChange={(v: 'admin' | 'user' | 'technical') => setNewUser({ ...newUser, role: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="admin">Admin</SelectItem>
+                  <SelectItem value="technical">Technical</SelectItem>
                   <SelectItem value="user">User</SelectItem>
                 </SelectContent>
               </Select>
             </div>
-            
-            <div className="flex gap-2">
-              <Button onClick={handleEditUser} className="flex-1 bg-blue-600 hover:bg-blue-700">
-                Update User
-              </Button>
-              <Button onClick={() => setIsEditDialogOpen(false)} variant="outline" className="flex-1 border-slate-300">
-                Cancel
-              </Button>
+            <div className="flex gap-3 pt-2">
+              <Button variant="outline" className="flex-1" onClick={() => setIsAddDialogOpen(false)}>Cancel</Button>
+              <Button className="flex-1" onClick={handleAddUser}>Create User</Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
-    </Card>
+
+      {/* Edit User Dialog */}
+      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+        <DialogContent className="sm:max-w-md bg-card rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold">Edit User</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 pt-2">
+            <div className="space-y-2">
+              <Label>Full Name</Label>
+              <Input value={editUser.full_name} onChange={(e) => setEditUser({ ...editUser, full_name: e.target.value })} placeholder="Enter full name" />
+            </div>
+            <div className="space-y-2">
+              <Label>Phone Number</Label>
+              <Input value={editUser.phone} onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })} placeholder="Enter phone number" />
+            </div>
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select value={editUser.role} onValueChange={(v: 'admin' | 'user' | 'technical') => setEditUser({ ...editUser, role: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="admin">Admin</SelectItem>
+                  <SelectItem value="technical">Technical</SelectItem>
+                  <SelectItem value="user">User</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-3 pt-2">
+              <Button variant="outline" className="flex-1" onClick={() => setIsEditDialogOpen(false)}>Cancel</Button>
+              <Button className="flex-1" onClick={handleEditUser}>Save Changes</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+    </div>
   );
 };
 

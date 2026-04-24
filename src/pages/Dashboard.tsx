@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
+import { MQTT_BROKER } from '@/lib/mqtt-config';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
@@ -26,6 +28,10 @@ import mqtt from 'mqtt';
 
 const Dashboard = () => {
   const [tankHeightMm, setTankHeightMm] = useState(200);
+  const [maxCapacityLitres, setMaxCapacityLitres] = useState(() => {
+    const saved = localStorage.getItem('tankMaxCapacityLitres');
+    return saved ? parseFloat(saved) : 0;
+  });
   const [lastUpdate, setLastUpdate] = useState(new Date());
   const [showLoadingAnimation, setShowLoadingAnimation] = useState(false);
   const [ecThreshold, setECThreshold] = useState({ min: 1.2, max: 4.0 });
@@ -65,8 +71,8 @@ const Dashboard = () => {
 
   // Fetch user's registered devices on mount
   useEffect(() => {
-    const savedDevice = localStorage.getItem('selectedDeviceMAC');
-    const savedDeviceName = localStorage.getItem('selectedDeviceName');
+    const savedDevice = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
+    const savedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
     if (savedDevice) {
       setSelectedDeviceMAC(savedDevice);
       setSelectedDeviceName(savedDeviceName);
@@ -75,11 +81,11 @@ const Dashboard = () => {
 
   const handleDeviceSelect = (deviceMac: string, deviceName?: string | null) => {
     setSelectedDeviceMAC(deviceMac);
-    localStorage.setItem('selectedDeviceMAC', deviceMac);
+    localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_MAC, deviceMac);
 
     if (deviceName) {
       setSelectedDeviceName(deviceName);
-      localStorage.setItem('selectedDeviceName', deviceName);
+      localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_NAME, deviceName);
     }
   };
 
@@ -97,7 +103,7 @@ const Dashboard = () => {
     // so that a freshly linked device (stored in localStorage) is picked up
     let allowedDevices: string[] = currentProfile?.device ?? [];
     if (!allowedDevices || allowedDevices.length === 0) {
-      const savedDeviceName = localStorage.getItem('selectedDeviceName');
+      const savedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
       if (savedDeviceName) {
         allowedDevices = [savedDeviceName];
       }
@@ -121,8 +127,8 @@ const Dashboard = () => {
 
     if (devices && devices.length > 0) {
       // Prefer the device previously selected in localStorage, if present
-      const savedMac = localStorage.getItem('selectedDeviceMAC');
-      const savedName = localStorage.getItem('selectedDeviceName');
+      const savedMac = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
+      const savedName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
       const preferred =
         devices.find((d) => savedMac && d.mac === savedMac) ||
         devices.find((d) => savedName && d.device === savedName) ||
@@ -135,8 +141,8 @@ const Dashboard = () => {
       // Truly no devices – clear selection
       setSelectedDeviceMAC(null);
       setSelectedDeviceName(null);
-      localStorage.removeItem('selectedDeviceMAC');
-      localStorage.removeItem('selectedDeviceName');
+      localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
+      localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
     }
     
     setDeviceLoading(false);
@@ -152,7 +158,7 @@ const Dashboard = () => {
     }
 
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === 'selectedDeviceMAC' || event.key === 'selectedDeviceName') {
+      if (event.key === STORAGE_KEYS.SELECTED_DEVICE_MAC || event.key === STORAGE_KEYS.SELECTED_DEVICE_NAME) {
         loadUserDevices();
       }
     };
@@ -252,8 +258,8 @@ const Dashboard = () => {
         // Clear selected device so MQTT, header, and cards immediately reflect "no device"
         setSelectedDeviceMAC(null);
         setSelectedDeviceName(null);
-        localStorage.removeItem('selectedDeviceMAC');
-        localStorage.removeItem('selectedDeviceName');
+        localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
+        localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
       }
 
       // Immediately update local device list so dialog reflects removal without refresh
@@ -564,6 +570,11 @@ const Dashboard = () => {
     }
   };
 
+  const handleMaxCapacityChange = (litres: number) => {
+    setMaxCapacityLitres(litres);
+    localStorage.setItem('tankMaxCapacityLitres', String(litres));
+  };
+
   const handleTankHeightChange = async (newHeight: number) => {
     setTankHeightMm(newHeight);
     // Save to new sensor_config table
@@ -654,7 +665,7 @@ const Dashboard = () => {
 
     // Get relay names from localStorage for activity logging
     const relayNames: { [key: string]: string } = (() => {
-      const saved = localStorage.getItem('relayNames');
+      const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
       if (saved) {
         try {
           return JSON.parse(saved);
@@ -675,10 +686,6 @@ const Dashboard = () => {
     };
     
     // MQTT broker configuration with dynamic device MAC
-    // Use secure WebSocket (wss://) in production (Railway, HTTPS), plain ws in development
-    const MQTT_BROKER = import.meta.env.PROD
-      ? 'wss://broker.emqx.io:8084/mqtt'
-      : 'ws://broker.emqx.io:8083/mqtt';
     const MQTT_TOPIC_RELAY = `dtu/${selectedDeviceMAC}/relay`;
     
     // Create MQTT client and publish command
@@ -1100,12 +1107,14 @@ const Dashboard = () => {
           <div className="h-full">
             <WaterLevelCard
               tankHeightMm={tankHeightMm}
+              maxCapacityLitres={maxCapacityLitres}
               lowThreshold={25}
               onTankHeightChange={handleTankHeightChange}
+              onMaxCapacityChange={handleMaxCapacityChange}
               sensorData={displayData}
+              deviceName={selectedDeviceName}
               loading={false}
               error={null}
-              // Only treat as connected when MQTT is connected AND a device is selected
               isConnected={!!(isConnected && selectedDeviceMAC)}
             />
           </div>

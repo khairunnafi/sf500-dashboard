@@ -1,16 +1,26 @@
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceLine } from 'recharts';
-import { Activity, AlertTriangle, Settings, Save, RotateCcw, Loader2 } from 'lucide-react';
+import { Activity, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/components/ActivityCard';
 import { useState, useEffect } from 'react';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 import { fetchECHistory, History24hData } from '@/lib/supabase';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
+
+type ChartRange = '6h' | '12h' | '24h';
+
+const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> = {
+  '6h':  { hours: 6,  slotMinutes: 30  },
+  '12h': { hours: 12, slotMinutes: 60  },
+  '24h': { hours: 24, slotMinutes: 120 },
+};
 
 interface ECData {
   timestamp: number;
@@ -51,7 +61,10 @@ const ECMonitorCard = ({
   const [targetValueState, setTargetValueState] = useState(targetValue.toString());
   const [currentTarget, setCurrentTarget] = useState(targetValue);
   const [historyData, setHistoryData] = useState<History24hData[] | null>(null);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [chartRange, setChartRange] = useState<ChartRange>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.EC_CHART_RANGE);
+    return (saved === '6h' || saved === '12h' || saved === '24h') ? saved : '6h';
+  });
 
   // Update local state when targetValue prop changes (e.g., device change or refresh)
   useEffect(() => {
@@ -67,10 +80,11 @@ const ECMonitorCard = ({
       return;
     }
 
+    const { hours } = RANGE_CONFIG[chartRange];
+
     const loadHistory = async () => {
-      setHistoryLoading(true);
       try {
-        const result = await fetchECHistory(deviceName, 'ec_03');
+        const result = await fetchECHistory(deviceName, 'ec_03', hours);
         if (result.success && result.data) {
           setHistoryData(result.data);
         } else {
@@ -80,21 +94,19 @@ const ECMonitorCard = ({
       } catch (err) {
         console.error('Error loading EC history:', err);
         setHistoryData(null);
-      } finally {
-        setHistoryLoading(false);
       }
     };
 
     loadHistory();
-    // Refresh every 5 minutes
     const interval = setInterval(loadHistory, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [deviceName]);
-  
+  }, [deviceName, chartRange]);
+
   // Refetch function for error state
   const refetch = () => {
     if (deviceName) {
-      fetchECHistory(deviceName, 'ec_03').then(result => {
+      const { hours } = RANGE_CONFIG[chartRange];
+      fetchECHistory(deviceName, 'ec_03', hours).then(result => {
         if (result.success && result.data) {
           setHistoryData(result.data);
         }
@@ -104,9 +116,8 @@ const ECMonitorCard = ({
   
   // Process data for chart - use history_24h data if available, otherwise fallback to sensorData
   const chartData: ECData[] = (() => {
-    const intervalMinutes = 30;
+    const { hours: totalHours, slotMinutes: intervalMinutes } = RANGE_CONFIG[chartRange];
     const intervalsPerHour = 60 / intervalMinutes;
-    const totalHours = 12;
     const totalSlots = totalHours * intervalsPerHour;
 
     // Use history data if available, otherwise use sensorData
@@ -118,46 +129,31 @@ const ECMonitorCard = ({
       local_ts: item.updated_at
     })) : []);
 
-    // Map history data to chart points
+    const slotDurationMs = intervalMinutes * 60 * 1000;
     const slotMap = new Map<number, { value: number; diff: number }>();
-    
+
     dataSource.forEach((item) => {
-      const readingTime = new Date(item.local_ts);
-      const slotTime = new Date(readingTime);
-      const minutes = slotTime.getMinutes();
-      const snappedMinutes = minutes >= intervalMinutes ? intervalMinutes : 0;
-      slotTime.setMinutes(snappedMinutes, 0, 0);
-
-      const slotKey = slotTime.getTime();
-      const diff = Math.abs(readingTime.getTime() - slotTime.getTime());
+      const readingMs = new Date(item.local_ts).getTime();
+      const slotMs = Math.floor(readingMs / slotDurationMs) * slotDurationMs;
+      const diff = Math.abs(readingMs - slotMs);
       const value = typeof item.value === 'number' ? item.value : parseFloat(item.value);
-
-      const existing = slotMap.get(slotKey);
-      if (!existing || diff < existing.diff) {
-        slotMap.set(slotKey, { value, diff });
-      }
+      const existing = slotMap.get(slotMs);
+      if (!existing || diff < existing.diff) slotMap.set(slotMs, { value, diff });
     });
 
-    // Calculate time range based on last slot from query (last completed 30-min slot)
     const now = new Date();
-    const lastSlot = new Date(now);
-    lastSlot.setMinutes(Math.floor(lastSlot.getMinutes() / 30) * 30, 0, 0);
-    const startTime = new Date(lastSlot.getTime() - totalHours * 60 * 60 * 1000);
-    const slotDurationMs = intervalMinutes * 60 * 1000;
+    const lastSlotMs = Math.floor(now.getTime() / slotDurationMs) * slotDurationMs;
+    const startMs = lastSlotMs - totalHours * 60 * 60 * 1000;
 
     const points: ECData[] = [];
     for (let i = 0; i <= totalSlots; i++) {
-      const slotTime = new Date(startTime.getTime() + i * slotDurationMs);
-      const key = slotTime.getTime();
-      const entry = slotMap.get(key);
-
-      const isHourMark = slotTime.getMinutes() === 0;
+      const slotMs = startMs + i * slotDurationMs;
+      const slotTime = new Date(slotMs);
+      const entry = slotMap.get(slotMs);
       points.push({
-        timestamp: slotTime.getTime(),
-        timeLabel: isHourMark
-          ? slotTime.toLocaleTimeString('en-US', {
-              hour: 'numeric',
-            })
+        timestamp: slotMs,
+        timeLabel: slotTime.getMinutes() === 0
+          ? slotTime.toLocaleTimeString('en-US', { hour: 'numeric' })
           : '',
         value: entry ? Number(entry.value.toFixed(2)) : null,
       });
@@ -261,11 +257,6 @@ const ECMonitorCard = ({
     });
   };
 
-  const handleReset = () => {
-    setMinValue("1.2");
-    setMaxValue("2.0");
-    setTargetValueState("1.6");
-  };
 
   const handleDialogOpenChange = (open: boolean) => {
     setIsDialogOpen(open);
@@ -389,24 +380,33 @@ const ECMonitorCard = ({
                   return match?.timeLabel || '';
                 }}
               />
-              <YAxis 
-                domain={[optimalRange.min - 0.5, optimalRange.max + 0.5]}
+              <YAxis
+                domain={(() => {
+                  const dataVals = chartData.map(d => d.value).filter((v): v is number => v !== null && v !== undefined);
+                  const allVals = [...dataVals, optimalRange.min, optimalRange.max];
+                  const lo = Math.min(...allVals);
+                  const hi = Math.max(...allVals);
+                  const pad = Math.max(0.1, (hi - lo) * 0.12);
+                  return [Math.max(0, lo - pad), hi + pad] as [number, number];
+                })()}
                 axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
                 tickLine={false}
                 tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
-                tickFormatter={(value) => {
-                  // Hide the lowest value label
-                  const minValue = optimalRange.min - 0.5;
-                  if (Math.abs(value - minValue) < 0.01) return '';
-                  return value.toFixed(2);
-                }}
+                tickFormatter={(value) => value.toFixed(1)}
                 ticks={(() => {
-                  const min = optimalRange.min - 0.5;
-                  const max = optimalRange.max + 0.5;
-                  const ticks = [];
-                  for (let i = min; i <= max; i += 0.5) {
-                    ticks.push(Math.round(i * 10) / 10); // Round to avoid floating point issues
-                  }
+                  const dataVals = chartData.map(d => d.value).filter((v): v is number => v !== null && v !== undefined);
+                  const allVals = [...dataVals, optimalRange.min, optimalRange.max];
+                  const lo = Math.min(...allVals);
+                  const hi = Math.max(...allVals);
+                  const pad = Math.max(0.1, (hi - lo) * 0.12);
+                  const yMin = Math.max(0, lo - pad);
+                  const yMax = hi + pad;
+                  const range = yMax - yMin;
+                  const candidates = [0.1, 0.2, 0.5, 1, 2, 5];
+                  const interval = candidates.find(c => c >= range / 5) ?? 5;
+                  const ticks: number[] = [];
+                  const first = Math.ceil(yMin / interval) * interval;
+                  for (let t = first; t <= yMax + 1e-9; t = parseFloat((t + interval).toFixed(6))) ticks.push(parseFloat(t.toFixed(6)));
                   return ticks;
                 })()}
                 width={45}
@@ -516,7 +516,7 @@ const ECMonitorCard = ({
         
         <div className="space-y-6 py-4">
           <div className="space-y-3">
-            <Label htmlFor="target-value" className="text-base font-semibold text-foreground">
+            <Label htmlFor="target-value" className="text-sm font-medium text-foreground">
               EC Target ({unit})
             </Label>
             <Input
@@ -528,13 +528,13 @@ const ECMonitorCard = ({
               value={targetValueState}
               onChange={(e) => setTargetValueState(e.target.value)}
               placeholder="1.6"
-              className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
+              className="text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
             />
           </div>
           
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-3">
-              <Label htmlFor="min-threshold" className="text-base font-semibold text-foreground">
+              <Label htmlFor="min-threshold" className="text-sm font-medium text-foreground">
                 Minimum ({unit})
               </Label>
               <Input
@@ -546,12 +546,12 @@ const ECMonitorCard = ({
                 value={minValue}
                 onChange={(e) => setMinValue(e.target.value)}
                 placeholder="1.2"
-                className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
+                className="text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
             
             <div className="space-y-3">
-              <Label htmlFor="max-threshold" className="text-base font-semibold text-foreground">
+              <Label htmlFor="max-threshold" className="text-sm font-medium text-foreground">
                 Maximum ({unit})
               </Label>
               <Input
@@ -563,45 +563,53 @@ const ECMonitorCard = ({
                 value={maxValue}
                 onChange={(e) => setMaxValue(e.target.value)}
                 placeholder="2.0"
-                className="text-lg py-3 border-border focus:border-primary focus:ring-primary/20"
+                className="text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
           </div>
           
-          <div className="p-5 bg-muted rounded-xl border border-border">
-            <h4 className="font-bold text-foreground mb-3 text-lg">Current Status</h4>
-            <div className="grid grid-cols-1 gap-2 text-sm">
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">Chart Range</Label>
+            <Select value={chartRange} onValueChange={(v) => { const r = v as ChartRange; setChartRange(r); localStorage.setItem(STORAGE_KEYS.EC_CHART_RANGE, r); }}>
+              <SelectTrigger className="border-border"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="6h">6 hours</SelectItem>
+                <SelectItem value="12h">12 hours</SelectItem>
+                <SelectItem value="24h">24 hours</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="p-4 bg-muted rounded-xl border border-border">
+            <h4 className="text-sm font-semibold text-foreground mb-2">Current Status</h4>
+            <div className="grid grid-cols-1 gap-1.5">
               <div className="flex justify-between">
-                <span className="font-medium text-muted-foreground">EC Target:</span>
-                <span className="font-bold text-foreground">{currentTarget} {unit}</span>
+                <span className="text-xs text-muted-foreground">EC Target:</span>
+                <span className="text-xs font-semibold text-foreground">{currentTarget} {unit}</span>
               </div>
               <div className="flex justify-between">
-                <span className="font-medium text-muted-foreground">Current Range:</span>
-                <span className="font-bold text-foreground">{optimalRange.min} - {optimalRange.max} {unit}</span>
+                <span className="text-xs text-muted-foreground">Current Range:</span>
+                <span className="text-xs font-semibold text-foreground">{optimalRange.min} - {optimalRange.max} {unit}</span>
               </div>
               <div className="flex justify-between">
-                <span className="font-medium text-muted-foreground">Safe Range:</span>
-                <span className="font-bold text-foreground">0.5 - 4.0 {unit}</span>
+                <span className="text-xs text-muted-foreground">Safe Range:</span>
+                <span className="text-xs font-semibold text-foreground">0.5 - 4.0 {unit}</span>
               </div>
             </div>
           </div>
-          
+
           <div className="flex gap-3">
-            <Button 
-              variant="outline" 
-              onClick={handleReset} 
+            <Button
+              variant="outline"
+              onClick={() => setIsDialogOpen(false)}
               className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
             >
-              <RotateCcw className="h-4 w-4 mr-2" />
-              Reset to Default
+              Cancel
             </Button>
-            
-            <Button 
-              onClick={handleSave} 
-              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+            <Button
+              onClick={handleSave}
+              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90 shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
             >
-              <Save className="h-4 w-4 mr-2" />
               Save Changes
             </Button>
           </div>
