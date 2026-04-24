@@ -1,3 +1,4 @@
+name: sf500iot
 services:
   sf500-dashboard:
     build:

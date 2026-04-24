@@ -1,4 +1,4 @@
-# SF500 Hydroponic Monitoring & Automation Dashboard
+# SF500 Monitoring Dashboard
 
 > A production-ready IoT farm automation system for real-time hydroponic monitoring and control
 
