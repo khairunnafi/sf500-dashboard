@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { logActivity } from '@/components/ActivityCard';
+import { logActivity } from '@/lib/supabase';
 import { useState, useEffect } from 'react';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 import { fetchECHistory, History24hData } from '@/lib/supabase';
@@ -220,19 +220,14 @@ const ECMonitorCard = ({
     const targetChanged = Math.abs(newTarget - currentTarget) > 0.0001;
 
     if (rangeChanged) {
-    onRangeUpdate?.({ min: newMin, max: newMax });
-      logActivity('ec_range', `EC range updated to ${newMin.toFixed(1)}-${newMax.toFixed(1)} ${unit}`, {
-        min: newMin,
-        max: newMax
-      });
+      onRangeUpdate?.({ min: newMin, max: newMax });
+      logActivity({ device: deviceName, category: 'config', action: `EC range updated to ${newMin.toFixed(1)}–${newMax.toFixed(1)} ${unit}`, detail: { min: newMin, max: newMax } });
     }
-    
+
     if (targetChanged) {
       onTargetUpdate?.(newTarget);
       setCurrentTarget(newTarget);
-      logActivity('ec_target', `EC target updated to ${newTarget.toFixed(1)} ${unit}`, {
-        target: newTarget
-      });
+      logActivity({ device: deviceName, category: 'config', action: `EC target updated to ${newTarget.toFixed(1)} ${unit}`, detail: { target: newTarget } });
     }
 
     if (!rangeChanged && !targetChanged) {

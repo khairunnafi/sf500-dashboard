@@ -17,6 +17,7 @@ import Admin from "./pages/Admin";
 import DeviceRegistration from "./pages/DeviceRegistration";
 import SchedulePage from "./pages/SchedulePage";
 import Helpdesk from "./pages/Helpdesk";
+import ActivityPage from "./pages/ActivityPage";
 import InstallPrompt from "./components/InstallPrompt";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { getCurrentUserProfile } from "@/lib/supabase";
@@ -193,6 +194,13 @@ const App = () => {
                 element={
                   !session ? <Navigate to="/login" replace /> :
                   <Helpdesk />
+                }
+              />
+              <Route
+                path="/activity"
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  <ActivityPage />
                 }
               />
 

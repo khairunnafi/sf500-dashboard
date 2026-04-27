@@ -439,11 +439,24 @@ export async function saveWaterLevelConfig(deviceName: string, tankMax: number):
       console.error('❌', errorMsg)
       return { success: false, error: errorMsg }
     }
-    return upsertSensorConfig(deviceName, wlSensor.sensor_id, { min_thres: null, max_thres: tankMax }, 'saveWaterLevelConfig')
+    return upsertSensorConfig(deviceName, wlSensor.sensor_id, { max_thres: tankMax }, 'saveWaterLevelConfig')
   } catch (err: any) {
     const errorMsg = `Exception: ${err?.message || String(err)}`
     console.error('❌ saveWaterLevelConfig exception:', err)
     return { success: false, error: errorMsg }
+  }
+}
+
+export async function saveWaterCapacity(deviceName: string, maxCapacityLitres: number): Promise<{ success: boolean; error?: string }> {
+  try {
+    const sensors = await getDeviceSensorInfo(deviceName)
+    if (!sensors || sensors.length === 0) return { success: false, error: `No sensors found for device: ${deviceName}` }
+    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
+    if (!wlSensor) return { success: false, error: `Water Level sensor not found for device: ${deviceName}` }
+    return upsertSensorConfig(deviceName, wlSensor.sensor_id, { min_thres: maxCapacityLitres }, 'saveWaterCapacity')
+  } catch (err: any) {
+    console.error('❌ saveWaterCapacity exception:', err)
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
   }
 }
 
@@ -823,7 +836,7 @@ export function saveDeviceMixingPump(deviceName: string, mixing_pump: boolean): 
 /**
  * Fetch Water Level sensor configuration (tank max) from sensor_config table
  */
-export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; error?: string }> {
+export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; tankCapacityLitres?: number; error?: string }> {
   try {
     // Get device sensors to find Water Level sensor_id
     const sensors = await getDeviceSensorInfo(deviceName)
@@ -841,7 +854,7 @@ export async function getWaterLevelConfig(deviceName: string): Promise<{ success
     // Fetch config
     const { data, error } = await supabase
       .from('sensor_config')
-      .select('max_thres')
+      .select('min_thres, max_thres')
       .eq('device', deviceName)
       .eq('sensor_id', wlSensor.sensor_id)
       .maybeSingle()
@@ -852,9 +865,10 @@ export async function getWaterLevelConfig(deviceName: string): Promise<{ success
     }
 
     if (data) {
-      return { 
-        success: true, 
-        tankMax: data.max_thres ?? undefined
+      return {
+        success: true,
+        tankMax: data.max_thres ?? undefined,
+        tankCapacityLitres: data.min_thres ?? undefined,
       }
     }
 
@@ -1809,4 +1823,116 @@ export async function getUniqueSensorTypes(): Promise<string[]> {
   // Get unique sensor types
   const uniqueTypes = [...new Set(data.map(item => item.sensor_type))]
   return uniqueTypes
+}
+
+// =====================================================
+// ACTIVITY LOG
+// =====================================================
+
+export interface ActivityLogEntry {
+  id: number
+  device: string
+  category: string
+  action: string
+  detail: Record<string, unknown> | null
+  owner_id: string | null
+  owner_name: string | null
+  source: 'user' | 'device' | 'system'
+  created_at: string
+}
+
+export async function logActivity({
+  device,
+  category,
+  action,
+  detail,
+  source = 'user',
+}: {
+  device: string | null | undefined
+  category: 'relay' | 'dosing' | 'schedule' | 'config' | 'alarm' | 'system'
+  action: string
+  detail?: Record<string, unknown>
+  source?: 'user' | 'device' | 'system'
+}): Promise<void> {
+  if (!device) return
+  try {
+    const { data: { user } } = await supabase.auth.getUser()
+    let ownerName: string | null = null
+    if (user && source === 'user') {
+      const { data: profile } = await supabase
+        .from('user_profiles')
+        .select('name, full_name')
+        .eq('user_id', user.id)
+        .maybeSingle()
+      ownerName = (profile as any)?.name ?? (profile as any)?.full_name ?? user.email?.split('@')[0] ?? null
+    }
+    await supabase.from('activity_log').insert({
+      device,
+      category,
+      action,
+      detail: detail ?? null,
+      owner_id: source === 'user' ? (user?.id ?? null) : null,
+      owner_name: ownerName,
+      source,
+      created_at: new Date().toISOString(),
+    })
+  } catch {
+    // Never throw — activity logging must not break the UI
+  }
+}
+
+export async function fetchActivityLog({
+  device,
+  category,
+  ownerFilter,
+  search,
+  from,
+  to,
+  page = 1,
+  pageSize = 20,
+}: {
+  device: string
+  category?: string
+  ownerFilter?: string
+  search?: string
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
+}): Promise<{ data: ActivityLogEntry[]; count: number }> {
+  let query = supabase
+    .from('activity_log')
+    .select('*', { count: 'exact' })
+    .eq('device', device)
+    .order('created_at', { ascending: false })
+    .range((page - 1) * pageSize, page * pageSize - 1)
+
+  if (category && category !== 'all') query = query.eq('category', category)
+  if (ownerFilter && ownerFilter !== 'all') {
+    if (ownerFilter === '__device__') {
+      query = query.is('owner_name', null)
+    } else {
+      query = query.eq('owner_name', ownerFilter)
+    }
+  }
+  if (search && search.trim()) query = query.ilike('action', `%${search.trim()}%`)
+  if (from) query = query.gte('created_at', from)
+  if (to) query = query.lte('created_at', to)
+
+  const { data, error, count } = await query
+  if (error) {
+    console.error('❌ fetchActivityLog error:', error)
+    return { data: [], count: 0 }
+  }
+  return { data: (data ?? []) as ActivityLogEntry[], count: count ?? 0 }
+}
+
+export async function fetchActivityOwners(device: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('activity_log')
+    .select('owner_name')
+    .eq('device', device)
+    .not('owner_name', 'is', null)
+  if (error) return []
+  return [...new Set((data ?? []).map((r: any) => r.owner_name).filter(Boolean) as string[])]
 }

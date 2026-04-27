@@ -7,8 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Calendar } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { logActivity } from '@/components/ActivityCard';
-import { fetchSchedules, createSchedule, updateSchedule, RelaySchedule } from '@/lib/supabase';
+import { logActivity, fetchSchedules, createSchedule, updateSchedule, RelaySchedule } from '@/lib/supabase';
 
 interface Schedule {
   id: number;
@@ -278,12 +277,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       description: `${schedule.name} - ${schedule.relay.toUpperCase()} turning ${schedule.state.toUpperCase()}`,
     });
     
-    // Log activity
-    logActivity('schedule_run', `Schedule "${schedule.name}" executed - ${schedule.relay} ${schedule.state}`, {
-      scheduleName: schedule.name,
-      relay: schedule.relay,
-      state: schedule.state
-    });
+    logActivity({ device: deviceId, category: 'schedule', action: `Schedule "${schedule.name}" executed — ${schedule.relay} ${schedule.state}`, detail: { relay: schedule.relay, state: schedule.state } });
 
     if (onScheduleExecute) {
       onScheduleExecute(schedule.relay, schedule.state === 'on', schedule.state === 'on' ? schedule.duration : undefined);
@@ -403,21 +397,10 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
         description: `${finalScheduleName || scheduleToEdit?.schedule_name} will run at ${hour}:${minute}`,
       });
       
-      // Log activity
       if (scheduleToEdit) {
-        logActivity('schedule_edit', `Schedule "${finalScheduleName || scheduleToEdit.schedule_name}" updated for ${hour}:${minute}`, {
-          scheduleName: finalScheduleName || scheduleToEdit.schedule_name,
-          hour,
-          minute,
-          relay: selectedRelay
-        });
+        logActivity({ device: resolvedDeviceId, category: 'schedule', action: `Schedule "${finalScheduleName || scheduleToEdit.schedule_name}" updated`, detail: { hour, minute, relay: selectedRelay } });
       } else {
-        logActivity('schedule_add', `Schedule "${finalScheduleName}" created for ${hour}:${minute}`, {
-          scheduleName: finalScheduleName,
-          hour,
-          minute,
-          relay: selectedRelay
-        });
+        logActivity({ device: resolvedDeviceId, category: 'schedule', action: `Schedule "${finalScheduleName}" created`, detail: { hour, minute, relay: selectedRelay } });
       }
 
       // Reload schedules from database

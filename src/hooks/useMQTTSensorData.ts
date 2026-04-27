@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 
@@ -86,8 +86,14 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastMessageTimestamp, setLastMessageTimestamp] = useState<number | null>(null);
+  const [wifiInfo, setWifiInfo] = useState<{ ssid: string; rssi: number; ip?: string } | null>(null);
+  const [autoDosingInfo, setAutoDosingInfo] = useState<{
+    state: string; samples: number; avg: number; doses_today: number; last_dose?: string;
+  } | null>(null);
+  const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean } | null>(null);
   const counterRef = useRef(1);
   const clientRef = useRef<MqttClient | null>(null);
+  const forgettingRef = useRef(false);
   
   // State to accumulate sensor readings - initialize with last values if available
   const initializeLatestData = () => {
@@ -102,9 +108,13 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   
   // Update latestDataRef and dataHistory when device changes or on mount
   useEffect(() => {
-    // Reset last message timestamp when device changes
+    // Reset all transient state when device changes
     setLastMessageTimestamp(null);
-    
+    setWifiInfo(null);
+    setAutoDosingInfo(null);
+    setSensorStatus(null);
+    forgettingRef.current = false;
+
     // If no device is selected, immediately clear data to show "no data" state
     if (!deviceMAC || !deviceName) {
       latestDataRef.current = {
@@ -210,6 +220,31 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
               }
             }
           }
+
+          if (jsonData.wifi !== undefined && typeof jsonData.wifi === 'object' && !forgettingRef.current) {
+            setWifiInfo({
+              ssid: String(jsonData.wifi.ssid || ''),
+              rssi: Number(jsonData.wifi.rssi) || 0,
+              ip: jsonData.wifi.ip ? String(jsonData.wifi.ip) : undefined,
+            });
+          }
+
+          if (jsonData.auto !== undefined && typeof jsonData.auto === 'object') {
+            setAutoDosingInfo({
+              state: String(jsonData.auto.state || 'idle'),
+              samples: Number(jsonData.auto.samples) || 0,
+              avg: Number(jsonData.auto.avg) || 0,
+              doses_today: Number(jsonData.auto.doses_today) || 0,
+              last_dose: jsonData.auto.last_dose ? String(jsonData.auto.last_dose) : undefined,
+            });
+          }
+
+          if (jsonData.sensors !== undefined && typeof jsonData.sensors === 'object') {
+            setSensorStatus({
+              ec: Boolean(jsonData.sensors.ec),
+              wl: Boolean(jsonData.sensors.wl),
+            });
+          }
         }
 
         if (updated) {
@@ -263,10 +298,27 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     };
   }, [deviceMAC, deviceName]); // Reconnect when device info changes
 
+  // Clear wifiInfo if no MQTT message arrives for 8 seconds (device disconnected)
+  useEffect(() => {
+    if (!lastMessageTimestamp) return;
+    const timer = setTimeout(() => setWifiInfo(null), 8000);
+    return () => clearTimeout(timer);
+  }, [lastMessageTimestamp]);
+
+  const clearWifiInfo = useCallback(() => {
+    setWifiInfo(null);
+    forgettingRef.current = true;
+    setTimeout(() => { forgettingRef.current = false; }, 5000);
+  }, []);
+
   return {
     dataHistory,
     isConnected,
     error,
     lastMessageTimestamp,
+    wifiInfo,
+    autoDosingInfo,
+    sensorStatus,
+    clearWifiInfo,
   };
 }

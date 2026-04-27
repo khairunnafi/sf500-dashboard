@@ -7,11 +7,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { logActivity } from '@/components/ActivityCard';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { fetchWaterLevelHistory, History24hData } from '@/lib/supabase';
+import { fetchWaterLevelHistory, History24hData, logActivity } from '@/lib/supabase';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 
 type ChartRange = '6h' | '12h' | '24h';
@@ -172,7 +171,7 @@ const WaterLevelCard = ({
     }
     onTankHeightChange?.(newHeight);
     onMaxCapacityChange?.(newCapacity);
-    logActivity('tank_config', `Tank: height ${newHeight}mm, max capacity ${newCapacity}L`, { height: newHeight, maxCapacity: newCapacity });
+    logActivity({ device: deviceName, category: 'config', action: `Tank config updated: height ${newHeight}mm, max capacity ${newCapacity}L`, detail: { height: newHeight, maxCapacity: newCapacity } });
     toast({ title: "Tank settings updated", description: `Height: ${newHeight}mm · Max: ${newCapacity} L` });
     setIsDialogOpen(false);
   };

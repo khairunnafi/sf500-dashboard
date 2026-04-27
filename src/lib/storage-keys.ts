@@ -12,4 +12,5 @@ export const STORAGE_KEYS = {
   MQTT_SENSOR_DATA_PREFIX: 'mqtt_sensor_data_',
   EC_CHART_RANGE: 'ec_chart_range',
   WL_CHART_RANGE: 'wl_chart_range',
+  ALARM_ACK_PREFIX: 'alarm_ack_',
 } as const;

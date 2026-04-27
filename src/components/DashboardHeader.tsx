@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Bell, BellOff, Download, Smartphone, Calendar, Loader2, HelpCircle } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, WifiOff, ClipboardList } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -11,33 +11,45 @@ import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import { useEffect, useState } from 'react';
+import WifiConfigDialog from '@/components/wifi-config-dialog';
+
+interface WifiInfo {
+  ssid: string;
+  rssi: number;
+  ip?: string;
+}
 
 interface DashboardHeaderProps {
   lastUpdate: Date;
   isOnline: boolean;
   deviceStatus?: 'online' | 'offline' | 'connecting';
+  wifiInfo?: WifiInfo | null;
+  onWifiForget?: () => void;
+  onWifiPortal?: () => void;
   // Settings dropdown props
-  notificationsEnabled?: boolean;
-  onNotificationToggle?: () => void;
   onScheduleClick?: () => void;
   onExportClick?: () => void;
   onDeviceManagementClick?: () => void;
+  onActivityClick?: () => void;
 }
 
-const DashboardHeader = ({ 
-  lastUpdate, 
+const DashboardHeader = ({
+  lastUpdate,
   isOnline,
   deviceStatus = 'offline',
-  notificationsEnabled = false,
-  onNotificationToggle,
+  wifiInfo = null,
+  onWifiForget,
+  onWifiPortal,
   onScheduleClick,
   onExportClick,
-  onDeviceManagementClick
+  onDeviceManagementClick,
+  onActivityClick
 }: DashboardHeaderProps) => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { data: userProfile } = useCurrentUserProfile();
   const selectedDeviceName = useSelectedDevice();
+  const [wifiDialogOpen, setWifiDialogOpen] = useState(false);
   // Initialize site name and location from localStorage for immediate display, then update from database
   const [siteName, setSiteName] = useState(() => {
     const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_SITE_NAME);
@@ -168,15 +180,15 @@ const DashboardHeader = ({
               className={`
                 w-10 h-10 p-0 rounded-lg border-0 relative
                 ${onDeviceManagementClick ? 'cursor-pointer' : ''}
-                ${deviceStatus === 'online' 
-                  ? 'bg-emerald-500 text-white hover:bg-emerald-600' 
+                ${deviceStatus === 'online'
+                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
                   : deviceStatus === 'connecting'
                   ? 'bg-amber-500 text-white hover:bg-amber-600'
                   : 'bg-red-500 text-white hover:bg-red-600'}
                 transition-all duration-200 hover:scale-105
               `}
               title={
-                deviceStatus === 'online' 
+                deviceStatus === 'online'
                   ? onDeviceManagementClick ? 'Device online - Click to manage devices' : 'Device online'
                   : deviceStatus === 'connecting'
                   ? onDeviceManagementClick ? 'Connecting to device... - Click to manage devices' : 'Connecting to device...'
@@ -196,7 +208,37 @@ const DashboardHeader = ({
                 </div>
               )}
             </Button>
-              
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setWifiDialogOpen(true)}
+              className={`
+                w-10 h-10 p-0 rounded-lg border-0 relative
+                ${wifiInfo
+                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                  : 'bg-red-500 text-white hover:bg-red-600'}
+                transition-all duration-200 hover:scale-105
+              `}
+              title={wifiInfo ? `WiFi: ${wifiInfo.ssid}` : 'Not connected'}
+            >
+              {wifiInfo ? (
+                <Wifi className="h-5 w-5" />
+              ) : (
+                <div className="relative">
+                  <WifiOff className="h-5 w-5" />
+                </div>
+              )}
+            </Button>
+
+            <WifiConfigDialog
+              open={wifiDialogOpen}
+              onOpenChange={setWifiDialogOpen}
+              wifiInfo={wifiInfo}
+              onForget={onWifiForget ?? (() => {})}
+              onPortal={onWifiPortal ?? (() => {})}
+            />
+
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -220,6 +262,17 @@ const DashboardHeader = ({
                   </DropdownMenuItem>
                 )}
 
+                {/* Activity Log */}
+                {onActivityClick && (
+                  <DropdownMenuItem
+                    onClick={onActivityClick}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <ClipboardList className="h-5 w-5 mr-3 text-muted-foreground" />
+                    <span className="font-medium text-foreground">Activity Log</span>
+                  </DropdownMenuItem>
+                )}
+
                 {/* Schedule Manager */}
                 {onScheduleClick && (
                   <DropdownMenuItem
@@ -228,26 +281,6 @@ const DashboardHeader = ({
                   >
                     <Calendar className="h-5 w-5 mr-3 text-muted-foreground" />
                     <span className="font-medium text-foreground">Schedule</span>
-                  </DropdownMenuItem>
-                )}
-
-                {/* Notification Toggle */}
-                {onNotificationToggle && (
-                  <DropdownMenuItem
-                    onClick={onNotificationToggle}
-                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
-                  >
-                    {notificationsEnabled ? (
-                      <>
-                        <Bell className="h-5 w-5 mr-3 text-primary" />
-                        <span className="font-medium text-foreground">Notification</span>
-                      </>
-                    ) : (
-                      <>
-                        <BellOff className="h-5 w-5 mr-3 text-muted-foreground" />
-                        <span className="font-medium text-foreground">Notification</span>
-                      </>
-                    )}
                   </DropdownMenuItem>
                 )}
 

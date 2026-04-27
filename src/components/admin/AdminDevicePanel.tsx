@@ -95,7 +95,7 @@ const AdminDevicePanel: React.FC = () => {
     setLoading(true);
     try {
       const [devRes, sensorRes, userRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location').order('device'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at').order('device'),
         supabase.from('sensor_config').select('id, device, sensor_id').order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
       ]);
@@ -130,7 +130,8 @@ const AdminDevicePanel: React.FC = () => {
       const ONLINE_MS = 5 * 60 * 1000;
 
       const merged: DeviceWithMeta[] = devs.map((d) => {
-        const lastSeen = lastSeenMap[d.device] || null;
+        // Use sensor last seen, falling back to device_management.updated_at (firmware heartbeat every 30s)
+        const lastSeen = lastSeenMap[d.device] || (d as any).updated_at || null;
         const isOnline = lastSeen ? now - new Date(lastSeen).getTime() < ONLINE_MS : false;
         const assignedUsers = users.filter((u) => u.device.includes(d.device));
         const devSensors = sensors.filter((s) => s.device === d.device);

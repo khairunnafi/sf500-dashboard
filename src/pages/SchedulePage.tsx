@@ -9,7 +9,7 @@ import { Loader2, PauseCircle, PlayCircle, Trash2, MoreVertical, Edit2 } from 'l
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
-import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump } from '@/lib/supabase';
+import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump, logActivity } from '@/lib/supabase';
 import ScheduleManager from '@/components/Schedule';
 
 interface ExtendedSchedule extends RelaySchedule {
@@ -204,6 +204,7 @@ const SchedulePage: React.FC = () => {
         title: `Schedule ${nextEnabled ? 'Activated' : 'Deactivated'}`,
         description: `${schedule.name} is now ${nextEnabled ? 'active' : 'inactive'}.`,
       });
+      logActivity({ device: selectedDeviceId, category: 'schedule', action: `Schedule "${schedule.name}" ${nextEnabled ? 'activated' : 'deactivated'}`, detail: { id: schedule.id } });
       await loadSchedules(selectedDeviceId);
     } else {
       toast({
@@ -224,6 +225,7 @@ const SchedulePage: React.FC = () => {
         title: 'Schedule deleted',
         description: `${schedule.name} has been removed.`,
       });
+      logActivity({ device: selectedDeviceId, category: 'schedule', action: `Schedule "${schedule.name}" deleted`, detail: { id: schedule.id } });
       await loadSchedules(selectedDeviceId);
     } else {
       toast({
@@ -414,7 +416,7 @@ const SchedulePage: React.FC = () => {
           }
         }}
         onScheduleCreated={() => {
-          selectedDeviceId && loadSchedules(selectedDeviceId);
+          if (selectedDeviceId) loadSchedules(selectedDeviceId);
           setScheduleToEdit(null);
         }}
         deviceId={selectedDeviceId}

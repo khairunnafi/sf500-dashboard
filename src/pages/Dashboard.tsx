@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, saveWaterCapacity } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -12,7 +12,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import InstallPrompt from '@/components/InstallPrompt';
 import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
-import ActivityCard, { logActivity } from '@/components/ActivityCard';
+import { logActivity } from '@/lib/supabase';
+import AlarmsCard from '@/components/alarms-card';
+import { useAlarms } from '@/hooks/use-alarms';
 
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -21,6 +23,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useToast } from '@/hooks/use-toast';
 import { useNavigate } from 'react-router-dom';
 import { useMqttSensorData, type SensorDataHistory } from '@/hooks/useMQTTSensorData';
+import { deriveDeviceSuffix } from '@/lib/device-utils';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useQueryClient } from '@tanstack/react-query';
@@ -64,7 +67,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, error, lastMessageTimestamp } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, error, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -293,31 +296,27 @@ const Dashboard = () => {
     }
 
     const loadConfigs = async () => {
-      // Load EC config
-      const ecResult = await getECConfig(selectedDeviceName);
+      const [ecResult, wlResult, deviceConfigResult, mixingPumpResult] = await Promise.all([
+        getECConfig(selectedDeviceName),
+        getWaterLevelConfig(selectedDeviceName),
+        getDeviceAutoDosingConfig(selectedDeviceName),
+        getDeviceMixingPump(selectedDeviceName),
+      ]);
+
       if (ecResult.success && ecResult.min !== undefined && ecResult.max !== undefined) {
         setECThreshold({ min: ecResult.min, max: ecResult.max });
       }
-
-      // Load Water Level config
-      const wlResult = await getWaterLevelConfig(selectedDeviceName);
-      if (wlResult.success && wlResult.tankMax !== undefined) {
-        setTankHeightMm(wlResult.tankMax);
+      if (wlResult.success) {
+        if (wlResult.tankMax !== undefined) setTankHeightMm(wlResult.tankMax);
+        if (wlResult.tankCapacityLitres !== undefined) {
+          setMaxCapacityLitres(wlResult.tankCapacityLitres);
+          localStorage.setItem('tankMaxCapacityLitres', String(wlResult.tankCapacityLitres));
+        }
       }
-
-      // Load auto_dosing and ec_target from device_management
-      const deviceConfigResult = await getDeviceAutoDosingConfig(selectedDeviceName);
       if (deviceConfigResult.success) {
-        if (deviceConfigResult.auto_dosing !== undefined) {
-          setAutoDosingEnabled(deviceConfigResult.auto_dosing);
-        }
-        if (deviceConfigResult.ec_target !== undefined) {
-          setECTarget(deviceConfigResult.ec_target);
-        }
+        if (deviceConfigResult.auto_dosing !== undefined) setAutoDosingEnabled(deviceConfigResult.auto_dosing);
+        if (deviceConfigResult.ec_target !== undefined) setECTarget(deviceConfigResult.ec_target);
       }
-      
-      // Load mixing_pump from device_management
-      const mixingPumpResult = await getDeviceMixingPump(selectedDeviceName);
       if (mixingPumpResult.success && mixingPumpResult.mixing_pump !== undefined) {
         setMixingPumpEnabled(mixingPumpResult.mixing_pump);
       }
@@ -548,6 +547,7 @@ const Dashboard = () => {
           title: "Threshold updated",
           description: `EC range set to ${newRange.min} - ${newRange.max} mS/cm`,
         });
+        logActivity({ device: selectedDeviceName, category: 'config', action: `EC range updated to ${newRange.min}–${newRange.max} mS/cm`, detail: { min: newRange.min, max: newRange.max } });
         // Config is already updated in state, no need to reload
       } else {
         toast({
@@ -573,6 +573,9 @@ const Dashboard = () => {
   const handleMaxCapacityChange = (litres: number) => {
     setMaxCapacityLitres(litres);
     localStorage.setItem('tankMaxCapacityLitres', String(litres));
+    if (selectedDeviceName) {
+      saveWaterCapacity(selectedDeviceName, litres);
+    }
   };
 
   const handleTankHeightChange = async (newHeight: number) => {
@@ -586,6 +589,7 @@ const Dashboard = () => {
           title: "Tank height updated",
           description: `Tank height set to ${newHeight} mm`,
         });
+        logActivity({ device: selectedDeviceName, category: 'config', action: `Tank height set to ${newHeight} mm`, detail: { tank_height_mm: newHeight } });
         // Config is already updated in state, no need to reload
       } else {
         toast({
@@ -650,6 +654,63 @@ const Dashboard = () => {
       });
     }
   };
+
+  const publishWifiCommand = (cmd: 'forget' | 'portal') => {
+    if (!selectedDeviceName) return;
+    const suffix = deriveDeviceSuffix(selectedDeviceName);
+    if (!suffix) return;
+    const topic = `sf500/${suffix}/wifi_cmd`;
+    const client = mqtt.connect(MQTT_BROKER, {
+      clientId: 'dash_wifi_' + Math.random().toString(16).slice(2, 8),
+      clean: true,
+    });
+    client.once('connect', () => {
+      client.publish(topic, JSON.stringify({ cmd }), { qos: 0 }, () => {
+        client.end();
+      });
+    });
+    client.once('error', () => client.end());
+  };
+
+  const handleDoseOneMinute = useCallback(() => {
+    if (!selectedDeviceName) return;
+    const suffix = deriveDeviceSuffix(selectedDeviceName);
+    if (!suffix) return;
+    const topic = `sf500/${suffix}/relay_update`;
+    const client = mqtt.connect(MQTT_BROKER, {
+      clientId: 'dash_dose_' + Math.random().toString(16).slice(2, 8),
+      clean: true,
+    });
+    client.once('connect', () => {
+      client.publish(topic, JSON.stringify({ r1: 1, t: 60 }), { qos: 0 }, () => {
+        client.end();
+      });
+      toast({ title: 'Dosing Started', description: 'Relay 1 will run for 1 minute.' });
+      logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Manual dose triggered: 1 minute (from alarm)', detail: { relay: 1, duration_s: 60 } });
+    });
+    client.once('error', () => client.end());
+  }, [selectedDeviceName, toast]);
+
+  const { alarms, ackAlarm: _ackAlarm } = useAlarms({
+    dataHistory,
+    sensorStatus,
+    autoDosingInfo,
+    deviceStatus: deviceStatus.status,
+    ecThreshold,
+    waterlevelMin,
+    tankHeightMm,
+    maxCapacityLitres,
+    deviceName: selectedDeviceName,
+    onDoseOneMinute: handleDoseOneMinute,
+  });
+
+  const ackAlarm = useCallback((id: string) => {
+    const alarm = alarms.find(a => a.id === id);
+    _ackAlarm(id);
+    if (alarm) {
+      logActivity({ device: selectedDeviceName, category: 'alarm', action: `Alarm acknowledged: ${alarm.text}`, detail: { alarmId: id, severity: alarm.severity } });
+    }
+  }, [_ackAlarm, alarms, selectedDeviceName]);
 
   // Handle schedule execution - sends MQTT commands for automated relay control
   const handleScheduleExecute = (relay: string, state: boolean, duration?: number) => {
@@ -882,11 +943,11 @@ const Dashboard = () => {
                 </div>
               </div>
 
-              {/* Activity Card Skeleton */}
+              {/* Alarms Card Skeleton */}
               <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200">
                 <Skeleton className="h-6 w-32 mb-4" />
                 <div className="space-y-3">
-                  {[1, 2, 3, 4].map((i) => (
+                  {[1, 2, 3].map((i) => (
                     <Skeleton key={i} className="h-16 w-full rounded-md" />
                   ))}
                 </div>
@@ -898,11 +959,17 @@ const Dashboard = () => {
             lastUpdate={lastUpdate}
             isOnline={isOnline}
             deviceStatus={deviceStatus.status}
-            notificationsEnabled={notificationsEnabled}
-            onNotificationToggle={handleNotificationToggle}
+            wifiInfo={wifiInfo}
+            onWifiForget={() => {
+              publishWifiCommand('forget');
+              clearWifiInfo();
+              toast({ title: "WiFi Reset", description: "Device is restarting into setup mode." });
+            }}
+            onWifiPortal={() => publishWifiCommand('portal')}
             onScheduleClick={() => navigate('/schedule')}
             onExportClick={() => setIsExportDialogOpen(true)}
             onDeviceManagementClick={() => setIsDeviceSettingsOpen(true)}
+            onActivityClick={() => navigate('/activity')}
           />
 
         {/* Error Message */}
@@ -1148,7 +1215,7 @@ const Dashboard = () => {
             />
           </div>
           <div className="h-full min-h-0">
-            <ActivityCard />
+            <AlarmsCard alarms={alarms} onAck={ackAlarm} />
           </div>
         </div>
 

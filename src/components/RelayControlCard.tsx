@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Power, Sliders, Activity, Droplets, Play, Pause, Square } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { logActivity } from '@/components/ActivityCard';
+import { logActivity } from '@/lib/supabase';
 import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, disableSchedulesByRelay, supabase } from '@/lib/supabase';
 import mqtt from 'mqtt';
 
@@ -195,9 +195,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           title: "Dosing Time Saved",
           description: `Dosing time set to ${dosingTime}s`,
         });
-        logActivity('relay', `Dosing time set to ${dosingTime}s`, {
-          dosing_time: dosingTime
-        });
+        logActivity({ device: deviceName, category: 'config', action: `Dosing time set to ${dosingTime}s`, detail: { dosing_time: dosingTime } });
       } else {
         toast({
           title: "Error",
@@ -1001,11 +999,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         description: `Running for ${durationLabel}`,
       });
     
-    // Log activity
-    logActivity('relay', `${getRelayName(selectedRelay)} turned ON for ${durationLabel}`, {
-      relay: selectedRelay,
-      duration: fertigationDuration
-    });
+    logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned ON for ${durationLabel}`, detail: { relay: selectedRelay, duration: fertigationDuration } });
 
       // Set auto-off timer
       const timer = setTimeout(() => {
@@ -1031,10 +1025,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         description: `Timer cycle finished`,
       });
       
-      // Log activity
-      logActivity('relay', `${getRelayName(selectedRelay)} turned OFF (timer complete)`, {
-        relay: selectedRelay
-        });
+      logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned OFF (timer complete)`, detail: { relay: selectedRelay } });
       }, durationMs);
       
       setFertigationTimer(timer);
@@ -1127,10 +1118,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           description: "Timer continues",
         });
         
-        // Log activity
-        logActivity('relay', `${getRelayName(selectedRelay)} resumed`, {
-          relay: selectedRelay
-        });
+        logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} resumed`, detail: { relay: selectedRelay } });
       }
     } else {
       // Pause
@@ -1192,10 +1180,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         description: "Timer paused",
       });
       
-      // Log activity
-      logActivity('relay', `${getRelayName(selectedRelay)} paused`, {
-        relay: selectedRelay
-      });
+      logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} paused`, detail: { relay: selectedRelay } });
     }
   };
 
@@ -1241,10 +1226,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         variant: "destructive"
       });
     
-    // Log activity
-    logActivity('relay', `${getRelayName(selectedRelay)} turned OFF`, {
-      relay: selectedRelay
-    });
+    logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned OFF`, detail: { relay: selectedRelay } });
   };
 
   const handleToggleAutoDosing = async () => {
@@ -1276,9 +1258,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         : 'Auto-dosing has been paused',
     });
 
-    logActivity('relay', `Auto-Dosing ${newValue ? 'enabled' : 'disabled'}`, {
-      autoDosing: newValue,
-    });
+    logActivity({ device: deviceName, category: 'dosing', action: `Auto-Dosing ${newValue ? 'enabled' : 'disabled'}`, detail: { autoDosing: newValue } });
   };
 
   const relays = [
@@ -1309,16 +1289,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       try {
         const result = await saveDeviceDosingTime(deviceName, dosingTime);
         if (result.success) {
-          logActivity('relay', `Dosing time set to ${dosingTime}s`, {
-            dosing_time: dosingTime
-          });
+          logActivity({ device: deviceName, category: 'config', action: `Dosing time set to ${dosingTime}s`, detail: { dosing_time: dosingTime } });
         }
-        // Save mixing pump
         const mixingPumpResult = await saveDeviceMixingPump(deviceName, isMixingPumpEnabled);
         if (mixingPumpResult.success) {
-          logActivity('relay', `Mixing pump ${isMixingPumpEnabled ? 'enabled' : 'disabled'}`, {
-            mixing_pump: isMixingPumpEnabled
-          });
+          logActivity({ device: deviceName, category: 'config', action: `Mixing pump ${isMixingPumpEnabled ? 'enabled' : 'disabled'}`, detail: { mixing_pump: isMixingPumpEnabled } });
         }
       } catch (error) {
         console.error('Error saving settings:', error);
