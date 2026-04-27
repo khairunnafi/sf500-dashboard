@@ -80,6 +80,8 @@ const ECMonitorCard = ({
       return;
     }
 
+    setHistoryData(null); // clear stale chart data immediately on device/range change
+
     const { hours } = RANGE_CONFIG[chartRange];
 
     const loadHistory = async () => {

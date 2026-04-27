@@ -66,11 +66,11 @@ function saveLastValues(deviceName: string | null, values: { ec_val: number; wat
 }
 
 export function useMqttSensorData(deviceMAC: string | null = null, deviceName: string | null = null) {
-  // Load last values from localStorage - use lazy initialization in useState
+  // On initial mount, load last known values from cache for fast page load.
+  // On device switch, we always clear immediately (handled in the effect below).
   const [dataHistory, setDataHistory] = useState<SensorDataHistory[]>(() => {
     const lastValues = loadLastValues(deviceName);
     if (lastValues) {
-      // Create initial history entry with last values
       return [{
         id: 0,
         device_id: deviceMAC || 'unknown',
@@ -82,7 +82,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     }
     return [];
   });
-  
+
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastMessageTimestamp, setLastMessageTimestamp] = useState<number | null>(null);
@@ -94,66 +94,43 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   const counterRef = useRef(1);
   const clientRef = useRef<MqttClient | null>(null);
   const forgettingRef = useRef(false);
-  
-  // State to accumulate sensor readings - initialize with last values if available
-  const initializeLatestData = () => {
-    const lastValues = loadLastValues(deviceName);
-    return {
-      ec_val: lastValues?.ec_val || 0,
-      watertemp: lastValues?.watertemp || 0,
-      waterlevel: lastValues?.waterlevel || 0,
-    };
-  };
-  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number }>(initializeLatestData());
-  
-  // Update latestDataRef and dataHistory when device changes or on mount
+
+  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number }>({
+    ec_val: 0, watertemp: 0, waterlevel: 0,
+  });
+
+  // Reset transient state and load cached values when device changes
   useEffect(() => {
-    // Reset all transient state when device changes
     setLastMessageTimestamp(null);
     setWifiInfo(null);
     setAutoDosingInfo(null);
     setSensorStatus(null);
     forgettingRef.current = false;
 
-    // If no device is selected, immediately clear data to show "no data" state
     if (!deviceMAC || !deviceName) {
-      latestDataRef.current = {
-        ec_val: 0,
-        watertemp: 0,
-        waterlevel: 0,
-      };
+      latestDataRef.current = { ec_val: 0, watertemp: 0, waterlevel: 0 };
       setDataHistory([]);
       setIsConnected(false);
       setError(null);
       return;
     }
 
-    // Device has changed/been selected:
-    // reset history to avoid showing old device data while new data is loading
+    // Load last known values for this device (per-device cache key).
+    // Shown immediately on both page load and device switch so the user
+    // always sees something while waiting for live MQTT data.
     const lastValues = loadLastValues(deviceName);
-
     if (lastValues) {
-      latestDataRef.current = {
-        ec_val: lastValues.ec_val,
-        watertemp: lastValues.watertemp,
-        waterlevel: lastValues.waterlevel,
-      };
-
+      latestDataRef.current = { ...lastValues };
       setDataHistory([{
         id: 0,
-        device_id: deviceMAC || 'unknown',
+        device_id: deviceMAC,
         ec_val: lastValues.ec_val,
         watertemp: lastValues.watertemp,
         waterlevel: lastValues.waterlevel,
         updated_at: new Date().toISOString(),
       }]);
     } else {
-      // No cached values — start from zeros, no history
-      latestDataRef.current = {
-        ec_val: 0,
-        watertemp: 0,
-        waterlevel: 0,
-      };
+      latestDataRef.current = { ec_val: 0, watertemp: 0, waterlevel: 0 };
       setDataHistory([]);
     }
   }, [deviceName, deviceMAC]);

@@ -4,6 +4,9 @@ import { STORAGE_KEYS } from '@/lib/storage-keys';
 /**
  * Returns the currently selected device name from localStorage,
  * kept in sync with both same-tab and cross-tab changes.
+ *
+ * Same-tab changes are signalled via a 'device-selected' CustomEvent
+ * dispatched by handleDeviceSelect in Dashboard.tsx — no polling needed.
  */
 export function useSelectedDevice(): string | null {
   const [deviceName, setDeviceName] = useState<string | null>(() =>
@@ -11,25 +14,24 @@ export function useSelectedDevice(): string | null {
   );
 
   useEffect(() => {
-    // Cross-tab changes
+    // Cross-tab: standard storage event
     const handleStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEYS.SELECTED_DEVICE_NAME) {
         setDeviceName(e.newValue);
       }
     };
-    window.addEventListener('storage', handleStorage);
 
-    // Same-tab polling (storage events don't fire within the same tab)
-    const interval = setInterval(() => {
-      setDeviceName(prev => {
-        const current = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
-        return current !== prev ? current : prev;
-      });
-    }, 500);
+    // Same-tab: custom event dispatched from handleDeviceSelect
+    const handleDeviceSelected = () => {
+      setDeviceName(localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME));
+    };
+
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('device-selected', handleDeviceSelected);
 
     return () => {
       window.removeEventListener('storage', handleStorage);
-      clearInterval(interval);
+      window.removeEventListener('device-selected', handleDeviceSelected);
     };
   }, []);
 

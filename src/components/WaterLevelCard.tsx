@@ -77,6 +77,7 @@ const WaterLevelCard = ({
 
   useEffect(() => {
     if (!deviceName) { setHistoryData(null); return; }
+    setHistoryData(null); // clear stale chart data immediately on device/range change
     const { hours } = RANGE_CONFIG[chartRange];
     const load = async () => {
       setHistoryLoading(true);

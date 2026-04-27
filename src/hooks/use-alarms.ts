@@ -137,8 +137,7 @@ export function useAlarms({
     }
     if (activeAlarmIds.has('ec_low') && ecMs !== null) {
       result.push(make('ec_low', 'critical',
-        `EC is low · ${ecMs.toFixed(2)} mS/cm (min ${ecThreshold.min})`,
-        'Dose 1 min', onDoseOneMinute));
+        `EC is low · ${ecMs.toFixed(2)} mS/cm (min ${ecThreshold.min})`));
     }
     if (activeAlarmIds.has('ec_high') && ecMs !== null) {
       result.push(make('ec_high', 'warning',
