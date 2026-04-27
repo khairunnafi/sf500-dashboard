@@ -510,89 +510,46 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   }, [deviceName]);
 
   // Poll relay status from database every 3 seconds to catch external changes
+  // Single initial fetch from DB on device change — MQTT is the real-time source of truth
+  // after that; continuous polling was redundant and caused race conditions.
   useEffect(() => {
     if (!deviceName) return;
 
-    const pollRelayStatus = async () => {
+    const loadInitialRelayStatus = async () => {
       try {
-        // Fetch latest relay status from relay_metrics table
-        // Get all relay metrics for this device, then filter for relays 1 and 2
         const { data, error } = await supabase
           .from('relay_metrics')
           .select('relay_id, status, updated_at')
           .eq('device', deviceName)
           .order('updated_at', { ascending: false })
-          .limit(50); // Get more rows to find the latest for each relay
+          .limit(50);
 
-        if (error) {
-          console.error('❌ Failed to fetch relay status from database:', error);
-          return;
-        }
+        if (error || !data || data.length === 0) return;
 
-        if (data && data.length > 0) {
-          // Group by relay_id to get the latest status for each relay
-          // Handle different relay_id formats (e.g., "relay_01", "r1", "relay1")
-          const latestStatus = new Map<string, boolean>();
-          data.forEach((row) => {
-            const relayId = row.relay_id || '';
-            // Extract relay number from relay_id (e.g., "relay_01" -> "1", "r1" -> "1")
-            const relayMatch = relayId.match(/(\d+)/);
-            if (!relayMatch) return;
-            
-            const relayNum = relayMatch[1].replace(/^0+/, '') || relayMatch[1]; // Remove leading zeros
-            const relayKey = `r${relayNum}`;
-            
-            // Only process relays 1 and 2
-            if ((relayNum === '1' || relayNum === '2') && !latestStatus.has(relayKey)) {
-              latestStatus.set(relayKey, row.status === 1);
-            }
-          });
+        const latestStatus = new Map<string, boolean>();
+        data.forEach((row) => {
+          const relayId = row.relay_id || '';
+          const relayMatch = relayId.match(/(\d+)/);
+          if (!relayMatch) return;
+          const relayNum = relayMatch[1].replace(/^0+/, '') || relayMatch[1];
+          const relayKey = `r${relayNum}`;
+          if ((relayNum === '1' || relayNum === '2') && !latestStatus.has(relayKey)) {
+            latestStatus.set(relayKey, row.status === 1);
+          }
+        });
 
-          // Update relay state if different from current state
-          setRelayState((prevState) => {
-            const r1Status = latestStatus.get('r1') ?? prevState.relay1_output;
-            const r2Status = latestStatus.get('r2') ?? prevState.relay2_output;
-
-            // Only update if status changed
-            if (
-              r1Status !== prevState.relay1_output ||
-              r2Status !== prevState.relay2_output
-            ) {
-              console.log('🔄 Relay status updated from database:', { r1: r1Status, r2: r2Status });
-              
-              // Check if selected relay is ON but we have no timer - means it was turned on manually
-              const timerState = timerStateRef.current;
-              const selectedRelayNum = parseInt(timerState.selectedRelay, 10);
-              const isSelectedRelayOn = selectedRelayNum === 1 ? r1Status : r2Status;
-              
-              // Don't set isManuallyOn here - let the monitoring useEffect handle it
-              // This prevents conflicts and ensures state persistence
-              
-              return {
-                relay1_input: r1Status,
-                relay2_input: r2Status,
-                relay1_output: r1Status,
-                relay2_output: r2Status,
-                synced: true
-              };
-            }
-            return prevState;
-          });
-        } else {
-          console.log('⚠️ No relay status data found in database for device:', deviceName);
-        }
-      } catch (error) {
-        console.error('❌ Error polling relay status:', error);
+        setRelayState((prevState) => {
+          const r1Status = latestStatus.get('r1') ?? prevState.relay1_output;
+          const r2Status = latestStatus.get('r2') ?? prevState.relay2_output;
+          if (r1Status === prevState.relay1_output && r2Status === prevState.relay2_output) return prevState;
+          return { relay1_input: r1Status, relay2_input: r2Status, relay1_output: r1Status, relay2_output: r2Status, synced: true };
+        });
+      } catch (err) {
+        console.error('❌ Error loading initial relay status:', err);
       }
     };
 
-    // Poll immediately, then every 3 seconds
-    pollRelayStatus();
-    const pollInterval = setInterval(pollRelayStatus, 3000);
-
-    return () => {
-      clearInterval(pollInterval);
-    };
+    loadInitialRelayStatus();
   }, [deviceName]);
 
   // Restore timer state on mount or device change

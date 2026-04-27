@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -61,6 +61,7 @@ const Dashboard = () => {
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const hasShownDashboardRef = useRef(false);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { data: currentProfile, isLoading: profileLoading } = useCurrentUserProfile();
@@ -90,6 +91,9 @@ const Dashboard = () => {
       setSelectedDeviceName(deviceName);
       localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_NAME, deviceName);
     }
+
+    // Notify useSelectedDevice (and any other listeners) in the same tab
+    window.dispatchEvent(new Event('device-selected'));
   };
 
   const loadUserDevices = useCallback(async () => {
@@ -170,39 +174,41 @@ const Dashboard = () => {
     return () => window.removeEventListener('storage', handleStorage);
   }, [loadUserDevices, profileLoading]);
 
-  // Track initial loading state:
-  // - While devices are loading, always show skeleton
-  // - When a device is selected, keep skeleton until we have at least one MQTT reading,
-  //   with a max wait so the UI never hangs if data doesn't arrive
+  // Show the full-page skeleton only on the very first load.
+  // Once the dashboard has been revealed, all subsequent device switches,
+  // dialog open/close, and reloads happen silently — no more skeleton flashes.
   useEffect(() => {
-    // If we're still loading devices as part of the initial dashboard load (and the
-    // device dialog isn't open), keep the skeleton visible. When the user opens
-    // the Device dialog later, we don't want to flash the full-page skeleton again.
-    if (deviceLoading && !isDeviceSettingsOpen) {
-      setIsInitialLoading(true);
-      return;
-    }
-
-    // If no device is selected, we don't block on MQTT data:
-    // show the dashboard immediately (cards will show zeros / no data)
-    if (!selectedDeviceMAC) {
+    if (hasShownDashboardRef.current) {
       setIsInitialLoading(false);
       return;
     }
 
-    // A device is selected. Wait for at least one data point before hiding skeleton,
-    // but don't wait forever—fallback to a timeout.
+    // Still on initial load — wait for device list to finish fetching
+    if (deviceLoading) {
+      setIsInitialLoading(true);
+      return;
+    }
+
+    // No device selected — show dashboard immediately (cards show "no data")
+    if (!selectedDeviceMAC) {
+      setIsInitialLoading(false);
+      hasShownDashboardRef.current = true;
+      return;
+    }
+
+    // Device selected — wait for first MQTT reading, max 3s
     if (dataHistory.length === 0) {
       setIsInitialLoading(true);
       const timeout = setTimeout(() => {
         setIsInitialLoading(false);
-      }, 3000); // max 3s wait for initial MQTT data
+        hasShownDashboardRef.current = true;
+      }, 3000);
       return () => clearTimeout(timeout);
     }
 
-    // We have data for the selected device – show the dashboard
     setIsInitialLoading(false);
-  }, [deviceLoading, selectedDeviceMAC, dataHistory.length, isDeviceSettingsOpen]);
+    hasShownDashboardRef.current = true;
+  }, [deviceLoading, selectedDeviceMAC, dataHistory.length]);
 
   useEffect(() => {
     if (isDeviceSettingsOpen) {

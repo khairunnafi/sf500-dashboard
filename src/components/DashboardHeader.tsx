@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, WifiOff, ClipboardList } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -226,7 +226,10 @@ const DashboardHeader = ({
                 <Wifi className="h-5 w-5" />
               ) : (
                 <div className="relative">
-                  <WifiOff className="h-5 w-5" />
+                  <Wifi className="h-5 w-5" />
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <div className="h-5 w-0.5 bg-white rotate-45 origin-center" />
+                  </div>
                 </div>
               )}
             </Button>
