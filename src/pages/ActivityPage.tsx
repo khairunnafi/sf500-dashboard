@@ -24,13 +24,16 @@ const CATEGORY_STYLE: Record<string, string> = {
 
 type DatePreset = 'today' | '7d' | 'custom';
 
-function formatTime(ts: string) {
+function formatTime(ts: string): { date: string; time: string } {
   const d = new Date(ts);
-  return d.toLocaleString('en-GB', {
-    day: '2-digit', month: 'short',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false,
-  });
+  const day = String(d.getDate()).padStart(2, '0');
+  const mon = d.toLocaleString('en-GB', { month: 'short' });
+  const h = d.getHours();
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = String(h % 12 || 12).padStart(2, '0');
+  return { date: `${day} ${mon}`, time: `${h12}:${mm}:${ss}${ampm}` };
 }
 
 function formatShortDate(d: Date) {
@@ -263,7 +266,7 @@ const ActivityPage = () => {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="w-44">Time</TableHead>
+                        <TableHead className="w-28">Time</TableHead>
                         <TableHead className="w-28">Category</TableHead>
                         <TableHead>Action</TableHead>
                         <TableHead className="w-36">Owner</TableHead>
@@ -272,8 +275,9 @@ const ActivityPage = () => {
                     <TableBody>
                       {entries.map((entry) => (
                         <TableRow key={entry.id}>
-                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                            {formatTime(entry.created_at)}
+                          <TableCell className="text-xs text-muted-foreground w-28">
+                            <span className="block">{formatTime(entry.created_at).date}</span>
+                            <span className="block">{formatTime(entry.created_at).time}</span>
                           </TableCell>
                           <TableCell>
                             <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${CATEGORY_STYLE[entry.category] ?? 'bg-slate-100 text-slate-600'}`}>

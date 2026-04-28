@@ -5,6 +5,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { CitySearchInput } from '@/components/CitySearchInput';
 import { useToast } from '@/hooks/use-toast';
 import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation, getUserSiteName, saveUserSiteName } from '@/lib/supabase';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -33,7 +34,7 @@ const Profile: React.FC = () => {
   const [editedCity, setEditedCity] = useState('');
   const [editedState, setEditedState] = useState('');
   const [editedCountry, setEditedCountry] = useState('');
-  const [countryLookingUp, setCountryLookingUp] = useState(false);
+
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -44,30 +45,6 @@ const Profile: React.FC = () => {
     checkEmailVerification();
   }, []);
 
-  useEffect(() => {
-    if (!isEditing) return;
-    const query = [editedCity.trim(), editedState.trim()].filter(Boolean).join(', ');
-    if (!query) return;
-
-    const timer = setTimeout(async () => {
-      setCountryLookingUp(true);
-      try {
-        const params = new URLSearchParams({ q: query, format: 'json', limit: '1', addressdetails: '1' });
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
-          headers: { 'Accept-Language': 'en' },
-        });
-        const data = await res.json();
-        const country = data?.[0]?.address?.country;
-        if (country) setEditedCountry(country);
-      } catch {
-        // silently ignore network errors
-      } finally {
-        setCountryLookingUp(false);
-      }
-    }, 800);
-
-    return () => clearTimeout(timer);
-  }, [editedCity, editedState, isEditing]);
 
   const checkEmailVerification = async () => {
     try {
@@ -159,11 +136,13 @@ const Profile: React.FC = () => {
       full_name: sanitizedName
     });
 
-    // Update location in device_management table
+    // Update location for the currently selected device only
+    const selectedDevice = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME) || undefined;
     const locationSuccess = await saveUserLocation(
       editedCity.trim(),
       editedState.trim(),
-      editedCountry.trim()
+      editedCountry.trim(),
+      selectedDevice
     );
 
     // Update localStorage cache for dashboard header
@@ -176,8 +155,8 @@ const Profile: React.FC = () => {
       }
     }
 
-    // Update site name in device_management table
-    const siteNameSuccess = await saveUserSiteName(editedSiteName.trim());
+    // Update site name for the currently selected device only
+    const siteNameSuccess = await saveUserSiteName(editedSiteName.trim(), selectedDevice);
     
     // Update localStorage cache for dashboard header
     if (siteNameSuccess.success) {
@@ -532,11 +511,16 @@ const Profile: React.FC = () => {
                   </label>
                 </div>
                 {isEditing ? (
-                  <Input
+                  <CitySearchInput
                     value={editedCity}
-                    onChange={(e) => setEditedCity(e.target.value)}
-                    placeholder="Enter city"
-                    className="h-10 text-base border-slate-300"
+                    onChange={setEditedCity}
+                    onSelect={(city, state, country) => {
+                      setEditedCity(city);
+                      setEditedState(state);
+                      setEditedCountry(country);
+                    }}
+                    placeholder="Search city..."
+                    className="w-full"
                   />
                 ) : (
                   <p className="text-base text-slate-900">{editedCity || 'Not set'}</p>
@@ -570,7 +554,6 @@ const Profile: React.FC = () => {
                   <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
                     Country
                   </label>
-                  {countryLookingUp && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
                 </div>
                 {isEditing ? (
                   <Input

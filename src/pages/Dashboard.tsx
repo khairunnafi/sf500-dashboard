@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -12,7 +12,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import InstallPrompt from '@/components/InstallPrompt';
 import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
-import { logActivity } from '@/lib/supabase';
 import AlarmsCard from '@/components/alarms-card';
 import { useAlarms } from '@/hooks/use-alarms';
 
@@ -28,6 +27,9 @@ import { useNotifications } from '@/hooks/useNotifications';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useQueryClient } from '@tanstack/react-query';
 import mqtt from 'mqtt';
+
+// Persists across navigation so the skeleton only shows on true first load per session
+let dashboardHasBeenShown = false;
 
 const Dashboard = () => {
   const [tankHeightMm, setTankHeightMm] = useState(200);
@@ -54,14 +56,17 @@ const Dashboard = () => {
   const [isDeviceSettingsOpen, setIsDeviceSettingsOpen] = useState(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [userDevices, setUserDevices] = useState<any[]>([]);
-  const [selectedDeviceMAC, setSelectedDeviceMAC] = useState<string | null>(null);
-  const [selectedDeviceName, setSelectedDeviceName] = useState<string | null>(null);
+  const [selectedDeviceMAC, setSelectedDeviceMAC] = useState<string | null>(
+    () => localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC),
+  );
+  const [selectedDeviceName, setSelectedDeviceName] = useState<string | null>(
+    () => localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME),
+  );
   const [deviceLoading, setDeviceLoading] = useState(true);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const hasShownDashboardRef = useRef(false);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { data: currentProfile, isLoading: profileLoading } = useCurrentUserProfile();
@@ -72,16 +77,6 @@ const Dashboard = () => {
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
-
-  // Fetch user's registered devices on mount
-  useEffect(() => {
-    const savedDevice = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
-    const savedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
-    if (savedDevice) {
-      setSelectedDeviceMAC(savedDevice);
-      setSelectedDeviceName(savedDeviceName);
-    }
-  }, []);
 
   const handleDeviceSelect = (deviceMac: string, deviceName?: string | null) => {
     setSelectedDeviceMAC(deviceMac);
@@ -178,7 +173,7 @@ const Dashboard = () => {
   // Once the dashboard has been revealed, all subsequent device switches,
   // dialog open/close, and reloads happen silently — no more skeleton flashes.
   useEffect(() => {
-    if (hasShownDashboardRef.current) {
+    if (dashboardHasBeenShown) {
       setIsInitialLoading(false);
       return;
     }
@@ -192,7 +187,7 @@ const Dashboard = () => {
     // No device selected — show dashboard immediately (cards show "no data")
     if (!selectedDeviceMAC) {
       setIsInitialLoading(false);
-      hasShownDashboardRef.current = true;
+      dashboardHasBeenShown = true;
       return;
     }
 
@@ -201,13 +196,13 @@ const Dashboard = () => {
       setIsInitialLoading(true);
       const timeout = setTimeout(() => {
         setIsInitialLoading(false);
-        hasShownDashboardRef.current = true;
-      }, 3000);
+        dashboardHasBeenShown = true;
+      }, 1000);
       return () => clearTimeout(timeout);
     }
 
     setIsInitialLoading(false);
-    hasShownDashboardRef.current = true;
+    dashboardHasBeenShown = true;
   }, [deviceLoading, selectedDeviceMAC, dataHistory.length]);
 
   useEffect(() => {
@@ -553,7 +548,6 @@ const Dashboard = () => {
           title: "Threshold updated",
           description: `EC range set to ${newRange.min} - ${newRange.max} mS/cm`,
         });
-        logActivity({ device: selectedDeviceName, category: 'config', action: `EC range updated to ${newRange.min}–${newRange.max} mS/cm`, detail: { min: newRange.min, max: newRange.max } });
         // Config is already updated in state, no need to reload
       } else {
         toast({
@@ -595,7 +589,6 @@ const Dashboard = () => {
           title: "Tank height updated",
           description: `Tank height set to ${newHeight} mm`,
         });
-        logActivity({ device: selectedDeviceName, category: 'config', action: `Tank height set to ${newHeight} mm`, detail: { tank_height_mm: newHeight } });
         // Config is already updated in state, no need to reload
       } else {
         toast({
@@ -678,26 +671,7 @@ const Dashboard = () => {
     client.once('error', () => client.end());
   };
 
-  const handleDoseOneMinute = useCallback(() => {
-    if (!selectedDeviceName) return;
-    const suffix = deriveDeviceSuffix(selectedDeviceName);
-    if (!suffix) return;
-    const topic = `sf500/${suffix}/relay_update`;
-    const client = mqtt.connect(MQTT_BROKER, {
-      clientId: 'dash_dose_' + Math.random().toString(16).slice(2, 8),
-      clean: true,
-    });
-    client.once('connect', () => {
-      client.publish(topic, JSON.stringify({ r1: 1, t: 60 }), { qos: 0 }, () => {
-        client.end();
-      });
-      toast({ title: 'Dosing Started', description: 'Relay 1 will run for 1 minute.' });
-      logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Manual dose triggered: 1 minute (from alarm)', detail: { relay: 1, duration_s: 60 } });
-    });
-    client.once('error', () => client.end());
-  }, [selectedDeviceName, toast]);
-
-  const { alarms, ackAlarm: _ackAlarm } = useAlarms({
+  const { alarmEvents, ackAlarm } = useAlarms({
     dataHistory,
     sensorStatus,
     autoDosingInfo,
@@ -707,16 +681,8 @@ const Dashboard = () => {
     tankHeightMm,
     maxCapacityLitres,
     deviceName: selectedDeviceName,
-    onDoseOneMinute: handleDoseOneMinute,
+    currentUserName: currentProfile?.full_name ?? currentProfile?.name ?? null,
   });
-
-  const ackAlarm = useCallback((id: string) => {
-    const alarm = alarms.find(a => a.id === id);
-    _ackAlarm(id);
-    if (alarm) {
-      logActivity({ device: selectedDeviceName, category: 'alarm', action: `Alarm acknowledged: ${alarm.text}`, detail: { alarmId: id, severity: alarm.severity } });
-    }
-  }, [_ackAlarm, alarms, selectedDeviceName]);
 
   // Handle schedule execution - sends MQTT commands for automated relay control
   const handleScheduleExecute = (relay: string, state: boolean, duration?: number) => {
@@ -777,25 +743,6 @@ const Dashboard = () => {
             description: `${command} sent successfully${duration ? ` (auto-off in ${duration}s)` : ''}`,
           });
           
-          // Log relay activity for schedule-triggered actions
-          if (state) {
-            // Relay turned ON
-            const durationLabel = duration ? `${duration} second${duration !== 1 ? 's' : ''}` : '';
-            const message = duration 
-              ? `${getRelayName(relayNum)} turned ON via schedule${durationLabel ? ` for ${durationLabel}` : ''}`
-              : `${getRelayName(relayNum)} turned ON via schedule`;
-            logActivity('relay', message, {
-              relay: relayNum,
-              source: 'schedule',
-              duration: duration
-            });
-          } else {
-            // Relay turned OFF (either immediate or auto-off after duration)
-            logActivity('relay', `${getRelayName(relayNum)} turned OFF via schedule`, {
-              relay: relayNum,
-              source: 'schedule'
-            });
-          }
         }
         client.end();
       });
@@ -1221,7 +1168,7 @@ const Dashboard = () => {
             />
           </div>
           <div className="h-full min-h-0">
-            <AlarmsCard alarms={alarms} onAck={ackAlarm} />
+            <AlarmsCard alarmEvents={alarmEvents} onAck={ackAlarm} />
           </div>
         </div>
 

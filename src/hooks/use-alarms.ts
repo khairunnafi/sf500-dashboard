@@ -1,16 +1,22 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { STORAGE_KEYS } from '@/lib/storage-keys';
-import { deriveDeviceSuffix } from '@/lib/device-utils';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { logActivity } from '@/lib/supabase';
 import type { SensorDataHistory } from './useMQTTSensorData';
 
-export interface Alarm {
-  id: string;
+// ─── Public types ────────────────────────────────────────────────────────────
+
+export interface AlarmEvent {
+  eventId: string;
+  alarmId: AlarmId;
   severity: 'critical' | 'warning' | 'info';
-  text: string;
-  acked: boolean;
-  actionLabel?: string;
-  onAction?: () => void;
+  message: string;
+  triggeredAt: number;
+  status: 'active' | 'acked' | 'normalized';
+  ackedAt?: number;
+  ackedByName?: string;
+  normalizedAt?: number;
 }
+
+// ─── Constants ───────────────────────────────────────────────────────────────
 
 const ALARM_IDS = [
   'device_offline',
@@ -24,32 +30,82 @@ const ALARM_IDS = [
 
 type AlarmId = typeof ALARM_IDS[number];
 
-function ackStorageKey(deviceName: string | null, id: string): string {
-  const suffix = deriveDeviceSuffix(deviceName) || 'default';
-  return `${STORAGE_KEYS.ALARM_ACK_PREFIX}${suffix}_${id}`;
+// Condition must persist this long before the alarm opens (anti-flap)
+const DEBOUNCE_MS = 30_000;
+
+// Normalized alarms linger in the card for this long before disappearing
+const NORMALIZED_LINGER_MS = 5 * 60_000;
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function getSeverity(id: AlarmId): 'critical' | 'warning' | 'info' {
+  if (id === 'device_offline' || id === 'ec_low' || id === 'wl_low') return 'critical';
+  return 'warning';
 }
 
-function loadAcks(deviceName: string | null): Set<string> {
-  const set = new Set<string>();
-  for (const id of ALARM_IDS) {
-    try {
-      if (localStorage.getItem(ackStorageKey(deviceName, id)) === '1') set.add(id);
-    } catch {}
-  }
-  return set;
+function genId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
+
+interface LatestValues {
+  ecMs: number | null;
+  wl: number | null;
+  ecThreshold: { min: number; max: number };
+  waterlevelMin: number;
+  tankHeightMm: number;
+  maxCapacityLitres: number;
+}
+
+function buildMessage(id: AlarmId, vals: LatestValues): string {
+  const { ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres } = vals;
+
+  const toL = (mm: number) =>
+    maxCapacityLitres > 0 && tankHeightMm > 0
+      ? (maxCapacityLitres / tankHeightMm) * mm
+      : null;
+
+  switch (id) {
+    case 'device_offline':
+      return 'Device offline — no data received';
+    case 'ec_sensor_missing':
+      return 'Sensor failure: EC';
+    case 'wl_sensor_missing':
+      return 'Sensor failure: Water Level';
+    case 'ec_low':
+      return `EC low · ${ecMs?.toFixed(2) ?? '?'} mS/cm (min ${ecThreshold.min})`;
+    case 'ec_high':
+      return `EC high · ${ecMs?.toFixed(2) ?? '?'} mS/cm (max ${ecThreshold.max})`;
+    case 'wl_low': {
+      const currentL = wl !== null ? toL(wl) : null;
+      const minL = toL(waterlevelMin);
+      return currentL !== null && minL !== null
+        ? `Water level low · ${currentL.toFixed(1)} L (min ${minL.toFixed(1)} L)`
+        : `Water level low · ${wl ?? '?'} mmH₂O (min ${waterlevelMin})`;
+    }
+    case 'auto_dosing_alarm':
+      return 'Auto-dosing stopped · EC did not respond';
+  }
+}
+
+// ─── Hook ────────────────────────────────────────────────────────────────────
 
 interface UseAlarmsParams {
   dataHistory: SensorDataHistory[];
   sensorStatus: { ec: boolean; wl: boolean } | null;
-  autoDosingInfo: { state: string; samples: number; avg: number; doses_today: number; last_dose?: string; } | null;
+  autoDosingInfo: {
+    state: string;
+    samples: number;
+    avg: number;
+    doses_today: number;
+    last_dose?: string;
+  } | null;
   deviceStatus: 'online' | 'offline' | 'connecting';
   ecThreshold: { min: number; max: number };
   waterlevelMin: number;
   tankHeightMm: number;
   maxCapacityLitres: number;
   deviceName: string | null;
-  onDoseOneMinute: () => void;
+  currentUserName?: string | null;
 }
 
 export function useAlarms({
@@ -62,26 +118,37 @@ export function useAlarms({
   tankHeightMm,
   maxCapacityLitres,
   deviceName,
-  onDoseOneMinute,
+  currentUserName,
 }: UseAlarmsParams) {
-  const [ackedIds, setAckedIds] = useState<Set<string>>(() => loadAcks(deviceName));
+  const [alarmEvents, setAlarmEvents] = useState<AlarmEvent[]>([]);
 
-  useEffect(() => {
-    setAckedIds(loadAcks(deviceName));
-  }, [deviceName]);
+  // Refs that let timer callbacks read the latest values without stale closures
+  const pendingTimersRef = useRef<Map<AlarmId, ReturnType<typeof setTimeout>>>(new Map());
+  const prevActiveRef = useRef<Set<string>>(new Set());
+  const deviceNameRef = useRef(deviceName);
+  const latestValuesRef = useRef<LatestValues>({
+    ecMs: null, wl: null, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres,
+  });
+
+  useEffect(() => { deviceNameRef.current = deviceName; }, [deviceName]);
 
   const latest = dataHistory.length > 0 ? dataHistory[0] : null;
   const ecMs = latest ? latest.ec_val / 1000 : null;
   const wl = latest ? latest.waterlevel : null;
 
-  // Convert mmH₂O depth to litres using tank geometry
-  const toL = (mm: number): number | null => {
-    if (maxCapacityLitres > 0 && tankHeightMm > 0) {
-      return (maxCapacityLitres / tankHeightMm) * mm;
-    }
-    return null;
-  };
+  useEffect(() => {
+    latestValuesRef.current = { ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres };
+  }, [ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres]);
 
+  // Clear everything when device changes
+  useEffect(() => {
+    pendingTimersRef.current.forEach(t => clearTimeout(t));
+    pendingTimersRef.current.clear();
+    prevActiveRef.current.clear();
+    setAlarmEvents([]);
+  }, [deviceName]);
+
+  // Compute which alarm conditions are currently satisfied
   const activeAlarmIds = useMemo<Set<string>>(() => {
     const active = new Set<string>();
     if (deviceName && deviceStatus === 'offline') active.add('device_offline');
@@ -94,70 +161,128 @@ export function useAlarms({
     return active;
   }, [ecMs, wl, sensorStatus, autoDosingInfo, deviceStatus, deviceName, ecThreshold, waterlevelMin]);
 
-  // Clear acks when alarm condition resolves so next trigger shows fresh
+  // Handle alarm lifecycle transitions
   useEffect(() => {
-    setAckedIds(prev => {
-      let changed = false;
-      const next = new Set(prev);
-      for (const id of prev) {
-        if (!activeAlarmIds.has(id)) {
-          next.delete(id);
-          try { localStorage.removeItem(ackStorageKey(deviceName, id)); } catch {}
-          changed = true;
+    const prev = prevActiveRef.current;
+    const curr = activeAlarmIds;
+
+    // Newly appeared: start 30s debounce timer
+    for (const id of curr) {
+      if (!prev.has(id) && !pendingTimersRef.current.has(id as AlarmId)) {
+        const alarmId = id as AlarmId;
+        const capturedDevice = deviceName;
+
+        const timer = setTimeout(() => {
+          pendingTimersRef.current.delete(alarmId);
+          if (deviceNameRef.current !== capturedDevice) return;
+
+          const message = buildMessage(alarmId, latestValuesRef.current);
+          const newEvent: AlarmEvent = {
+            eventId: genId(),
+            alarmId,
+            severity: getSeverity(alarmId),
+            message,
+            triggeredAt: Date.now(),
+            status: 'active',
+          };
+
+          setAlarmEvents(e => [...e, newEvent]);
+
+          if (capturedDevice) {
+            logActivity({
+              device: capturedDevice,
+              category: 'alarm',
+              action: `Alarm triggered: ${message}`,
+              source: 'system',
+            });
+          }
+        }, DEBOUNCE_MS);
+
+        pendingTimersRef.current.set(alarmId, timer);
+      }
+    }
+
+    // Resolved: cancel pending timer or normalize the open event
+    for (const id of prev) {
+      if (!curr.has(id)) {
+        const alarmId = id as AlarmId;
+        const pending = pendingTimersRef.current.get(alarmId);
+
+        if (pending !== undefined) {
+          clearTimeout(pending);
+          pendingTimersRef.current.delete(alarmId);
+        } else {
+          const capturedDevice = deviceName;
+          const normalizedAt = Date.now();
+
+          setAlarmEvents(prevEvents =>
+            prevEvents.map(evt => {
+              if (evt.alarmId === alarmId && (evt.status === 'active' || evt.status === 'acked')) {
+                if (capturedDevice) {
+                  logActivity({
+                    device: capturedDevice,
+                    category: 'alarm',
+                    action: `Alarm normalized: ${evt.message}`,
+                    source: 'system',
+                  });
+                }
+                return { ...evt, status: 'normalized' as const, normalizedAt };
+              }
+              return evt;
+            }),
+          );
         }
       }
-      return changed ? next : prev;
-    });
+    }
+
+    prevActiveRef.current = new Set(curr);
   }, [activeAlarmIds, deviceName]);
 
-  const ackAlarm = useCallback((id: string) => {
-    try { localStorage.setItem(ackStorageKey(deviceName, id), '1'); } catch {}
-    setAckedIds(prev => new Set([...prev, id]));
-  }, [deviceName]);
+  // Auto-remove normalized events after NORMALIZED_LINGER_MS.
+  // Uses a string key so the effect only re-runs when the set of normalized IDs changes.
+  const normalizedKey = alarmEvents
+    .filter(e => e.status === 'normalized' && e.normalizedAt)
+    .map(e => e.eventId)
+    .join(',');
 
-  const alarms = useMemo((): Alarm[] => {
-    const make = (
-      id: AlarmId,
-      severity: Alarm['severity'],
-      text: string,
-      actionLabel?: string,
-      onAction?: () => void,
-    ): Alarm => ({ id, severity, text, acked: ackedIds.has(id), actionLabel, onAction });
+  useEffect(() => {
+    if (!normalizedKey) return;
+    const t = setTimeout(() => {
+      const cutoff = Date.now() - NORMALIZED_LINGER_MS;
+      setAlarmEvents(prev => {
+        const next = prev.filter(
+          e => e.status !== 'normalized' || !e.normalizedAt || e.normalizedAt > cutoff,
+        );
+        return next.length === prev.length ? prev : next;
+      });
+    }, NORMALIZED_LINGER_MS);
+    return () => clearTimeout(t);
+  }, [normalizedKey]);
 
-    const result: Alarm[] = [];
+  const ackAlarm = useCallback(
+    (eventId: string) => {
+      setAlarmEvents(prev =>
+        prev.map(evt => {
+          if (evt.eventId === eventId && evt.status === 'active') {
+            const ackedAt = Date.now();
+            const ackedByName = currentUserName ?? 'Unknown';
+            if (deviceName) {
+              logActivity({
+                device: deviceName,
+                category: 'alarm',
+                action: `Alarm acknowledged: ${evt.message}`,
+                detail: { alarmId: evt.alarmId, ackedBy: ackedByName },
+                source: 'user',
+              });
+            }
+            return { ...evt, status: 'acked' as const, ackedAt, ackedByName };
+          }
+          return evt;
+        }),
+      );
+    },
+    [deviceName, currentUserName],
+  );
 
-    if (activeAlarmIds.has('device_offline')) {
-      result.push(make('device_offline', 'critical', 'Device offline — no data received'));
-    }
-    if (activeAlarmIds.has('ec_sensor_missing')) {
-      result.push(make('ec_sensor_missing', 'warning', 'Sensor failure: EC'));
-    }
-    if (activeAlarmIds.has('wl_sensor_missing')) {
-      result.push(make('wl_sensor_missing', 'warning', 'Sensor failure: Water Level'));
-    }
-    if (activeAlarmIds.has('ec_low') && ecMs !== null) {
-      result.push(make('ec_low', 'critical',
-        `EC is low · ${ecMs.toFixed(2)} mS/cm (min ${ecThreshold.min})`));
-    }
-    if (activeAlarmIds.has('ec_high') && ecMs !== null) {
-      result.push(make('ec_high', 'warning',
-        `EC is high · ${ecMs.toFixed(2)} mS/cm (max ${ecThreshold.max})`));
-    }
-    if (activeAlarmIds.has('wl_low') && wl !== null) {
-      const currentL = toL(wl);
-      const minL = toL(waterlevelMin);
-      const text = currentL !== null && minL !== null
-        ? `Water level is low · ${currentL.toFixed(1)} L (min ${minL.toFixed(1)} L)`
-        : `Water level is low · ${wl} mmH₂O (min ${waterlevelMin})`;
-      result.push(make('wl_low', 'critical', text));
-    }
-    if (activeAlarmIds.has('auto_dosing_alarm')) {
-      result.push(make('auto_dosing_alarm', 'warning',
-        'Auto-dosing stopped · EC did not respond'));
-    }
-
-    return result;
-  }, [activeAlarmIds, ackedIds, ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres, onDoseOneMinute]);
-
-  return { alarms, ackAlarm };
+  return { alarmEvents, ackAlarm };
 }

@@ -12,6 +12,8 @@ import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import { useEffect, useState } from 'react';
 import WifiConfigDialog from '@/components/wifi-config-dialog';
+import WeatherAnimation from '@/components/WeatherAnimation';
+import { useWeather } from '@/hooks/useWeather';
 
 interface WifiInfo {
   ssid: string;
@@ -59,6 +61,12 @@ const DashboardHeader = ({
     const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_LOCATION);
     return cached || '';
   });
+
+  // Derive city/state/country from "City, State, Country" string for weather lookup
+  const [weatherCity, weatherState, weatherCountry] = location
+    ? location.split(',').map(s => s.trim())
+    : ['', '', ''];
+  const { weatherCode } = useWeather(weatherCity || null, weatherState || null, weatherCountry || null);
 
   useEffect(() => {
     const loadData = async () => {
@@ -145,7 +153,7 @@ const DashboardHeader = ({
       relative overflow-hidden">
       {/* Background overlay */}
       <div className="absolute inset-0 bg-foreground/95"></div>
-      
+
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="flex items-start gap-4 flex-1">
           <div className="flex flex-col flex-1">
@@ -168,6 +176,11 @@ const DashboardHeader = ({
               )}
             </div>
           </div>
+          {weatherCode !== null && (
+            <div className="flex-shrink-0 opacity-80 pointer-events-none select-none self-start">
+              <WeatherAnimation weatherCode={weatherCode} width={75} height={49} />
+            </div>
+          )}
         </div>
         
         <div className="flex flex-col sm:items-end gap-3">

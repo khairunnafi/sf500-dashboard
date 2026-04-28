@@ -548,7 +548,7 @@ export async function getUserLocation(deviceName?: string): Promise<{ success: b
  * Save user's location (city/state) to device_management table
  * Saves to all of the user's devices
  */
-export async function saveUserLocation(city: string, state: string, country: string = ''): Promise<{ success: boolean; error?: string }> {
+export async function saveUserLocation(city: string, state: string, country: string = '', deviceName?: string): Promise<{ success: boolean; error?: string }> {
   try {
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
@@ -567,11 +567,11 @@ export async function saveUserLocation(city: string, state: string, country: str
     // Format location as "City, State, Country"
     const locationString = [city.trim(), state.trim(), country.trim()].filter(Boolean).join(', ') || null;
 
-    // Update location for all user's devices
-    const { error } = await supabase
-      .from('device_management')
-      .update({ location: locationString })
-      .in('device', allowedDevices);
+    // Update only the specified device, or all devices if none specified
+    const query = supabase.from('device_management').update({ location: locationString });
+    const { error } = deviceName && allowedDevices.includes(deviceName)
+      ? await query.eq('device', deviceName)
+      : await query.in('device', allowedDevices);
 
     if (error) {
       console.error('❌ Error saving user location:', error);
@@ -653,7 +653,7 @@ export async function getUserSiteName(deviceName?: string): Promise<{ success: b
  * Save user's site name to device_management table
  * Saves to all of the user's devices
  */
-export async function saveUserSiteName(siteName: string): Promise<{ success: boolean; error?: string }> {
+export async function saveUserSiteName(siteName: string, deviceName?: string): Promise<{ success: boolean; error?: string }> {
   try {
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
@@ -672,11 +672,11 @@ export async function saveUserSiteName(siteName: string): Promise<{ success: boo
     // Trim and use null if empty
     const siteNameString = siteName.trim() || null;
 
-    // Update site name for all user's devices
-    const { error } = await supabase
-      .from('device_management')
-      .update({ site_name: siteNameString })
-      .in('device', allowedDevices);
+    // Update only the specified device, or all devices if none specified
+    const query = supabase.from('device_management').update({ site_name: siteNameString });
+    const { error } = deviceName && allowedDevices.includes(deviceName)
+      ? await query.eq('device', deviceName)
+      : await query.in('device', allowedDevices);
 
     if (error) {
       console.error('❌ Error saving user site name:', error);
