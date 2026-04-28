@@ -1,10 +1,10 @@
 import { memo } from 'react';
 
-type Scene = 'sunny' | 'partly-cloudy' | 'cloudy' | 'rainy' | 'snowy' | 'stormy';
+type Scene = 'sunny' | 'partly-cloudy' | 'cloudy' | 'rainy' | 'snowy' | 'stormy' | 'clear-night' | 'partly-cloudy-night';
 
-function codeToScene(code: number): Scene {
-  if (code === 0) return 'sunny';
-  if (code <= 3) return 'partly-cloudy';
+function codeToScene(code: number, isDay: boolean): Scene {
+  if (code === 0) return isDay ? 'sunny' : 'clear-night';
+  if (code <= 3) return isDay ? 'partly-cloudy' : 'partly-cloudy-night';
   if (code === 45 || code === 48) return 'cloudy';
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rainy';
   if (code >= 71 && code <= 77) return 'snowy';
@@ -24,6 +24,7 @@ const KEYFRAMES = `
   @keyframes wx-rain { 0% { transform: translateY(0px); opacity: 1; } 100% { transform: translateY(13px); opacity: 0; } }
   @keyframes wx-snow { 0% { transform: translate(0px, 0px); opacity: .9; } 100% { transform: translate(-3px, 15px); opacity: 0; } }
   @keyframes wx-bolt { 0%,75%,100% { opacity: 0; } 78%,94% { opacity: 1; } }
+  @keyframes wx-twinkle { 0%,100% { opacity: 0.2; } 50% { opacity: 1; } }
 `;
 
 function SunRays({ cx, cy, r1, r2, color }: { cx: number; cy: number; r1: number; r2: number; color: string }) {
@@ -121,6 +122,60 @@ function Snowy() {
   );
 }
 
+// Dark fill approximates the header background for the crescent cutout
+const MOON_CUTOUT = 'rgba(18,18,26,.99)';
+
+const CLEAR_NIGHT_STARS = [
+  { cx: 18, cy: 14, r: 1.5, delay: '0s' },
+  { cx: 73, cy: 10, r: 2,   delay: '0.7s' },
+  { cx: 84, cy: 30, r: 1.5, delay: '1.4s' },
+  { cx: 12, cy: 42, r: 1.8, delay: '0.35s' },
+  { cx: 78, cy: 52, r: 1.5, delay: '1.05s' },
+  { cx: 33, cy: 57, r: 1.2, delay: '1.75s' },
+];
+
+function ClearNight() {
+  return (
+    <>
+      {CLEAR_NIGHT_STARS.map((s, i) => (
+        <circle key={i} cx={s.cx} cy={s.cy} r={s.r}
+          fill="rgba(255,255,210,.95)"
+          style={{ animation: `wx-twinkle 2.5s ease-in-out ${s.delay} infinite` }}
+        />
+      ))}
+      {/* Crescent moon: filled circle + offset dark cutout */}
+      <circle cx="50" cy="33" r="13" fill="rgba(255,245,175,.95)" />
+      <circle cx="55" cy="28" r="11" fill={MOON_CUTOUT} />
+    </>
+  );
+}
+
+const PARTLY_CLOUDY_NIGHT_STARS = [
+  { cx: 74, cy: 10, r: 1.5, delay: '0s' },
+  { cx: 84, cy: 30, r: 1.2, delay: '0.9s' },
+  { cx: 78, cy: 52, r: 1.5, delay: '1.6s' },
+];
+
+function PartlyCloudyNight() {
+  return (
+    <>
+      {PARTLY_CLOUDY_NIGHT_STARS.map((s, i) => (
+        <circle key={i} cx={s.cx} cy={s.cy} r={s.r}
+          fill="rgba(255,255,210,.95)"
+          style={{ animation: `wx-twinkle 2.5s ease-in-out ${s.delay} infinite` }}
+        />
+      ))}
+      {/* Small crescent moon top-left */}
+      <circle cx="28" cy="23" r="9" fill="rgba(255,245,175,.9)" />
+      <circle cx="32" cy="19" r="7.5" fill={MOON_CUTOUT} />
+      {/* Night cloud — slightly more blue-grey than daytime */}
+      <g style={{ animation: 'wx-float-a 4s ease-in-out infinite' }}>
+        <path d={CLOUD} fill="rgba(195,200,225,.9)" />
+      </g>
+    </>
+  );
+}
+
 function Stormy() {
   return (
     <>
@@ -143,12 +198,13 @@ function Stormy() {
 
 interface WeatherAnimationProps {
   weatherCode: number;
+  isDay?: boolean;
   width?: number;
   height?: number;
 }
 
-function WeatherAnimation({ weatherCode, width = 100, height = 65 }: WeatherAnimationProps) {
-  const scene = codeToScene(weatherCode);
+function WeatherAnimation({ weatherCode, isDay = true, width = 100, height = 65 }: WeatherAnimationProps) {
+  const scene = codeToScene(weatherCode, isDay);
   return (
     <div className="pointer-events-none select-none">
       <style dangerouslySetInnerHTML={{ __html: KEYFRAMES }} />
@@ -159,6 +215,8 @@ function WeatherAnimation({ weatherCode, width = 100, height = 65 }: WeatherAnim
         {scene === 'rainy' && <Rainy />}
         {scene === 'snowy' && <Snowy />}
         {scene === 'stormy' && <Stormy />}
+        {scene === 'clear-night' && <ClearNight />}
+        {scene === 'partly-cloudy-night' && <PartlyCloudyNight />}
       </svg>
     </div>
   );

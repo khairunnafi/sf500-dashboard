@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 export interface WeatherData {
   weatherCode: number | null;
   temperature: number | null;
+  isDay: boolean;
   isLoading: boolean;
 }
 
@@ -33,7 +34,7 @@ async function geocode(name: string, preferCountry: string): Promise<Coords | nu
 
 async function fetchCurrentWeather(
   coords: Coords
-): Promise<{ weatherCode: number; temperature: number } | null> {
+): Promise<{ weatherCode: number; temperature: number; isDay: boolean } | null> {
   try {
     const res = await fetch(
       `${WX_URL}?latitude=${coords.latitude}&longitude=${coords.longitude}&current_weather=true`
@@ -41,7 +42,11 @@ async function fetchCurrentWeather(
     const data = await res.json();
     const cw = data.current_weather;
     if (!cw) return null;
-    return { weatherCode: cw.weathercode as number, temperature: Math.round(cw.temperature as number) };
+    return {
+      weatherCode: cw.weathercode as number,
+      temperature: Math.round(cw.temperature as number),
+      isDay: cw.is_day === 1,
+    };
   } catch {
     return null;
   }
@@ -52,7 +57,7 @@ export function useWeather(
   state?: string | null,
   country?: string | null
 ): WeatherData {
-  const [data, setData] = useState<WeatherData>({ weatherCode: null, temperature: null, isLoading: false });
+  const [data, setData] = useState<WeatherData>({ weatherCode: null, temperature: null, isDay: true, isLoading: false });
 
   useEffect(() => {
     const c = city?.trim() ?? '';
@@ -67,14 +72,14 @@ export function useWeather(
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Date.now() - parsed.ts < CACHE_TTL_MS) {
-          setData({ weatherCode: parsed.weatherCode, temperature: parsed.temperature, isLoading: false });
+          setData({ weatherCode: parsed.weatherCode, temperature: parsed.temperature, isDay: parsed.isDay ?? true, isLoading: false });
           return;
         }
       }
     } catch {}
 
     let active = true;
-    setData({ weatherCode: null, temperature: null, isLoading: true });
+    setData({ weatherCode: null, temperature: null, isDay: true, isLoading: true });
 
     (async () => {
       try {
@@ -84,15 +89,15 @@ export function useWeather(
         if (!coords && s) coords = await geocode(s, cn);
         if (!coords && cn) coords = await geocode(cn, '');
 
-        if (!coords || !active) { setData({ weatherCode: null, temperature: null, isLoading: false }); return; }
+        if (!coords || !active) { setData({ weatherCode: null, temperature: null, isDay: true, isLoading: false }); return; }
 
         const wx = await fetchCurrentWeather(coords);
-        if (!wx || !active) { setData({ weatherCode: null, temperature: null, isLoading: false }); return; }
+        if (!wx || !active) { setData({ weatherCode: null, temperature: null, isDay: true, isLoading: false }); return; }
 
         localStorage.setItem(cacheKey, JSON.stringify({ ...wx, ts: Date.now() }));
-        if (active) setData({ weatherCode: wx.weatherCode, temperature: wx.temperature, isLoading: false });
+        if (active) setData({ weatherCode: wx.weatherCode, temperature: wx.temperature, isDay: wx.isDay, isLoading: false });
       } catch {
-        if (active) setData({ weatherCode: null, temperature: null, isLoading: false });
+        if (active) setData({ weatherCode: null, temperature: null, isDay: true, isLoading: false });
       }
     })();
 

@@ -66,7 +66,7 @@ const DashboardHeader = ({
   const [weatherCity, weatherState, weatherCountry] = location
     ? location.split(',').map(s => s.trim())
     : ['', '', ''];
-  const { weatherCode } = useWeather(weatherCity || null, weatherState || null, weatherCountry || null);
+  const { weatherCode, isDay } = useWeather(weatherCity || null, weatherState || null, weatherCountry || null);
 
   useEffect(() => {
     const loadData = async () => {
@@ -178,7 +178,7 @@ const DashboardHeader = ({
           </div>
           {weatherCode !== null && (
             <div className="flex-shrink-0 opacity-80 pointer-events-none select-none self-start">
-              <WeatherAnimation weatherCode={weatherCode} width={75} height={49} />
+              <WeatherAnimation weatherCode={weatherCode} isDay={isDay} width={75} height={49} />
             </div>
           )}
         </div>
@@ -364,14 +364,14 @@ const DashboardHeader = ({
         </div>
       </div>
       
-      {/* Last update moved to bottom right corner */}
-      <div className="absolute bottom-4 right-6">
-        <div className="text-sm text-background/80 font-medium">
-          <span className="drop-shadow-sm">
-            Last update: {formatTime(lastUpdate)}
+      {/* Last seen — only shown when device is offline */}
+      {deviceStatus !== 'online' && (
+        <div className="absolute bottom-3 right-5">
+          <span className="text-xs text-background/50 drop-shadow-sm">
+            Last seen: {formatTime(lastUpdate)}
           </span>
         </div>
-      </div>
+      )}
     </header>
   );
 };
