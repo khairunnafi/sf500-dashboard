@@ -9,20 +9,30 @@ import { CitySearchInput } from '@/components/CitySearchInput';
 import { useToast } from '@/hooks/use-toast';
 import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation, getUserSiteName, saveUserSiteName } from '@/lib/supabase';
 import { Skeleton } from '@/components/ui/skeleton';
-import { 
-  Edit2, 
-  Loader2, 
-  Camera, 
-  User, 
-  Mail, 
-  Shield, 
-  MapPin, 
-  Building, 
-  Key, 
+import {
+  Edit2,
+  Loader2,
+  Camera,
+  User,
+  Mail,
+  Shield,
+  MapPin,
+  Building,
+  Key,
   LogOut,
   CheckCircle2,
   Map
 } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
 const Profile: React.FC = () => {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -37,6 +47,8 @@ const Profile: React.FC = () => {
 
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [isSendingReset, setIsSendingReset] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -211,6 +223,24 @@ const Profile: React.FC = () => {
     
     setEditedName(profile?.full_name || '');
     setIsEditing(false);
+  };
+
+  const handleResetPassword = async () => {
+    if (!profile?.email) {
+      toast({ title: 'No Email', description: 'Unable to send reset email. No email address found.', variant: 'destructive' });
+      return;
+    }
+    setIsSendingReset(true);
+    // Use root URL so the PASSWORD_RECOVERY handler in App.tsx can redirect to /reset-password.
+    const basePath = import.meta.env.PROD ? '/sf500' : '';
+    const redirectTo = `${window.location.origin}${basePath ? basePath + '/' : '/'}`;
+    const { error } = await supabase.auth.resetPasswordForEmail(profile.email, { redirectTo });
+    setIsSendingReset(false);
+    if (error) {
+      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+    } else {
+      toast({ title: 'Reset Email Sent', description: 'Please check your email for the password reset link.' });
+    }
   };
 
   const formatDate = (dateString?: string) => {
@@ -608,38 +638,10 @@ const Profile: React.FC = () => {
                   <Button
                     variant="outline"
                     className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
-                    onClick={async () => {
-                      if (profile.email) {
-                        // Build redirect URL with base path for production
-                        const basePath = import.meta.env.PROD ? '/sf500' : '';
-                        const redirectTo = `${window.location.origin}${basePath}/reset-password`;
-                        
-                        const { error } = await supabase.auth.resetPasswordForEmail(profile.email, {
-                          redirectTo,
-                        });
-                        
-                        if (error) {
-                          toast({
-                            title: "Error",
-                            description: error.message,
-                            variant: "destructive"
-                          });
-                        } else {
-                          toast({
-                            title: "Reset Email Sent",
-                            description: "Please check your email for the password reset link.",
-                          });
-                        }
-                      } else {
-                        toast({
-                          title: "No Email",
-                          description: "Unable to send reset email. No email address found.",
-                          variant: "destructive"
-                        });
-                      }
-                    }}
+                    disabled={isSendingReset}
+                    onClick={() => setShowResetConfirm(true)}
                   >
-                    Reset Password
+                    {isSendingReset ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Sending...</> : 'Reset Password'}
                   </Button>
                   <Button
                     className="w-full h-11 bg-red-600 text-white hover:bg-red-700"
@@ -668,6 +670,23 @@ const Profile: React.FC = () => {
           </CardContent>
         </Card>
       </div>
+
+      <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset your password?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A password reset link will be sent to{' '}
+              <span className="font-semibold text-slate-900">{profile.email}</span>.
+              You will need to click the link in the email to set a new password.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleResetPassword}>Send reset email</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

@@ -13,4 +13,7 @@ export const STORAGE_KEYS = {
   EC_CHART_RANGE: 'ec_chart_range',
   WL_CHART_RANGE: 'wl_chart_range',
   ALARM_ACK_PREFIX: 'alarm_ack_',
+  MIXING_PUMP_PREF_PREFIX: 'mixing_pump_pref_',
+  ONBOARDING_SKIPPED_PREFIX: 'onboarding_skipped_',
+  VERIFIED_PARAM: 'verified',
 } as const;

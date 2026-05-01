@@ -73,7 +73,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, error, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -925,13 +925,6 @@ const Dashboard = () => {
             onActivityClick={() => navigate('/activity')}
           />
 
-        {/* Error Message */}
-        {error && (
-          <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-center">
-            <p className="text-red-800 font-medium">⚠️ {error}</p>
-          </div>
-        )}
-        
         {/* Schedule Manager Dialog */}
         <ScheduleManager 
           onScheduleExecute={handleScheduleExecute}
@@ -1143,10 +1136,11 @@ const Dashboard = () => {
         {/* Relay Control and Activity Cards - Side by side */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8" style={{ gridAutoRows: '1fr' }}>
           <div className="h-full min-h-0">
-            <RelayControlCard 
-              deviceMAC={selectedDeviceMAC} 
+            <RelayControlCard
+              deviceMAC={selectedDeviceMAC}
               deviceName={selectedDeviceName}
               autoDosingEnabled={autoDosingEnabled}
+              autoDosingInfo={autoDosingInfo}
               onAutoDosingChange={async (newValue) => {
                 setAutoDosingEnabled(newValue);
                 if (selectedDeviceName) {

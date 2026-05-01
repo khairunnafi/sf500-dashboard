@@ -834,6 +834,40 @@ export function saveDeviceMixingPump(deviceName: string, mixing_pump: boolean): 
 }
 
 /**
+ * Get device smart_dosing from device_management table
+ */
+export async function getDeviceSmartDosing(deviceName: string): Promise<{ success: boolean; smart_dosing?: boolean; error?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('smart_dosing')
+      .eq('device', deviceName)
+      .maybeSingle()
+
+    if (error) {
+      console.error('❌ Error fetching device smart_dosing:', error)
+      return { success: false, error: error.message }
+    }
+
+    if (data) {
+      return { success: true, smart_dosing: data.smart_dosing ?? false }
+    }
+
+    return { success: true, smart_dosing: false }
+  } catch (err: any) {
+    console.error('❌ getDeviceSmartDosing exception:', err)
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
+  }
+}
+
+/**
+ * Save device smart_dosing to device_management table
+ */
+export function saveDeviceSmartDosing(deviceName: string, smart_dosing: boolean): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { smart_dosing }, 'device smart_dosing')
+}
+
+/**
  * Fetch Water Level sensor configuration (tank max) from sensor_config table
  */
 export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; tankCapacityLitres?: number; error?: string }> {

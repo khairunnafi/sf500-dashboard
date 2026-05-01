@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Power, Sliders, Activity, Droplets, Play, Pause, Square } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/lib/supabase';
-import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, disableSchedulesByRelay, supabase } from '@/lib/supabase';
+import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, getDeviceSmartDosing, saveDeviceSmartDosing, disableSchedulesByRelay, supabase } from '@/lib/supabase';
 import mqtt from 'mqtt';
 
 interface RelayState {
@@ -27,14 +27,19 @@ interface RelayControlCardProps {
   deviceName: string | null;
   autoDosingEnabled?: boolean;
   onAutoDosingChange?: (enabled: boolean) => void;
+  autoDosingInfo?: {
+    state: string;
+    samples: number;
+    avg: number;
+    doses_today: number;
+    last_dose?: string;
+  } | null;
 }
 
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 
-// Derive 6 alphanumeric characters from device name (last 6 chars)
-
-const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange }) => {
+const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo }) => {
   const [mqttClient, setMqttClient] = useState<any>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [relayState, setRelayState] = useState<RelayState>({
@@ -64,7 +69,27 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [dosingTime, setDosingTime] = useState<number>(30); // Default to 30s
   const [isLoadingDosingTime, setIsLoadingDosingTime] = useState(false);
   const [isMixingPumpEnabled, setIsMixingPumpEnabled] = useState(false);
-  
+  const [isSmartDosingEnabled, setIsSmartDosingEnabled] = useState(false);
+
+  // Per-relay end timestamps for auto-dosing timer display
+  const [r1EndMs, setR1EndMs] = useState<number | null>(null);
+  const [r2EndMs, setR2EndMs] = useState<number | null>(null);
+  const [, setAutoTick] = useState(0);
+
+  // 1-second tick while either auto relay is active; self-clears once both timestamps expire
+  useEffect(() => {
+    if (!r1EndMs && !r2EndMs) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      if ((!r1EndMs || r1EndMs - now <= 500) && (!r2EndMs || r2EndMs - now <= 500)) {
+        clearInterval(id);
+        return;
+      }
+      setAutoTick(t => t + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [r1EndMs, r2EndMs]);
+
   // Refs to track timer state for MQTT message handler
   const timerStateRef = useRef({ isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer });
   // Ref to track if timer was manually stopped (prevents "Timer Complete" notification)
@@ -142,11 +167,12 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     handleScheduleDisabling();
   }, [deviceName, isAutoDosingEnabled, isMixingPumpEnabled]);
 
-  // Load dosing_time and mixing_pump when device changes
+  // Load dosing_time, mixing_pump, and smart_dosing when device changes
   useEffect(() => {
     if (deviceName) {
       loadDosingTime();
       loadMixingPump();
+      loadSmartDosing();
     }
   }, [deviceName]);
 
@@ -174,6 +200,18 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       }
     } catch (error) {
       console.error('Error loading mixing pump:', error);
+    }
+  };
+
+  const loadSmartDosing = async () => {
+    if (!deviceName) return;
+    try {
+      const result = await getDeviceSmartDosing(deviceName);
+      if (result.success && result.smart_dosing !== undefined) {
+        setIsSmartDosingEnabled(result.smart_dosing);
+      }
+    } catch (error) {
+      console.error('Error loading smart dosing:', error);
     }
   };
 
@@ -260,6 +298,16 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
               console.error('❌ Failed to parse expected end time:', e);
             }
           }
+
+          if (data.et1) {
+            const ms = new Date(data.et1).getTime();
+            setR1EndMs(prev => prev === ms ? prev : ms);
+          } else if (data.r1 === 0) setR1EndMs(null);
+
+          if (data.et2) {
+            const ms = new Date(data.et2).getTime();
+            setR2EndMs(prev => prev === ms ? prev : ms);
+          } else if (data.r2 === 0) setR2EndMs(null);
           
           // Parse relay status from JSON format: {"r1": 0, "r3": 1, ...}
           // Only relays 1 and 2 are used now
@@ -1190,17 +1238,32 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     const newValue = !isAutoDosingEnabled;
     setIsAutoDosingEnabled(newValue);
     
-    // If auto-dosing is turned off, automatically turn off mixing pump
-    if (!newValue && isMixingPumpEnabled) {
-      setIsMixingPumpEnabled(false);
-      if (deviceName) {
-        await saveDeviceMixingPump(deviceName, false);
+    // If auto-dosing is turned off, also turn off mixing pump and smart dosing
+    if (!newValue) {
+      if (isMixingPumpEnabled) {
+        setIsMixingPumpEnabled(false);
+        if (deviceName) await saveDeviceMixingPump(deviceName, false);
+      }
+      if (isSmartDosingEnabled) {
+        setIsSmartDosingEnabled(false);
+        if (deviceName) await saveDeviceSmartDosing(deviceName, false);
       }
     }
     
     // Handle schedule disabling - disable Relay 1 schedules when auto-dosing is enabled
     if (deviceName && newValue) {
       await disableSchedulesByRelay(deviceName, 'relay01');
+
+      // Restore last explicit mixing pump preference set by the user
+      const pref = localStorage.getItem(`${STORAGE_KEYS.MIXING_PUMP_PREF_PREFIX}${deviceName}`);
+      if (pref !== null) {
+        const prefValue = JSON.parse(pref) as boolean;
+        setIsMixingPumpEnabled(prefValue);
+        await saveDeviceMixingPump(deviceName, prefValue);
+        if (prefValue) {
+          await disableSchedulesByRelay(deviceName, 'relay02');
+        }
+      }
     }
     
     // Call parent callback to save to database
@@ -1223,15 +1286,14 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     { num: 2, name: relayNames['2'] || 'Relay 2', output: relayState.relay2_output },
   ];
 
+  const noRelayAvailable = isAutoDosingEnabled && isMixingPumpEnabled;
+
   const handleDialogOpenChange = async (open: boolean) => {
     setIsDialogOpen(open);
     if (open) {
-      // Reset edit names to current names when opening
       setEditRelayNames(relayNames);
-      // Load dosing time and mixing pump when opening dialog
       if (deviceName) {
-        await loadDosingTime();
-        await loadMixingPump();
+        await Promise.all([loadDosingTime(), loadMixingPump(), loadSmartDosing()]);
       }
     }
   };
@@ -1251,6 +1313,10 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         const mixingPumpResult = await saveDeviceMixingPump(deviceName, isMixingPumpEnabled);
         if (mixingPumpResult.success) {
           logActivity({ device: deviceName, category: 'config', action: `Mixing pump ${isMixingPumpEnabled ? 'enabled' : 'disabled'}`, detail: { mixing_pump: isMixingPumpEnabled } });
+        }
+        const smartDosingResult = await saveDeviceSmartDosing(deviceName, isSmartDosingEnabled);
+        if (smartDosingResult.success) {
+          logActivity({ device: deviceName, category: 'config', action: `Smart dosing ${isSmartDosingEnabled ? 'enabled' : 'disabled'}`, detail: { smart_dosing: isSmartDosingEnabled } });
         }
       } catch (error) {
         console.error('Error saving settings:', error);
@@ -1282,27 +1348,66 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   <Sliders className="h-6 w-6 text-primary" />
             </div>
               </DialogTrigger>
-            <div>
-                <CardTitle className="text-xl font-bold text-foreground">
+            <CardTitle className="text-xl font-bold text-foreground">
                 Manual Control
-              </CardTitle>
-            </div>
+            </CardTitle>
           </div>
-            {isFertigating && countdown !== null && (() => {
-              const minutes = Math.floor(countdown / 60000);
-              const seconds = Math.floor((countdown % 60000) / 1000);
-              // Only turn red when 0 minutes and <= 10 seconds
-              const isLowTime = minutes === 0 && seconds <= 10;
-              return (
-                <div className={`text-2xl font-bold tabular-nums ${isLowTime ? 'text-destructive' : 'text-primary'}`}>
-                  {minutes}:{seconds.toString().padStart(2, '0')}
-                </div>
-              );
+            {(() => {
+              const autoActiveStates = ['pre_mix', 'dosing', 'post_mix'];
+              const isAutoActive = autoDosingInfo && autoActiveStates.includes(autoDosingInfo.state);
+
+              const msRemaining = (endMs: number | null) => {
+                if (!endMs) return null;
+                const r = endMs - Date.now();
+                return r > 500 ? r : null;
+              };
+              const fmt = (ms: number) => {
+                const m = Math.floor(ms / 60000);
+                const s = Math.floor((ms % 60000) / 1000);
+                return `${m}:${s.toString().padStart(2, '0')}`;
+              };
+
+              if (isAutoActive) {
+                const r1ms = msRemaining(r1EndMs);
+                const r2ms = msRemaining(r2EndMs);
+                const showMix = r1ms === null && r2ms !== null;
+                const timeMs = r1ms ?? r2ms;
+                return (
+                  <div className="text-right leading-none">
+                    <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-0.5">Auto</div>
+                    <div className="text-2xl font-bold tabular-nums text-primary flex items-baseline justify-end gap-1">
+                      {showMix && <span className="text-xs font-semibold text-muted-foreground">Mix</span>}
+                      {timeMs ? fmt(timeMs) : '—'}
+                    </div>
+                  </div>
+                );
+              }
+
+              // Manual timer — unchanged behaviour
+              if (isFertigating && countdown !== null) {
+                const minutes = Math.floor(countdown / 60000);
+                const seconds = Math.floor((countdown % 60000) / 1000);
+                const isLowTime = minutes === 0 && seconds <= 10;
+                return (
+                  <div className={`text-2xl font-bold tabular-nums ${isLowTime ? 'text-destructive' : 'text-primary'}`}>
+                    {minutes}:{seconds.toString().padStart(2, '0')}
+                  </div>
+                );
+              }
+
+              return null;
             })()}
         </div>
       </CardHeader>
 
       <CardContent className="relative z-10 flex-1">
+        {/* Auto-dosing settling badge — shown during cooldown / stabilising */}
+        {autoDosingInfo && ['cooldown', 'stabilising'].includes(autoDosingInfo.state) && (
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-medium mb-4">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse flex-shrink-0" />
+            {autoDosingInfo.state === 'cooldown' ? 'Auto-Dosing · Cooldown' : 'Auto-Dosing · Settling'}
+          </div>
+        )}
         <div className="space-y-6">
         {/* Timer-based Control Section */}
         <div className="p-5 rounded-xl border border-gray-300 bg-muted/30">
@@ -1391,7 +1496,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             // Check if selected relay is ON manually (no timer active)
             // Use isManuallyOn flag which is maintained by the monitoring useEffect
             const showControls = isFertigating || isManuallyOn;
-            
+
             if (showControls) {
               return (
                 <div className="flex gap-3">
@@ -1425,18 +1530,24 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 </div>
               );
             }
+
             return (
-              <Button
-                onClick={handleStart}
-                disabled={false}
-                className="w-full py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-primary text-primary-foreground hover:opacity-90 active:opacity-90"
-                style={{
-                  borderColor: '#4B5563'
-                }}
-              >
-                <Play className="h-5 w-5 mr-2" />
-                Start
-              </Button>
+              <div className={noRelayAvailable ? 'relative group/start' : undefined}>
+                {noRelayAvailable && (
+                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1.5 bg-popover border border-border text-xs text-foreground rounded-md shadow-lg whitespace-nowrap pointer-events-none opacity-0 group-hover/start:opacity-100 transition-opacity z-10">
+                    Managed by Auto-dosing
+                  </div>
+                )}
+                <Button
+                  onClick={handleStart}
+                  disabled={noRelayAvailable}
+                  className="w-full py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-primary text-primary-foreground hover:opacity-90 active:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{ borderColor: '#4B5563' }}
+                >
+                  <Play className="h-5 w-5 mr-2" />
+                  Start
+                </Button>
+              </div>
             );
           })()}
           </div>
@@ -1517,75 +1628,114 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           <div className="space-y-3 pt-4">
             <h3 className="text-sm font-semibold text-foreground">Auto-Dosing Configuration</h3>
             <div className="grid grid-cols-2 gap-3">
-            <div className="p-4 rounded-lg border border-border bg-muted/30">
-              <Label htmlFor="dosing-time" className="text-sm font-medium text-foreground mb-1.5 block">
-                Dosing time (s)
-              </Label>
-              <Select
-                value={dosingTime.toString()}
-                onValueChange={(value) => setDosingTime(parseInt(value, 10))}
-                disabled={isLoadingDosingTime}
-              >
-                <SelectTrigger className="bg-card border-border">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="15">15s</SelectItem>
-                  <SelectItem value="30">30s</SelectItem>
-                  <SelectItem value="60">60s</SelectItem>
-                  <SelectItem value="90">90s</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="p-4 rounded-lg border border-border bg-muted/30 flex items-center justify-between gap-2">
-              <Label htmlFor="mixing-pump" className="text-sm font-medium text-foreground">
-                Mixing Pump
-              </Label>
-              <button
-                type="button"
-                onClick={async () => {
-                  // If trying to enable mixing pump, auto-dosing must be enabled first
-                  if (!isMixingPumpEnabled && !isAutoDosingEnabled) {
-                    toast({
-                      title: "Auto-Dosing Required",
-                      description: "Please enable Auto-Dosing first before enabling Mixing Pump",
-                      variant: "destructive"
-                    });
-                    return;
-                  }
-                  
-                  const newValue = !isMixingPumpEnabled;
-                  setIsMixingPumpEnabled(newValue);
-                  
-                  // Handle schedule disabling - disable Relay 3 schedules when mixing pump is enabled
-                  if (deviceName && newValue) {
-                    await disableSchedulesByRelay(deviceName, 'relay02');
-                  }
-                  
-                  // Save to database
-                  if (deviceName) {
-                    await saveDeviceMixingPump(deviceName, newValue);
-                  }
-                }}
-                disabled={!isAutoDosingEnabled}
-                className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
-                  !isAutoDosingEnabled
-                    ? 'bg-slate-200 cursor-not-allowed opacity-50'
-                    : isMixingPumpEnabled
-                    ? 'bg-primary focus-visible:ring-primary/50'
-                    : 'bg-slate-300 focus-visible:ring-slate-400'
-                }`}
-                aria-pressed={isMixingPumpEnabled}
-                aria-label="Toggle mixing pump"
-                aria-disabled={!isAutoDosingEnabled}
-              >
-                <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-300 ${
-                    isMixingPumpEnabled ? 'translate-x-7' : 'translate-x-2'
-                  }`}
-                />
-              </button>
-            </div>
+
+              {/* LEFT: Dosing time — stretches to match combined right-column height */}
+              <div className="p-4 rounded-lg border border-border bg-muted/30 flex flex-col gap-2.5">
+                <Label htmlFor="dosing-time" className="text-sm font-medium text-foreground">
+                  Dosing time (s)
+                </Label>
+                <Select
+                  value={dosingTime.toString()}
+                  onValueChange={(value) => setDosingTime(parseInt(value, 10))}
+                  disabled={isLoadingDosingTime}
+                >
+                  <SelectTrigger className="bg-card border-border">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="15">15s</SelectItem>
+                    <SelectItem value="30">30s</SelectItem>
+                    <SelectItem value="60">60s</SelectItem>
+                    <SelectItem value="90">90s</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* RIGHT: Mixing Pump + Smart Dosing stacked */}
+              <div className="flex flex-col gap-[6px]">
+
+                {/* Mixing Pump */}
+                <div className={`relative flex-1 ${!isAutoDosingEnabled ? 'group/mixing' : ''}`}>
+                  {!isAutoDosingEnabled && (
+                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1.5 bg-popover border border-border text-xs text-foreground rounded-md shadow-lg whitespace-nowrap pointer-events-none opacity-0 group-hover/mixing:opacity-100 transition-opacity z-10">
+                      Require auto-dosing enabled
+                    </div>
+                  )}
+                  <div className={`p-4 rounded-lg border border-border bg-muted/30 flex items-center justify-between gap-2 h-full ${!isAutoDosingEnabled ? 'opacity-40 cursor-not-allowed' : ''}`}>
+                    <Label className={`text-sm font-medium ${!isAutoDosingEnabled ? 'text-muted-foreground' : 'text-foreground'}`}>
+                      Mixing Pump
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!isAutoDosingEnabled) return;
+                        const newValue = !isMixingPumpEnabled;
+                        setIsMixingPumpEnabled(newValue);
+                        if (deviceName) {
+                          localStorage.setItem(
+                            `${STORAGE_KEYS.MIXING_PUMP_PREF_PREFIX}${deviceName}`,
+                            JSON.stringify(newValue)
+                          );
+                        }
+                        if (deviceName && newValue) {
+                          await disableSchedulesByRelay(deviceName, 'relay02');
+                        }
+                        if (deviceName) {
+                          await saveDeviceMixingPump(deviceName, newValue);
+                        }
+                      }}
+                      disabled={!isAutoDosingEnabled}
+                      className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
+                        !isAutoDosingEnabled
+                          ? 'bg-slate-200 cursor-not-allowed opacity-50'
+                          : isMixingPumpEnabled
+                          ? 'bg-primary focus-visible:ring-primary/50'
+                          : 'bg-slate-300 focus-visible:ring-slate-400'
+                      }`}
+                      aria-pressed={isMixingPumpEnabled}
+                      aria-label="Toggle mixing pump"
+                      aria-disabled={!isAutoDosingEnabled}
+                    >
+                      <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-300 ${isMixingPumpEnabled ? 'translate-x-7' : 'translate-x-2'}`} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Smart Dosing — grayed when auto-dosing is off, tooltip on hover */}
+                <div className={`relative flex-1 ${!isAutoDosingEnabled ? 'group/smart' : ''}`}>
+                  {!isAutoDosingEnabled && (
+                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1.5 bg-popover border border-border text-xs text-foreground rounded-md shadow-lg whitespace-nowrap pointer-events-none opacity-0 group-hover/smart:opacity-100 transition-opacity z-10">
+                      Require auto-dosing enabled
+                    </div>
+                  )}
+                  <div className={`p-4 rounded-lg border border-border bg-muted/30 flex items-center justify-between gap-2 h-full ${!isAutoDosingEnabled ? 'opacity-40 cursor-not-allowed' : ''}`}>
+                    <Label className={`text-sm font-medium ${!isAutoDosingEnabled ? 'text-muted-foreground' : 'text-foreground'}`}>
+                      Smart Dosing
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isAutoDosingEnabled) return;
+                        setIsSmartDosingEnabled(!isSmartDosingEnabled);
+                      }}
+                      disabled={!isAutoDosingEnabled}
+                      className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
+                        !isAutoDosingEnabled
+                          ? 'bg-slate-200 cursor-not-allowed opacity-50'
+                          : isSmartDosingEnabled
+                          ? 'bg-primary focus-visible:ring-primary/50'
+                          : 'bg-slate-300 focus-visible:ring-slate-400'
+                      }`}
+                      aria-pressed={isSmartDosingEnabled}
+                      aria-label="Toggle smart dosing"
+                      aria-disabled={!isAutoDosingEnabled}
+                    >
+                      <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-300 ${isSmartDosingEnabled ? 'translate-x-7' : 'translate-x-2'}`} />
+                    </button>
+                  </div>
+                </div>
+
+              </div>
             </div>
           </div>
 

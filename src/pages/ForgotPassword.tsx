@@ -18,9 +18,11 @@ const ForgotPassword: React.FC = () => {
     setIsLoading(true);
 
     try {
-      // Build redirect URL with base path for production
+      // Use root URL so the PASSWORD_RECOVERY handler in App.tsx can redirect to /reset-password.
+      // Pointing directly at /reset-password requires it to be in the Supabase allowlist;
+      // the root URL is always allowed as the site URL.
       const basePath = import.meta.env.PROD ? '/sf500' : '';
-      const redirectTo = `${window.location.origin}${basePath}/reset-password`;
+      const redirectTo = `${window.location.origin}${basePath ? basePath + '/' : '/'}`;
       
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo,

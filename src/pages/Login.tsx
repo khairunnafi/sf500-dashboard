@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
+import { CheckCircle2 } from 'lucide-react';
 
 const Login: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -12,6 +14,8 @@ const Login: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
+  const [searchParams] = useSearchParams();
+  const isVerified = searchParams.get(STORAGE_KEYS.VERIFIED_PARAM) === 'true';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,6 +81,12 @@ const Login: React.FC = () => {
 
           {/* Login Form */}
           <div className="px-8 py-8">
+            {isVerified && (
+              <div className="mb-6 rounded-lg bg-green-50 border border-green-200 p-3 flex items-center gap-3">
+                <CheckCircle2 className="h-5 w-5 text-green-600 flex-shrink-0" />
+                <p className="text-sm text-green-800 font-medium">Email verified! Please sign in to continue.</p>
+              </div>
+            )}
             <h2 className="text-2xl font-bold text-slate-900 mb-6">Login</h2>
             
             <form onSubmit={handleLogin} className="space-y-5">

@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Mail, Loader2 } from 'lucide-react';
 
 const Signup: React.FC = () => {
   const [name, setName] = useState('');
@@ -13,26 +13,51 @@ const Signup: React.FC = () => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  // Email confirmation state
+  const [emailSent, setEmailSent] = useState(false);
+  const [submittedEmail, setSubmittedEmail] = useState('');
+  const [isResending, setIsResending] = useState(false);
+
   const navigate = useNavigate();
   const { toast } = useToast();
+
+  const verifyRedirectTo = `${window.location.origin}${import.meta.env.PROD ? '/sf500' : ''}/login?verified=true`;
+
+  const handleResend = async () => {
+    setIsResending(true);
+    try {
+      const redirectTo = verifyRedirectTo;
+      await supabase.auth.resend({
+        type: 'signup',
+        email: submittedEmail,
+        options: { emailRedirectTo: redirectTo },
+      });
+      toast({ title: 'Email resent', description: 'Check your inbox again.' });
+    } catch {
+      toast({ title: 'Failed to resend email', variant: 'destructive' });
+    } finally {
+      setIsResending(false);
+    }
+  };
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (password !== confirmPassword) {
       toast({
-        title: "Password Mismatch",
-        description: "Passwords do not match",
-        variant: "destructive"
+        title: 'Password Mismatch',
+        description: 'Passwords do not match',
+        variant: 'destructive',
       });
       return;
     }
 
     if (password.length < 8) {
       toast({
-        title: "Weak Password",
-        description: "Password must be at least 8 characters",
-        variant: "destructive"
+        title: 'Weak Password',
+        description: 'Password must be at least 8 characters',
+        variant: 'destructive',
       });
       return;
     }
@@ -40,179 +65,131 @@ const Signup: React.FC = () => {
     setIsLoading(true);
 
     try {
-      // Build redirect URL with base path for production
-      const basePath = import.meta.env.PROD ? '/sf500' : '';
-      const redirectTo = `${window.location.origin}${basePath}/login`;
-      
+      const redirectTo = verifyRedirectTo;
+
+      const capitalizedName = name.trim().replace(/\b\w/g, c => c.toUpperCase());
+
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
           emailRedirectTo: redirectTo,
-          data: {
-            full_name: name,
-            role: 'user' // Default role is user
-          }
-        }
+          data: { full_name: capitalizedName },
+        },
       });
 
       if (error) {
         toast({
-          title: "Registration Failed",
+          title: 'Registration Failed',
           description: error.message,
-          variant: "destructive"
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      // Supabase silently "succeeds" for existing emails when confirmation is on,
+      // but returns an empty identities array instead of an error.
+      if (data.user?.identities?.length === 0) {
+        toast({
+          title: 'Email already registered',
+          description: 'An account with this email already exists. Try logging in instead.',
+          variant: 'destructive',
         });
         return;
       }
 
       const userId = data.user?.id;
+
       if (userId) {
-        // Build profile data with only fields that exist in the database
-        // Note: created_at and updated_at may be auto-generated, so we'll try without them first
-        const profileData: any = {
+        const { error: profileError } = await supabase.from('user_profiles').insert([{
           user_id: userId,
-          name,
-          role: 'user'
-        };
-
-        // Only include email if the column exists (it might not in all schemas)
-        // Try with email first, will retry without if it fails
-        if (email) {
-          profileData.email = email;
-        }
-
-        // Try to insert profile - use insert first, if conflict then update
-        let { error: profileError } = await supabase
-          .from('user_profiles')
-          .insert([profileData]);
-
-        // If insert fails due to conflict (user already exists), try update instead
-        if (profileError) {
-          const isConflictError = profileError.code === '23505' || // PostgreSQL unique violation
-            profileError.code === 'PGRST116' || // PostgREST conflict
-            profileError.message?.includes('duplicate') ||
-            profileError.message?.includes('already exists') ||
-            profileError.message?.includes('unique constraint') ||
-            profileError.message?.includes('conflict');
-
-          if (isConflictError) {
-            // User profile already exists, try to update it
-            const updateData: any = {
-              name,
-              role: 'user'
-            };
-            if (email) {
-              updateData.email = email;
-            }
-            
-            const { error: updateError } = await supabase
-              .from('user_profiles')
-              .update(updateData)
-              .eq('user_id', userId);
-
-            if (updateError) {
-              console.error('Profile update error:', updateError);
-              // If update also fails, it might be a column issue
-              const isColumnError = updateError.code === 'PGRST204' ||
-                updateError.message?.includes("Could not find the") ||
-                updateError.message?.includes("column") ||
-                updateError.message?.includes("does not exist");
-
-              if (isColumnError) {
-                // Retry update without potentially missing columns
-                const { error: retryError } = await supabase
-                  .from('user_profiles')
-                  .update({
-                    name,
-                    role: 'user'
-                  })
-                  .eq('user_id', userId);
-
-                if (retryError) {
-                  console.error('Profile creation error (retry failed):', retryError);
-                  toast({
-                    title: "Profile Setup Failed",
-                    description: "We created your account, but couldn't save your profile details.",
-                    variant: "destructive"
-                  });
-                  return;
-                }
-              } else {
-                console.error('Profile update error:', updateError);
-                toast({
-                  title: "Profile Setup Failed",
-                  description: "We created your account, but couldn't save your profile details.",
-                  variant: "destructive"
-                });
-                return;
-              }
-            }
-          }
-        } else {
-          // Check if it's a column error
-          const isColumnError = profileError.code === 'PGRST204' ||
-            profileError.message?.includes("Could not find the") ||
-            profileError.message?.includes("column") ||
-            profileError.message?.includes("does not exist");
-
-          if (isColumnError) {
-            // Remove potentially missing columns and retry
-            const retryData: any = {
-              user_id: userId,
-              name,
-              role: 'user'
-            };
-
-            const { error: retryError } = await supabase
-              .from('user_profiles')
-              .insert([retryData]);
-
-            if (retryError) {
-              console.error('Profile creation error (retry failed):', retryError);
-              toast({
-                title: "Profile Setup Failed",
-                description: "We created your account, but couldn't save your profile details.",
-                variant: "destructive"
-              });
-              return;
-            }
-          } else {
-            console.error('Profile creation error:', profileError);
-            toast({
-              title: "Profile Setup Failed",
-              description: "We created your account, but couldn't save your profile details.",
-              variant: "destructive"
-            });
-            return;
-          }
-        }
+          name: capitalizedName,
+          email,
+          role: 'user',
+        }]);
+        if (profileError) console.error('Profile insert failed:', profileError);
       }
 
+      // Email confirmation is required — session will be null
+      if (!data.session) {
+        setSubmittedEmail(email);
+        setEmailSent(true);
+        return;
+      }
+
+      // Email confirmation is OFF — session exists, proceed directly
       toast({
-        title: "Account Created! 🎉",
+        title: 'Account Created!',
         description: "Welcome! Let's set up your first device.",
       });
-      // Navigate to device registration after successful signup
-      setTimeout(() => {
-        navigate('/device-registration');
-      }, 1500);
-    } catch (error) {
+      setTimeout(() => navigate('/device-registration'), 1500);
+    } catch {
       toast({
-        title: "Error",
-        description: "An unexpected error occurred",
-        variant: "destructive"
+        title: 'Error',
+        description: 'An unexpected error occurred',
+        variant: 'destructive',
       });
     } finally {
       setIsLoading(false);
     }
   };
 
+  // ── Check your inbox screen ───────────────────────────────────────────────
+  if (emailSent) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 p-4">
+        <div className="w-full max-w-md">
+          <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
+            {/* Header */}
+            <div className="bg-slate-900 text-white px-8 py-6">
+              <img src="/sf500/redtone-logo.png" alt="REDtone" className="h-8 w-auto" />
+            </div>
+
+            {/* Body */}
+            <div className="px-8 py-10 text-center">
+              <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-5">
+                <Mail className="h-8 w-8 text-green-600" />
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900 mb-2">Check your inbox</h2>
+              <p className="text-slate-500 text-sm mb-1">We sent a confirmation link to</p>
+              <p className="text-slate-900 font-semibold text-base mb-4">{submittedEmail}</p>
+              <p className="text-slate-400 text-xs mb-8">
+                Click the link in the email to activate your account, then come back here and log in.
+              </p>
+
+              <div className="space-y-3">
+                <Button
+                  onClick={handleResend}
+                  disabled={isResending}
+                  variant="outline"
+                  className="w-full border-slate-300 text-slate-700"
+                >
+                  {isResending ? (
+                    <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Sending...</>
+                  ) : (
+                    'Resend email'
+                  )}
+                </Button>
+                <Button
+                  onClick={() => navigate('/login')}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 rounded-lg font-semibold"
+                >
+                  Go to login
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Signup form ───────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 p-4">
       <div className="w-full max-w-md">
-        {/* Card Container */}
         <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
-          {/* Header Section */}
+          {/* Header */}
           <div className="bg-slate-900 text-white px-8 py-6 relative flex items-center">
             <button
               onClick={() => navigate('/login')}
@@ -220,19 +197,14 @@ const Signup: React.FC = () => {
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
-            <img 
-              src="/sf500/redtone-logo.png" 
-              alt="REDtone" 
-              className="h-8 w-auto"
-            />
+            <img src="/sf500/redtone-logo.png" alt="REDtone" className="h-8 w-auto" />
           </div>
 
-          {/* Signup Form */}
+          {/* Form */}
           <div className="px-8 py-8">
             <h2 className="text-2xl font-bold text-slate-900 mb-6">Sign up</h2>
 
             <form onSubmit={handleSignup} className="space-y-5">
-              {/* Name */}
               <div>
                 <Label htmlFor="name" className="text-slate-600 text-sm font-medium mb-2 block">
                   Name
@@ -247,7 +219,6 @@ const Signup: React.FC = () => {
                 />
               </div>
 
-              {/* Email */}
               <div>
                 <Label htmlFor="email" className="text-slate-600 text-sm font-medium mb-2 block">
                   Email
@@ -262,7 +233,6 @@ const Signup: React.FC = () => {
                 />
               </div>
 
-              {/* Password */}
               <div>
                 <Label htmlFor="password" className="text-slate-600 text-sm font-medium mb-2 block">
                   Password
@@ -278,7 +248,6 @@ const Signup: React.FC = () => {
                 />
               </div>
 
-              {/* Confirm Password */}
               <div>
                 <Label htmlFor="confirmPassword" className="text-slate-600 text-sm font-medium mb-2 block">
                   Confirm Password
@@ -294,7 +263,6 @@ const Signup: React.FC = () => {
                 />
               </div>
 
-              {/* Submit Button */}
               <Button
                 type="submit"
                 disabled={isLoading}

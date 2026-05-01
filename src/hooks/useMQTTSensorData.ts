@@ -145,7 +145,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: 'dashboard_' + Math.random().toString(16).slice(2, 8),
       clean: true,
-      reconnectPeriod: 1000,
+      reconnectPeriod: 4000,
     });
     clientRef.current = client;
 
@@ -154,10 +154,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
       setError(null);
       
       client.subscribe(topic, (err) => {
-        if (err) {
-          console.error('Subscribe error:', err);
-          setError(`Subscribe error: ${err.message}`);
-        }
+        if (err) console.error('Subscribe error:', err);
       });
     });
 
@@ -258,7 +255,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
 
     client.on('error', (err) => {
       console.error('MQTT error:', err);
-      setError(err.message);
       setIsConnected(false);
     });
     
@@ -291,7 +287,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   return {
     dataHistory,
     isConnected,
-    error,
     lastMessageTimestamp,
     wifiInfo,
     autoDosingInfo,
