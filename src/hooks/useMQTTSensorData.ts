@@ -91,6 +91,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     state: string; samples: number; avg: number; doses_today: number; last_dose?: string;
   } | null>(null);
   const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean } | null>(null);
+  const [fwVersion, setFwVersion] = useState<string | null>(null);
   const counterRef = useRef(1);
   const clientRef = useRef<MqttClient | null>(null);
   const forgettingRef = useRef(false);
@@ -105,6 +106,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     setWifiInfo(null);
     setAutoDosingInfo(null);
     setSensorStatus(null);
+    setFwVersion(null);
     forgettingRef.current = false;
 
     if (!deviceMAC || !deviceName) {
@@ -219,6 +221,10 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
               wl: Boolean(jsonData.sensors.wl),
             });
           }
+
+          if (jsonData.fw) {
+            setFwVersion(String(jsonData.fw));
+          }
         }
 
         if (updated) {
@@ -291,6 +297,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     wifiInfo,
     autoDosingInfo,
     sensorStatus,
+    fwVersion,
     clearWifiInfo,
   };
 }

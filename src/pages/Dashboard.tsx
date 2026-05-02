@@ -73,7 +73,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, fwVersion, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -1173,7 +1173,7 @@ const Dashboard = () => {
                     Powered by REDtone IOT
                   </p>
                   <p className="text-sm font-medium text-gray-500">
-                    © 2025 All Rights Reserved
+                    © 2025 All Rights Reserved{fwVersion ? ` · v${fwVersion}` : ''}
                   </p>
                   <div className="flex items-center gap-2 mt-2">
                     <div className="w-2 h-2 bg-primary rounded-full"></div>
