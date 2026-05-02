@@ -120,7 +120,13 @@ const App = () => {
       }
     });
 
-    return () => subscription.unsubscribe();
+    const handleDeviceRegistered = () => { checkUserDevice(); };
+    window.addEventListener('device-registered', handleDeviceRegistered);
+
+    return () => {
+      subscription.unsubscribe();
+      window.removeEventListener('device-registered', handleDeviceRegistered);
+    };
   }, []);
 
   const checkUserDevice = async () => {

@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { QrCode, Radio, FileEdit, ChevronRight, Loader2, Camera, X, Wifi, CheckCircle2, XCircle, AlertCircle, MailWarning } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { supabase } from '@/lib/supabase';
+import { queryClient } from '@/App';
 
 const DeviceRegistration: React.FC = () => {
   const navigate = useNavigate();
@@ -198,6 +199,10 @@ const DeviceRegistration: React.FC = () => {
       } catch (profileLinkError) {
         console.error('❌ Unexpected error linking device to profile:', profileLinkError);
       }
+
+      queryClient.invalidateQueries({ queryKey: ['currentUserProfile'] });
+      window.dispatchEvent(new Event('device-registered'));
+      window.dispatchEvent(new Event('device-selected'));
 
       toast({
         title: 'Device Selected',
