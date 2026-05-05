@@ -16,8 +16,7 @@ import AlarmsCard from '@/components/alarms-card';
 import { useAlarms } from '@/hooks/use-alarms';
 
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Download, Bell, BellOff, Settings, Smartphone, Calendar, Plus, Trash2 } from 'lucide-react';
+import { Download, Bell, BellOff, Settings, Smartphone, Calendar, Plus, Trash2, Circle } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/hooks/use-toast';
 import { useNavigate } from 'react-router-dom';
@@ -30,6 +29,17 @@ import mqtt from 'mqtt';
 
 // Persists across navigation so the skeleton only shows on true first load per session
 let dashboardHasBeenShown = false;
+
+function timeAgo(isoString: string): string {
+  const diff = Date.now() - new Date(isoString).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs} hour${hrs === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days} days ago`;
+}
 
 const Dashboard = () => {
   const [tankHeightMm, setTankHeightMm] = useState(200);
@@ -73,7 +83,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, fwVersion, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -115,7 +125,7 @@ const Dashboard = () => {
     if (allowedDevices && allowedDevices.length > 0) {
       const { data, error: devicesError } = await supabase
         .from('device_management')
-        .select('id, device, mac, status')
+        .select('id, device, mac, status, site_name, updated_at')
         .in('device', allowedDevices);
       
       if (devicesError) {
@@ -373,15 +383,23 @@ const Dashboard = () => {
     return () => clearInterval(interval);
   }, [selectedDeviceMAC, lastMessageTimestamp]);
 
-  // Update last update time when new data arrives
+  // Seed lastUpdate immediately from device_management.updated_at when the selected device changes.
+  // This is the same source the device card uses, so banner and card always agree for offline devices.
+  // When the device comes online and real MQTT messages arrive, lastMessageTimestamp will be set
+  // and we update lastUpdate to the live arrival time.
   useEffect(() => {
-    if (dataHistory.length > 0) {
-      const newUpdateTime = new Date(dataHistory[0].updated_at);
-      if (newUpdateTime.getTime() !== lastUpdate.getTime()) {
-        setLastUpdate(newUpdateTime);
-      }
+    if (!selectedDeviceMAC) return;
+    const selectedDevice = userDevices.find((d) => d.mac === selectedDeviceMAC);
+    if (selectedDevice?.updated_at) {
+      setLastUpdate(new Date(selectedDevice.updated_at));
     }
-  }, [dataHistory]);
+  }, [selectedDeviceMAC, userDevices]);
+
+  useEffect(() => {
+    if (lastMessageTimestamp !== null) {
+      setLastUpdate(new Date(lastMessageTimestamp));
+    }
+  }, [lastMessageTimestamp]);
 
   // Format timestamp to DD/MM/YYYY HH:mm:ss
   function formatTimestamp(ts: string) {
@@ -923,6 +941,7 @@ const Dashboard = () => {
             onExportClick={() => setIsExportDialogOpen(true)}
             onDeviceManagementClick={() => setIsDeviceSettingsOpen(true)}
             onActivityClick={() => navigate('/activity')}
+            logLines={logLines}
           />
 
         {/* Schedule Manager Dialog */}
@@ -1028,41 +1047,57 @@ const Dashboard = () => {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {userDevices.map((device) => (
-                      <div 
-                        key={device.id}
-                        className={`border-2 rounded-xl p-4 shadow-sm cursor-pointer transition-all ${
-                          selectedDeviceMAC === device.mac
-                            ? 'bg-muted border-primary'
-                            : 'bg-card border-border hover:border-primary'
-                        }`}
-                        onClick={() => handleDeviceSelect(device.mac, device.device)}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div className={`w-12 h-12 rounded-lg flex items-center justify-center shadow-md ${
-                              selectedDeviceMAC === device.mac ? 'bg-primary' : 'bg-muted-foreground'
-                            }`}>
-                              <Smartphone className="h-6 w-6 text-white" />
+                    {userDevices.map((device) => {
+                      const isSelected = selectedDeviceMAC === device.mac;
+                      const isOnlineDevice = device.updated_at
+                        ? Date.now() - new Date(device.updated_at).getTime() < 2 * 60 * 1000
+                        : false;
+                      const displayName = device.site_name || device.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE';
+                      const subName = device.device?.replace(/_/g, '-').toUpperCase() || '';
+                      const lastSeenText = device.updated_at ? timeAgo(device.updated_at) : null;
+
+                      return (
+                        <div
+                          key={device.id}
+                          className={`border-2 rounded-[2rem] px-5 py-4 shadow-sm cursor-pointer transition-all ${
+                            isSelected
+                              ? 'bg-muted border-primary'
+                              : 'bg-card border-border hover:border-primary'
+                          }`}
+                          onClick={() => handleDeviceSelect(device.mac, device.device)}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className={`w-12 h-12 rounded-lg flex-shrink-0 flex items-center justify-center shadow-md ${
+                                isSelected ? 'bg-primary' : 'bg-muted-foreground'
+                              }`}>
+                                <Smartphone className="h-6 w-6 text-white" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-800 truncate">
+                                  {displayName}
+                                </p>
+                                {device.site_name && (
+                                  <p className="text-xs text-slate-500 truncate mt-0.5">
+                                    {subName}
+                                  </p>
+                                )}
+                                <p className={`text-xs font-medium mt-1 flex items-center gap-1 ${
+                                  isOnlineDevice ? 'text-emerald-600' : 'text-red-500'
+                                }`}>
+                                  <Circle className={`h-2 w-2 fill-current`} />
+                                  {isOnlineDevice
+                                    ? 'Online'
+                                    : lastSeenText
+                                      ? `Offline · Last seen: ${lastSeenText}`
+                                      : 'Offline'}
+                                </p>
+                              </div>
                             </div>
-                            <div>
-                              <p className="font-semibold text-slate-800 tracking-wide">
-                                {device.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE'}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Badge className={
-                              isConnected && selectedDeviceMAC === device.mac
-                                ? 'bg-green-100 text-green-700 border-green-300'
-                                : 'bg-slate-100 text-slate-600 border-slate-300'
-                            }>
-                              {isConnected && selectedDeviceMAC === device.mac ? 'Connected' : 'Idle'}
-                            </Badge>
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="text-slate-500 hover:text-red-600"
+                              className="flex-shrink-0 text-slate-400 hover:text-red-600"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 handleRemoveDevice(device.device);
@@ -1073,8 +1108,8 @@ const Dashboard = () => {
                             </Button>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

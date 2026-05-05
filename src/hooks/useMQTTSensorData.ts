@@ -12,6 +12,7 @@ export interface SensorDataHistory {
 }
 
 const MAX_HISTORY = 50;
+const MAX_LOG_LINES = 300;
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 
@@ -92,6 +93,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   } | null>(null);
   const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean } | null>(null);
   const [fwVersion, setFwVersion] = useState<string | null>(null);
+  const [logLines, setLogLines] = useState<string[]>([]);
   const counterRef = useRef(1);
   const clientRef = useRef<MqttClient | null>(null);
   const forgettingRef = useRef(false);
@@ -107,6 +109,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     setAutoDosingInfo(null);
     setSensorStatus(null);
     setFwVersion(null);
+    setLogLines([]);
     forgettingRef.current = false;
 
     if (!deviceMAC || !deviceName) {
@@ -143,7 +146,10 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
       setError(null);
       return;
     }
-    
+
+    const suffix = deriveDeviceSuffix(deviceName);
+    const logTopic = suffix ? `sf500/${suffix}/logs` : null;
+
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: 'dashboard_' + Math.random().toString(16).slice(2, 8),
       clean: true,
@@ -154,13 +160,30 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     client.on('connect', () => {
       setIsConnected(true);
       setError(null);
-      
+
       client.subscribe(topic, (err) => {
         if (err) console.error('Subscribe error:', err);
       });
+
+      if (logTopic) {
+        client.subscribe(logTopic, (err) => {
+          if (err) console.error('Log subscribe error:', err);
+        });
+      }
     });
 
-    client.on('message', (_topic, msg) => {
+    client.on('message', (receivedTopic, msg) => {
+      if (logTopic && receivedTopic === logTopic) {
+        const lines = msg.toString().split('\n').filter(l => l.trim().length > 0);
+        if (lines.length > 0) {
+          setLogLines(prev => {
+            const next = [...prev, ...lines];
+            return next.length > MAX_LOG_LINES ? next.slice(-MAX_LOG_LINES) : next;
+          });
+        }
+        return;
+      }
+
       try {
         const msgStr = msg.toString();
         let updated = false;
@@ -298,6 +321,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     autoDosingInfo,
     sensorStatus,
     fwVersion,
+    logLines,
     clearWifiInfo,
   };
 }

@@ -1,4 +1,5 @@
 import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList } from 'lucide-react';
+import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -33,6 +34,7 @@ interface DashboardHeaderProps {
   onExportClick?: () => void;
   onDeviceManagementClick?: () => void;
   onActivityClick?: () => void;
+  logLines?: string[];
 }
 
 const DashboardHeader = ({
@@ -45,7 +47,8 @@ const DashboardHeader = ({
   onScheduleClick,
   onExportClick,
   onDeviceManagementClick,
-  onActivityClick
+  onActivityClick,
+  logLines = [],
 }: DashboardHeaderProps) => {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -136,6 +139,17 @@ const DashboardHeader = ({
       minute: '2-digit',
       hour12: true,
     });
+  };
+
+  const formatLastSeen = (date: Date): string => {
+    const diff = Date.now() - date.getTime();
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 48) return `${hrs} hour${hrs === 1 ? '' : 's'} ago`;
+    const days = Math.floor(hrs / 24);
+    return `${days} days ago`;
   };
 
   const formatDate = (date: Date) => {
@@ -312,7 +326,13 @@ const DashboardHeader = ({
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-            
+
+            <DeviceConsole
+              lines={logLines}
+              deviceName={selectedDeviceName}
+              role={userProfile?.role}
+            />
+
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -368,7 +388,7 @@ const DashboardHeader = ({
       {deviceStatus !== 'online' && (
         <div className="absolute bottom-3 right-5">
           <span className="text-xs text-background/50 drop-shadow-sm">
-            Last seen: {formatTime(lastUpdate)}
+            Last seen: {formatLastSeen(lastUpdate)}
           </span>
         </div>
       )}
