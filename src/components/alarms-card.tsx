@@ -1,4 +1,4 @@
-// useState restored here if pagination is brought back: import { useState } from 'react';
+import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -9,6 +9,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Info,
+  RotateCcw,
   // ChevronLeft and ChevronRight restored here if pagination is brought back
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -17,6 +18,7 @@ import type { AlarmEvent } from '@/hooks/use-alarms';
 interface AlarmsCardProps {
   alarmEvents: AlarmEvent[];
   onAck: (eventId: string) => void;
+  onResetAutoDosing?: () => Promise<void>;
 }
 
 const ITEMS_PER_PAGE = 5;
@@ -76,7 +78,8 @@ function StatusBadge({ status }: { status: AlarmEvent['status'] }) {
   );
 }
 
-function AlarmRow({ evt, onAck }: { evt: AlarmEvent; onAck: (id: string) => void }) {
+function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (id: string) => void; onResetAutoDosing?: () => Promise<void> }) {
+  const [resetting, setResetting] = useState(false);
   const Icon = severityIcon[evt.severity];
   const iconColor = severityIconColor[evt.severity];
 
@@ -118,7 +121,23 @@ function AlarmRow({ evt, onAck }: { evt: AlarmEvent; onAck: (id: string) => void
         {byName ?? <span className="italic text-slate-400">—</span>}
       </TableCell>
       <TableCell className="w-[44px] pr-3 py-2">
-        {isActive && (
+        {isActive && evt.alarmId === 'auto_dosing_alarm' && onResetAutoDosing ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={resetting}
+            onClick={async () => {
+              setResetting(true);
+              await onResetAutoDosing();
+              setResetting(false);
+              onAck(evt.eventId);
+            }}
+            className="h-6 w-6 p-0 rounded-full text-muted-foreground hover:text-foreground"
+            title="Reset auto-dosing"
+          >
+            <RotateCcw className={cn('h-3 w-3', resetting && 'animate-spin')} />
+          </Button>
+        ) : isActive ? (
           <Button
             size="sm"
             variant="ghost"
@@ -128,7 +147,7 @@ function AlarmRow({ evt, onAck }: { evt: AlarmEvent; onAck: (id: string) => void
           >
             <Check className="h-3 w-3" />
           </Button>
-        )}
+        ) : null}
       </TableCell>
     </TableRow>
   );
@@ -136,7 +155,7 @@ function AlarmRow({ evt, onAck }: { evt: AlarmEvent; onAck: (id: string) => void
 
 // ─── Card ────────────────────────────────────────────────────────────────────
 
-const AlarmsCard = ({ alarmEvents, onAck }: AlarmsCardProps) => {
+const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing }: AlarmsCardProps) => {
   // Pagination removed — restore with: const [page, setPage] = useState(1);
   // const totalPages = Math.max(1, Math.ceil(ordered.length / ITEMS_PER_PAGE));
   // const safePage = Math.min(page, totalPages);
@@ -203,7 +222,7 @@ const AlarmsCard = ({ alarmEvents, onAck }: AlarmsCardProps) => {
                 </TableHeader>
                 <TableBody>
                   {ordered.map(evt => (
-                    <AlarmRow key={evt.eventId} evt={evt} onAck={onAck} />
+                    <AlarmRow key={evt.eventId} evt={evt} onAck={onAck} onResetAutoDosing={onResetAutoDosing} />
                   ))}
                 </TableBody>
               </Table>

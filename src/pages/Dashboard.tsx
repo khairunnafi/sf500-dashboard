@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, saveWaterCapacity } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, saveWaterCapacity, logActivity } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -1197,7 +1197,29 @@ const Dashboard = () => {
             />
           </div>
           <div className="h-full min-h-0">
-            <AlarmsCard alarmEvents={alarmEvents} onAck={ackAlarm} />
+            <AlarmsCard
+              alarmEvents={alarmEvents}
+              onAck={ackAlarm}
+              onResetAutoDosing={async () => {
+                if (!selectedDeviceName) return;
+                const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
+                if (result.success) {
+                  setAutoDosingEnabled(false);
+                  logActivity({
+                    device: selectedDeviceName,
+                    category: 'dosing',
+                    action: 'Auto-dosing reset after alarm. Re-enable manually when ready.',
+                    source: 'user',
+                  });
+                } else {
+                  toast({
+                    title: 'Reset failed',
+                    description: result.error || 'Could not turn off auto-dosing',
+                    variant: 'destructive',
+                  });
+                }
+              }}
+            />
           </div>
         </div>
 

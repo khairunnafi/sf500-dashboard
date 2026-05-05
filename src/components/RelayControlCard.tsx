@@ -96,11 +96,30 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const isManuallyStoppedRef = useRef(false);
   // Ref to track device-reported expected end time (ET) for robust timer sync
   const expectedEndTimeRef = useRef<number | null>(null);
+  // Ref to detect auto-dosing state transitions for activity logging
+  const prevAutoStateRef = useRef<string | undefined>(undefined);
   
   // Update refs when state changes
   useEffect(() => {
     timerStateRef.current = { isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer };
   }, [isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer]);
+
+  // Log "Auto-dose completed" when state transitions from active dosing → cooldown
+  useEffect(() => {
+    const prev = prevAutoStateRef.current;
+    const curr = autoDosingInfo?.state;
+    const wasActive = prev === 'dosing' || prev === 'post_mix';
+    const nowCooldown = curr === 'cooldown';
+    if (wasActive && nowCooldown && deviceName && autoDosingInfo && autoDosingInfo.avg > 0) {
+      logActivity({
+        device: deviceName,
+        category: 'dosing',
+        action: `Auto-dose completed. EC: ${autoDosingInfo.avg.toFixed(2)} mS/cm.`,
+        source: 'device',
+      });
+    }
+    prevAutoStateRef.current = curr;
+  }, [autoDosingInfo?.state]);
   
   // Relay names state - load from localStorage or use defaults
   const [relayNames, setRelayNames] = useState<{ [key: string]: string }>(() => {
@@ -1355,6 +1374,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             {(() => {
               const autoActiveStates = ['pre_mix', 'dosing', 'post_mix'];
               const isAutoActive = autoDosingInfo && autoActiveStates.includes(autoDosingInfo.state);
+              const isAutoCooldown = autoDosingInfo?.state === 'cooldown';
+              const isAutoSettling = autoDosingInfo?.state === 'stabilising';
 
               const msRemaining = (endMs: number | null) => {
                 if (!endMs) return null;
@@ -1370,14 +1391,29 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
               if (isAutoActive) {
                 const r1ms = msRemaining(r1EndMs);
                 const r2ms = msRemaining(r2EndMs);
-                const showMix = r1ms === null && r2ms !== null;
                 const timeMs = r1ms ?? r2ms;
                 return (
                   <div className="text-right leading-none">
-                    <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-0.5">Auto</div>
-                    <div className="text-2xl font-bold tabular-nums text-primary flex items-baseline justify-end gap-1">
-                      {showMix && <span className="text-xs font-semibold text-muted-foreground">Mix</span>}
+                    <div className="flex items-center justify-end gap-1.5 mb-0.5">
+                      <span className="text-[11px] font-medium text-muted-foreground">Auto</span>
+                      <div className="auto-dosing-loader"><div /><div /><div /><div /></div>
+                    </div>
+                    <div className="text-xl font-bold tabular-nums text-primary">
                       {timeMs ? fmt(timeMs) : '—'}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (isAutoCooldown || isAutoSettling) {
+                return (
+                  <div className="text-right leading-none">
+                    <div className="flex items-center justify-end gap-1.5 mb-0.5">
+                      <span className="text-[11px] font-medium text-muted-foreground">Auto</span>
+                      <div className="auto-dosing-loader"><div /><div /><div /><div /></div>
+                    </div>
+                    <div className="text-sm font-medium text-muted-foreground">
+                      {isAutoCooldown ? 'Cooldown' : 'Settling'}
                     </div>
                   </div>
                 );
@@ -1401,13 +1437,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       </CardHeader>
 
       <CardContent className="relative z-10 flex-1">
-        {/* Auto-dosing settling badge — shown during cooldown / stabilising */}
-        {autoDosingInfo && ['cooldown', 'stabilising'].includes(autoDosingInfo.state) && (
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-medium mb-4">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse flex-shrink-0" />
-            {autoDosingInfo.state === 'cooldown' ? 'Auto-Dosing · Cooldown' : 'Auto-Dosing · Settling'}
-          </div>
-        )}
         <div className="space-y-6">
         {/* Timer-based Control Section */}
         <div className="p-5 rounded-xl border border-gray-300 bg-muted/30">

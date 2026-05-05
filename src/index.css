@@ -2,6 +2,53 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Auto-dosing ellipsis loader — uiverse Shoh2008_loud-warthog-69, adapted */
+.auto-dosing-loader {
+  display: inline-block;
+  position: relative;
+  width: 18px;
+  height: 3px;
+  flex-shrink: 0;
+  align-self: center;
+}
+.auto-dosing-loader div {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: hsl(var(--primary));
+  animation-timing-function: cubic-bezier(0, 1, 1, 0);
+}
+.auto-dosing-loader div:nth-child(1) {
+  left: 0;
+  animation: adi-e1 0.6s infinite;
+}
+.auto-dosing-loader div:nth-child(2) {
+  left: 0;
+  animation: adi-e2 0.6s infinite;
+}
+.auto-dosing-loader div:nth-child(3) {
+  left: 6px;
+  animation: adi-e2 0.6s infinite;
+}
+.auto-dosing-loader div:nth-child(4) {
+  left: 12px;
+  animation: adi-e3 0.6s infinite;
+}
+@keyframes adi-e1 {
+  0%   { transform: scale(0); }
+  100% { transform: scale(1); }
+}
+@keyframes adi-e3 {
+  0%   { transform: scale(1); }
+  100% { transform: scale(0); }
+}
+@keyframes adi-e2 {
+  0%   { transform: translate(0, 0); }
+  100% { transform: translate(6px, 0); }
+}
+
 /* Hydroponic Farm Monitoring Dashboard Design System
    Professional color palette with sophisticated gradients
    All colors MUST be HSL for consistency and theming.
