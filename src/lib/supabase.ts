@@ -1243,6 +1243,7 @@ export interface UserProfile {
   role: 'admin' | 'user' | 'technical'
   avatar_url: string | null
   phone: string | null
+  wa_notify: boolean
   email?: string
   status?: 'active' | 'inactive' | 'suspended'
   device?: string[] | null
@@ -1403,6 +1404,10 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
   // Handle phone update (column: phone) - only include if non-empty (column may not exist)
   if (updates.phone) {
     payload.phone = updates.phone
+  }
+
+  if (typeof updates.wa_notify !== 'undefined') {
+    payload.wa_notify = updates.wa_notify
   }
 
   // Only include city and state if they're provided (they may not exist in the table)

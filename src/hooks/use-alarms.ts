@@ -222,6 +222,7 @@ export function useAlarms({
               device: capturedDevice,
               category: 'alarm',
               action: `Alarm triggered: ${message}`,
+              detail: { alarmId, eventId: newEvent.eventId },
               source: 'system',
             });
           }
@@ -253,6 +254,7 @@ export function useAlarms({
                     device: capturedDevice,
                     category: 'alarm',
                     action: `Alarm normalized: ${normalizedMessage}`,
+                    detail: { alarmId },
                     source: 'system',
                   });
                 }
