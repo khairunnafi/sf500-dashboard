@@ -276,8 +276,20 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       title: "Schedule Triggered",
       description: `${schedule.name} - ${schedule.relay.toUpperCase()} turning ${schedule.state.toUpperCase()}`,
     });
-    
-    logActivity({ device: deviceId, category: 'schedule', action: `Schedule "${schedule.name}" executed — ${schedule.relay} ${schedule.state}`, detail: { relay: schedule.relay, state: schedule.state } });
+
+    // Cross-tab deduplication: keyed by device + schedule id + hour + minute + date
+    // so only one tab logs per scheduled fire, even if multiple tabs are open.
+    try {
+      const now = new Date();
+      const marker = `${now.toDateString()}_${schedule.hour}_${schedule.minute}`;
+      const key = `${STORAGE_KEYS.SCHEDULE_EXEC_PREFIX}${deviceId}_${schedule.id}_${marker}`;
+      if (!localStorage.getItem(key)) {
+        localStorage.setItem(key, String(Date.now()));
+        logActivity({ device: deviceId, category: 'schedule', action: `Schedule "${schedule.name}" executed — ${schedule.relay} ${schedule.state}`, detail: { relay: schedule.relay, state: schedule.state } });
+      }
+    } catch {
+      logActivity({ device: deviceId, category: 'schedule', action: `Schedule "${schedule.name}" executed — ${schedule.relay} ${schedule.state}`, detail: { relay: schedule.relay, state: schedule.state } });
+    }
 
     if (onScheduleExecute) {
       onScheduleExecute(schedule.relay, schedule.state === 'on', schedule.state === 'on' ? schedule.duration : undefined);

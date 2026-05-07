@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { logActivity } from '@/lib/supabase';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 import type { SensorDataHistory } from './useMQTTSensorData';
 
 // ─── Public types ────────────────────────────────────────────────────────────
@@ -94,6 +95,24 @@ function buildMessage(id: AlarmId, vals: LatestValues): string {
     }
     case 'auto_dosing_alarm':
       return 'Auto-dosing stopped · EC did not respond';
+  }
+}
+
+// ─── Cross-tab deduplication ─────────────────────────────────────────────────
+// Multiple browser tabs share the same localStorage. Before writing an alarm
+// log entry, claim the slot by writing a timestamp. If another tab already
+// claimed it within the TTL window, skip — that tab already logged this event.
+const ALARM_LOG_TTL_MS = 90_000; // 90 s — well above the 30 s debounce
+
+function claimAlarmLog(device: string, alarmId: string, event: 'triggered' | 'normalized'): boolean {
+  try {
+    const key = `${STORAGE_KEYS.ALARM_LOG_PREFIX}${device}_${alarmId}_${event}`;
+    const last = localStorage.getItem(key);
+    if (last && Date.now() - Number(last) < ALARM_LOG_TTL_MS) return false;
+    localStorage.setItem(key, String(Date.now()));
+    return true;
+  } catch {
+    return true; // if localStorage is unavailable, allow the log
   }
 }
 
@@ -198,7 +217,7 @@ export function useAlarms({
 
           setAlarmEvents(e => [...e, newEvent]);
 
-          if (capturedDevice) {
+          if (capturedDevice && claimAlarmLog(capturedDevice, alarmId, 'triggered')) {
             logActivity({
               device: capturedDevice,
               category: 'alarm',
@@ -229,7 +248,7 @@ export function useAlarms({
           setAlarmEvents(prevEvents =>
             prevEvents.map(evt => {
               if (evt.alarmId === alarmId && (evt.status === 'active' || evt.status === 'acked')) {
-                if (capturedDevice) {
+                if (capturedDevice && claimAlarmLog(capturedDevice, alarmId, 'normalized')) {
                   logActivity({
                     device: capturedDevice,
                     category: 'alarm',

@@ -87,6 +87,29 @@ Alarm logging is handled entirely by `src/hooks/use-alarms.ts`.
 
 ---
 
+## Cross-Tab Deduplication
+
+Any `logActivity` call driven by MQTT data or a time-based check fires independently in every open browser tab. Without a guard, two open tabs produce two identical log entries.
+
+### How it works
+
+`localStorage` is shared across all tabs on the same origin. Before writing a log entry, the tab **claims a slot** by writing a timestamp to a key. If another tab already claimed the same slot within the TTL window, the second tab skips the write.
+
+| Source | Key pattern | TTL | Applied in |
+|---|---|---|---|
+| Alarm triggered/normalized | `alarm_log_{device}_{alarmId}_{triggered\|normalized}` | 90 s | `use-alarms.ts` → `claimAlarmLog()` |
+| Schedule executed | `schedule_exec_{device}_{scheduleId}_{date}_{hour}_{minute}` | per-minute (key is unique per fire) | `Schedule.tsx` → `executeSchedule()` |
+
+The TTL of 90 s for alarms is intentionally larger than the 30 s debounce — a real second alarm of the same type cannot fire within 90 s in normal operation.
+
+If `localStorage` is unavailable (private browsing, quota exceeded), the guard falls back to allowing the write to ensure logs are never silently dropped.
+
+### Not applicable to user-action logs
+
+Logs written from explicit user interactions (button clicks, form saves) don't need this guard — a user can only click in one tab at a time.
+
+---
+
 ## Fetching Logs
 
 `fetchActivityLog()` in `src/lib/supabase.ts` supports:
