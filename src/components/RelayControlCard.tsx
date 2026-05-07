@@ -97,30 +97,10 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const isManuallyStoppedRef = useRef(false);
   // Ref to track device-reported expected end time (ET) for robust timer sync
   const expectedEndTimeRef = useRef<number | null>(null);
-  // Ref to detect auto-dosing state transitions for activity logging
-  const prevAutoStateRef = useRef<string | undefined>(undefined);
-  
   // Update refs when state changes
   useEffect(() => {
     timerStateRef.current = { isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer };
   }, [isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer]);
-
-  // Log "Auto-dose completed" when state transitions from active dosing → cooldown
-  useEffect(() => {
-    const prev = prevAutoStateRef.current;
-    const curr = autoDosingInfo?.state;
-    const wasActive = prev === 'dosing' || prev === 'post_mix';
-    const nowCooldown = curr === 'cooldown';
-    if (wasActive && nowCooldown && deviceName && autoDosingInfo && autoDosingInfo.avg > 0) {
-      logActivity({
-        device: deviceName,
-        category: 'dosing',
-        action: `Auto-dose completed. EC: ${autoDosingInfo.avg.toFixed(2)} mS/cm.`,
-        source: 'device',
-      });
-    }
-    prevAutoStateRef.current = curr;
-  }, [autoDosingInfo?.state]);
   
   // Relay names state - load from localStorage or use defaults
   const [relayNames, setRelayNames] = useState<{ [key: string]: string }>(() => {
