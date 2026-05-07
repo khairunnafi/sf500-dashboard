@@ -56,6 +56,16 @@ interface LatestValues {
   maxCapacityLitres: number;
 }
 
+function buildNormalizedMessage(id: AlarmId, vals: LatestValues): string {
+  switch (id) {
+    case 'device_offline':      return 'Device back online';
+    case 'ec_sensor_missing':   return 'EC sensor restored';
+    case 'wl_sensor_missing':   return 'Water level sensor restored';
+    case 'auto_dosing_alarm':   return 'Auto-dosing alarm cleared';
+    default:                    return buildMessage(id, vals);
+  }
+}
+
 function buildMessage(id: AlarmId, vals: LatestValues): string {
   const { ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres } = vals;
 
@@ -214,6 +224,7 @@ export function useAlarms({
         } else {
           const capturedDevice = deviceName;
           const normalizedAt = Date.now();
+          const normalizedMessage = buildNormalizedMessage(alarmId, latestValuesRef.current);
 
           setAlarmEvents(prevEvents =>
             prevEvents.map(evt => {
@@ -222,7 +233,7 @@ export function useAlarms({
                   logActivity({
                     device: capturedDevice,
                     category: 'alarm',
-                    action: `Alarm normalized: ${evt.message}`,
+                    action: `Alarm normalized: ${normalizedMessage}`,
                     source: 'system',
                   });
                 }

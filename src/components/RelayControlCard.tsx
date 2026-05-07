@@ -70,6 +70,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [isLoadingDosingTime, setIsLoadingDosingTime] = useState(false);
   const [isMixingPumpEnabled, setIsMixingPumpEnabled] = useState(false);
   const [isSmartDosingEnabled, setIsSmartDosingEnabled] = useState(false);
+  const dialogOriginalValues = useRef<{ dosingTime: number; mixingPump: boolean; smartDosing: boolean } | null>(null);
 
   // Per-relay end timestamps for auto-dosing timer display
   const [r1EndMs, setR1EndMs] = useState<number | null>(null);
@@ -195,13 +196,14 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
   }, [deviceName]);
 
-  const loadDosingTime = async () => {
+  const loadDosingTime = async (): Promise<number | undefined> => {
     if (!deviceName) return;
     setIsLoadingDosingTime(true);
     try {
       const result = await getDeviceDosingTime(deviceName);
       if (result.success && result.dosing_time !== undefined) {
         setDosingTime(result.dosing_time);
+        return result.dosing_time;
       }
     } catch (error) {
       console.error('Error loading dosing time:', error);
@@ -210,24 +212,26 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
   };
 
-  const loadMixingPump = async () => {
+  const loadMixingPump = async (): Promise<boolean | undefined> => {
     if (!deviceName) return;
     try {
       const result = await getDeviceMixingPump(deviceName);
       if (result.success && result.mixing_pump !== undefined) {
         setIsMixingPumpEnabled(result.mixing_pump);
+        return result.mixing_pump;
       }
     } catch (error) {
       console.error('Error loading mixing pump:', error);
     }
   };
 
-  const loadSmartDosing = async () => {
+  const loadSmartDosing = async (): Promise<boolean | undefined> => {
     if (!deviceName) return;
     try {
       const result = await getDeviceSmartDosing(deviceName);
       if (result.success && result.smart_dosing !== undefined) {
         setIsSmartDosingEnabled(result.smart_dosing);
+        return result.smart_dosing;
       }
     } catch (error) {
       console.error('Error loading smart dosing:', error);
@@ -1312,7 +1316,14 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     if (open) {
       setEditRelayNames(relayNames);
       if (deviceName) {
-        await Promise.all([loadDosingTime(), loadMixingPump(), loadSmartDosing()]);
+        const [freshDosingTime, freshMixingPump, freshSmartDosing] = await Promise.all([
+          loadDosingTime(), loadMixingPump(), loadSmartDosing(),
+        ]);
+        dialogOriginalValues.current = {
+          dosingTime: freshDosingTime ?? dosingTime,
+          mixingPump: freshMixingPump ?? isMixingPumpEnabled,
+          smartDosing: freshSmartDosing ?? isSmartDosingEnabled,
+        };
       }
     }
   };
@@ -1325,16 +1336,17 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     if (deviceName) {
       setIsLoadingDosingTime(true);
       try {
+        const orig = dialogOriginalValues.current;
         const result = await saveDeviceDosingTime(deviceName, dosingTime);
-        if (result.success) {
+        if (result.success && orig?.dosingTime !== dosingTime) {
           logActivity({ device: deviceName, category: 'config', action: `Dosing time set to ${dosingTime}s`, detail: { dosing_time: dosingTime } });
         }
         const mixingPumpResult = await saveDeviceMixingPump(deviceName, isMixingPumpEnabled);
-        if (mixingPumpResult.success) {
+        if (mixingPumpResult.success && orig?.mixingPump !== isMixingPumpEnabled) {
           logActivity({ device: deviceName, category: 'config', action: `Mixing pump ${isMixingPumpEnabled ? 'enabled' : 'disabled'}`, detail: { mixing_pump: isMixingPumpEnabled } });
         }
         const smartDosingResult = await saveDeviceSmartDosing(deviceName, isSmartDosingEnabled);
-        if (smartDosingResult.success) {
+        if (smartDosingResult.success && orig?.smartDosing !== isSmartDosingEnabled) {
           logActivity({ device: deviceName, category: 'config', action: `Smart dosing ${isSmartDosingEnabled ? 'enabled' : 'disabled'}`, detail: { smart_dosing: isSmartDosingEnabled } });
         }
       } catch (error) {
