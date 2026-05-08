@@ -67,30 +67,6 @@ interface LatestValues {
   maxCapacityLitres: number;
 }
 
-function buildNormalizedMessage(id: AlarmId, vals: LatestValues): string {
-  const { ecMs, wl, tankHeightMm, maxCapacityLitres } = vals;
-  const toL = (mm: number) =>
-    maxCapacityLitres > 0 && tankHeightMm > 0
-      ? (maxCapacityLitres / tankHeightMm) * mm
-      : null;
-
-  switch (id) {
-    case 'device_offline':      return 'Device back online';
-    case 'ec_sensor_missing':   return 'EC sensor restored';
-    case 'wl_sensor_missing':   return 'Water level sensor restored';
-    case 'auto_dosing_alarm':   return 'Auto-dosing alarm cleared';
-    case 'ec_low':
-    case 'ec_high':
-      return `EC back in range · ${ecMs?.toFixed(2) ?? '?'} mS/cm`;
-    case 'wl_low': {
-      const currentL = wl !== null ? toL(wl) : null;
-      return currentL !== null
-        ? `Water level back in range · ${currentL.toFixed(1)} L`
-        : `Water level back in range · ${wl ?? '?'} mmH₂O`;
-    }
-  }
-}
-
 function buildMessage(id: AlarmId, vals: LatestValues): string {
   const { ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres } = vals;
 
@@ -119,6 +95,54 @@ function buildMessage(id: AlarmId, vals: LatestValues): string {
     }
     case 'auto_dosing_alarm':
       return 'Auto-dosing stopped · EC did not respond';
+  }
+}
+
+// Purpose-built strings for the activity log — separate from the card display text.
+function buildLogTriggeredMessage(id: AlarmId, vals: LatestValues): string {
+  const { ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres } = vals;
+  const toL = (mm: number) =>
+    maxCapacityLitres > 0 && tankHeightMm > 0
+      ? (maxCapacityLitres / tankHeightMm) * mm
+      : null;
+  switch (id) {
+    case 'device_offline':      return 'Device offline alarm: no data received';
+    case 'ec_sensor_missing':   return 'EC sensor alarm: sensor not responding';
+    case 'wl_sensor_missing':   return 'Water level sensor alarm: sensor not responding';
+    case 'ec_low':              return `EC low alarm: ${ecMs?.toFixed(2) ?? '?'} mS/cm (min ${ecThreshold.min})`;
+    case 'ec_high':             return `EC high alarm: ${ecMs?.toFixed(2) ?? '?'} mS/cm (max ${ecThreshold.max})`;
+    case 'wl_low': {
+      const currentL = wl !== null ? toL(wl) : null;
+      const minL = toL(waterlevelMin);
+      return currentL !== null && minL !== null
+        ? `Water level alarm: ${currentL.toFixed(1)} L (min ${minL.toFixed(1)} L)`
+        : `Water level alarm: ${wl ?? '?'} mmH₂O (min ${waterlevelMin})`;
+    }
+    case 'auto_dosing_alarm':   return 'Auto-dosing alarm: no EC response after 3 doses';
+  }
+}
+
+function buildLogAckedMessage(id: AlarmId): string {
+  switch (id) {
+    case 'device_offline':      return 'Device offline alarm acknowledged';
+    case 'ec_sensor_missing':   return 'EC sensor alarm acknowledged';
+    case 'wl_sensor_missing':   return 'Water level sensor alarm acknowledged';
+    case 'ec_low':              return 'EC low alarm acknowledged';
+    case 'ec_high':             return 'EC high alarm acknowledged';
+    case 'wl_low':              return 'Water level alarm acknowledged';
+    case 'auto_dosing_alarm':   return 'Auto-dosing alarm acknowledged';
+  }
+}
+
+function buildLogNormalizedMessage(id: AlarmId): string {
+  switch (id) {
+    case 'device_offline':      return 'Device offline alarm cleared';
+    case 'ec_sensor_missing':   return 'EC sensor alarm cleared';
+    case 'wl_sensor_missing':   return 'Water level sensor alarm cleared';
+    case 'ec_low':              return 'EC low alarm cleared';
+    case 'ec_high':             return 'EC high alarm cleared';
+    case 'wl_low':              return 'Water level alarm cleared';
+    case 'auto_dosing_alarm':   return 'Auto-dosing alarm cleared';
   }
 }
 
@@ -255,7 +279,7 @@ export function useAlarms({
             logActivity({
               device: capturedDevice,
               category: 'alarm',
-              action: `Alarm triggered: ${message}`,
+              action: buildLogTriggeredMessage(alarmId, latestValuesRef.current),
               detail: { alarmId, eventId: newEvent.eventId },
               source: 'system',
             });
@@ -278,7 +302,6 @@ export function useAlarms({
         } else {
           const capturedDevice = deviceName;
           const normalizedAt = Date.now();
-          const normalizedMessage = buildNormalizedMessage(alarmId, latestValuesRef.current);
 
           setAlarmEvents(prevEvents =>
             prevEvents.map(evt => {
@@ -287,7 +310,7 @@ export function useAlarms({
                   logActivity({
                     device: capturedDevice,
                     category: 'alarm',
-                    action: `Alarm normalized: ${normalizedMessage}`,
+                    action: buildLogNormalizedMessage(alarmId),
                     detail: { alarmId },
                     source: 'system',
                   });
@@ -336,7 +359,7 @@ export function useAlarms({
               logActivity({
                 device: deviceName,
                 category: 'alarm',
-                action: `Alarm acknowledged: ${evt.message}`,
+                action: buildLogAckedMessage(evt.alarmId as AlarmId),
                 detail: { alarmId: evt.alarmId, ackedBy: ackedByName },
                 source: 'user',
               });

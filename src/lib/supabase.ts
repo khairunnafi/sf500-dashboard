@@ -868,6 +868,33 @@ export function saveDeviceSmartDosing(deviceName: string, smart_dosing: boolean)
 }
 
 /**
+ * Get device min_wl_dosing from device_management table (value in mm, 0 = disabled)
+ */
+export async function getDeviceMinWlDosing(deviceName: string): Promise<{ success: boolean; min_wl_dosing?: number; error?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('min_wl_dosing')
+      .eq('device', deviceName)
+      .maybeSingle()
+    if (error) {
+      console.error('❌ Error fetching device min_wl_dosing:', error)
+      return { success: false, error: error.message }
+    }
+    return { success: true, min_wl_dosing: data?.min_wl_dosing ?? 0 }
+  } catch (err) {
+    return { success: false, error: String(err) }
+  }
+}
+
+/**
+ * Save device min_wl_dosing to device_management table (value in mm, 0 = disabled)
+ */
+export function saveDeviceMinWlDosing(deviceName: string, min_wl_dosing: number): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { min_wl_dosing }, 'device min_wl_dosing')
+}
+
+/**
  * Fetch Water Level sensor configuration (tank max) from sensor_config table
  */
 export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; tankCapacityLitres?: number; error?: string }> {

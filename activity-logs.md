@@ -45,7 +45,7 @@ Written by `use-alarms.ts` automatically when alarm conditions change. No user i
 
 | Event | Action logged |
 |---|---|
-| Alarm condition persists for 30 s | `Alarm triggered: <message>` |
+| Alarm condition persists past its debounce duration | `Alarm triggered: <message>` |
 | Alarm condition clears | `Alarm normalized: <message>` |
 
 ### Firmware (`source: 'device'`)
@@ -66,10 +66,17 @@ Alarm logging is handled entirely by `src/hooks/use-alarms.ts`.
 
 ### Lifecycle
 
-1. **Condition detected** — a debounce timer starts (30 s). If the condition clears before 30 s, no entry is written (prevents flapping).
-2. **Alarm triggered** — after 30 s, an entry is written: `Alarm triggered: <trigger message>`
+1. **Condition detected** — a per-alarm debounce timer starts. If the condition clears before the timer fires, no entry is written (prevents flapping).
+2. **Alarm triggered** — after the debounce, an entry is written: `Alarm triggered: <trigger message>`
 3. **Condition clears** — an entry is written immediately: `Alarm normalized: <normalized message>`
 4. **User acknowledges** — an entry is written: `Alarm acknowledged: <trigger message>` (source: `user`)
+
+### Debounce durations
+
+| Alarm | Debounce | Rationale |
+|---|---|---|
+| `device_offline` | **12 min** | MQTT broker blips on the public broker can cause reconnects up to ~11 min; only genuine extended outages should produce a log entry. Combined with the 3-min UI offline threshold, an alarm fires only after 15 min of continuous silence. |
+| All others | 30 s | Sensor and auto-dosing conditions are stable once triggered. |
 
 ### Message formats
 
@@ -78,12 +85,12 @@ Alarm logging is handled entirely by `src/hooks/use-alarms.ts`.
 | Device offline | `Device offline — no data received` | `Device back online` |
 | EC sensor missing | `Sensor failure: EC` | `EC sensor restored` |
 | Water level sensor missing | `Sensor failure: Water Level` | `Water level sensor restored` |
-| EC low | `EC low · 1.20 mS/cm (min 1.5)` | `EC low · 1.55 mS/cm (min 1.5)` ← current EC at clear time |
-| EC high | `EC high · 2.11 mS/cm (max 2)` | `EC high · 1.97 mS/cm (max 2)` ← current EC at clear time |
-| Water level low | `Water level low · 12.3 L (min 20 L)` | `Water level low · 22.1 L (min 20 L)` ← current level at clear time |
+| EC low | `EC low · 1.20 mS/cm (min 1.5)` | `EC back in range · 1.55 mS/cm` |
+| EC high | `EC high · 2.11 mS/cm (max 2)` | `EC back in range · 1.97 mS/cm` |
+| Water level low | `Water level low · 12.3 L (min 20 L)` | `Water level back in range · 22.1 L` |
 | Auto-dosing alarm | `Auto-dosing stopped · EC did not respond` | `Auto-dosing alarm cleared` |
 
-> **Note:** For EC and water level alarms, the triggered message shows the value when the alarm opened; the normalized message shows the actual live value at the moment the condition cleared. For status-type alarms (offline, sensor missing, auto-dosing), normalized messages use a fixed descriptive string.
+> **Note:** Triggered messages show the value at the moment the alarm opened. Normalized messages for EC and water level show the live recovery value without repeating the alarm label — e.g. "EC back in range · 1.97 mS/cm" rather than the confusing "EC high · 1.97 mS/cm (max 2)". Status-type alarms (offline, sensor missing, auto-dosing) use a fixed descriptive string.
 
 ---
 
@@ -97,10 +104,11 @@ Any `logActivity` call driven by MQTT data or a time-based check fires independe
 
 | Source | Key pattern | TTL | Applied in |
 |---|---|---|---|
-| Alarm triggered/normalized | `alarm_log_{device}_{alarmId}_{triggered\|normalized}` | 90 s | `use-alarms.ts` → `claimAlarmLog()` |
+| `device_offline` triggered/normalized | `alarm_log_{device}_device_offline_{triggered\|normalized}` | **20 min** | `use-alarms.ts` → `claimAlarmLog()` |
+| All other alarms triggered/normalized | `alarm_log_{device}_{alarmId}_{triggered\|normalized}` | 90 s | `use-alarms.ts` → `claimAlarmLog()` |
 | Schedule executed | `schedule_exec_{device}_{scheduleId}_{date}_{hour}_{minute}` | per-minute (key is unique per fire) | `Schedule.tsx` → `executeSchedule()` |
 
-The TTL of 90 s for alarms is intentionally larger than the 30 s debounce — a real second alarm of the same type cannot fire within 90 s in normal operation.
+TTLs are intentionally larger than each alarm's debounce — a genuine second alarm of the same type cannot physically fire within the TTL window under normal operation. `device_offline` uses 20 min (above its 12-min debounce) to fully close the cross-tab race window across the longer reconnect cycle.
 
 If `localStorage` is unavailable (private browsing, quota exceeded), the guard falls back to allowing the write to ensure logs are never silently dropped.
 

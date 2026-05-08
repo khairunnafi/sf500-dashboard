@@ -1176,6 +1176,8 @@ const Dashboard = () => {
               deviceName={selectedDeviceName}
               autoDosingEnabled={autoDosingEnabled}
               autoDosingInfo={autoDosingInfo}
+              tankHeightMm={tankHeightMm}
+              currentWlMm={dataHistory.length > 0 ? dataHistory[0].waterlevel : null}
               onAutoDosingChange={async (newValue) => {
                 setAutoDosingEnabled(newValue);
                 if (selectedDeviceName) {

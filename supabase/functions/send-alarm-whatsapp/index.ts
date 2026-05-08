@@ -33,14 +33,14 @@ interface UserRow {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-// Returns local Malaysian number without country code (e.g. "0194711243" or "194711243").
+// Returns local Malaysian number without country code (e.g. "0194711243").
 // Fonnte prepends countryCode='60' on its side, so we must NOT include it here.
 function normalizePhone(raw: string): string | null {
   const digits = raw.replace(/\D/g, '')
   if (!digits) return null
-  if (digits.startsWith('60') && digits.length >= 11) return digits.slice(2)  // strip 60 → local
-  if (digits.startsWith('0') && digits.length >= 9) return digits              // 0194711243 as-is
-  if (digits.startsWith('1') && digits.length >= 8) return `0${digits}`        // 194711243 → 0194711243
+  if (digits.startsWith('60') && digits.length >= 11) return digits.slice(2)       // strip 60 → local
+  if (digits.startsWith('0') && digits.length >= 9) return digits                  // 0194711243 as-is
+  if (digits.startsWith('1') && digits.length >= 8) return `0${digits}`            // 194711243 → 0194711243
   return null
 }
 
@@ -73,6 +73,7 @@ function getAction(alarmId: string): string {
   }
 }
 
+
 function buildMessage(params: {
   alarmId: string
   alarmMessage: string
@@ -81,11 +82,10 @@ function buildMessage(params: {
 }): string {
   const { alarmId, alarmMessage, device, siteName } = params
   const title = siteName ? `${siteName} (${device})` : device
-
   return [
-    `SF500 ALARM — ${title}`,
+    `*SF500 Alarm — ${title}*`,
     `Alarm: ${alarmMessage}`,
-    `Action: ${getAction(alarmId)}`,
+    `_Action: ${getAction(alarmId)}_`,
   ].join('\n')
 }
 
@@ -247,13 +247,7 @@ serve(async (req) => {
       continue
     }
 
-    const message = buildMessage({
-      alarmId,
-      alarmMessage,
-      device,
-      siteName,
-    })
-
+    const message = buildMessage({ alarmId, alarmMessage, device, siteName })
     const ok = await sendFonnte(phone, message)
     await writeLog(sb, device, alarmId, phone, escalation, 'triggered', ok ? 'sent' : 'failed')
     console.log(`Sent to ${phone} (escalation=${escalation}, status=${ok ? 'sent' : 'failed'})`)

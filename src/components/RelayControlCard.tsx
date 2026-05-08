@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Power, Sliders, Activity, Droplets, Play, Pause, Square } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/lib/supabase';
-import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, getDeviceSmartDosing, saveDeviceSmartDosing, disableSchedulesByRelay, supabase } from '@/lib/supabase';
+import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, getDeviceSmartDosing, saveDeviceSmartDosing, getDeviceMinWlDosing, saveDeviceMinWlDosing, disableSchedulesByRelay, supabase } from '@/lib/supabase';
 import mqtt from 'mqtt';
 
 interface RelayState {
@@ -34,12 +34,14 @@ interface RelayControlCardProps {
     doses_today: number;
     last_dose?: string;
   } | null;
+  tankHeightMm?: number;
+  currentWlMm?: number | null;
 }
 
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 
-const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo }) => {
+const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
   const [mqttClient, setMqttClient] = useState<any>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [relayState, setRelayState] = useState<RelayState>({
@@ -70,7 +72,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [isLoadingDosingTime, setIsLoadingDosingTime] = useState(false);
   const [isMixingPumpEnabled, setIsMixingPumpEnabled] = useState(false);
   const [isSmartDosingEnabled, setIsSmartDosingEnabled] = useState(false);
-  const dialogOriginalValues = useRef<{ dosingTime: number; mixingPump: boolean; smartDosing: boolean } | null>(null);
+  const [minWlPercent, setMinWlPercent] = useState<number>(20); // Default to 20%
+  const dialogOriginalValues = useRef<{ dosingTime: number; mixingPump: boolean; smartDosing: boolean; minWlPercent: number } | null>(null);
 
   // Per-relay end timestamps for auto-dosing timer display
   const [r1EndMs, setR1EndMs] = useState<number | null>(null);
@@ -167,12 +170,13 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     handleScheduleDisabling();
   }, [deviceName, isAutoDosingEnabled, isMixingPumpEnabled]);
 
-  // Load dosing_time, mixing_pump, and smart_dosing when device changes
+  // Load dosing_time, mixing_pump, smart_dosing, and min_wl_dosing when device changes
   useEffect(() => {
     if (deviceName) {
       loadDosingTime();
       loadMixingPump();
       loadSmartDosing();
+      loadMinWlDosing();
     }
   }, [deviceName]);
 
@@ -215,6 +219,29 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       }
     } catch (error) {
       console.error('Error loading smart dosing:', error);
+    }
+  };
+
+  const loadMinWlDosing = async (): Promise<number | undefined> => {
+    if (!deviceName) return;
+    try {
+      const result = await getDeviceMinWlDosing(deviceName);
+      if (result.success && result.min_wl_dosing !== undefined) {
+        // Convert stored mm back to nearest % option using tankHeightMm
+        const storedMm = result.min_wl_dosing;
+        if (storedMm === 0 || tankHeightMm === 0) {
+          setMinWlPercent(20);
+        } else {
+          const pct = Math.round((storedMm / tankHeightMm) * 100);
+          // Snap to nearest valid option: 10, 15, 20, 25, 30
+          const options = [10, 15, 20, 25, 30];
+          const nearest = options.reduce((a, b) => Math.abs(b - pct) < Math.abs(a - pct) ? b : a);
+          setMinWlPercent(nearest);
+        }
+        return storedMm;
+      }
+    } catch (error) {
+      console.error('Error loading min WL dosing:', error);
     }
   };
 
@@ -1297,12 +1324,13 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       setEditRelayNames(relayNames);
       if (deviceName) {
         const [freshDosingTime, freshMixingPump, freshSmartDosing] = await Promise.all([
-          loadDosingTime(), loadMixingPump(), loadSmartDosing(),
+          loadDosingTime(), loadMixingPump(), loadSmartDosing(), loadMinWlDosing(),
         ]);
         dialogOriginalValues.current = {
           dosingTime: freshDosingTime ?? dosingTime,
           mixingPump: freshMixingPump ?? isMixingPumpEnabled,
           smartDosing: freshSmartDosing ?? isSmartDosingEnabled,
+          minWlPercent: minWlPercent,
         };
       }
     }
@@ -1328,6 +1356,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         const smartDosingResult = await saveDeviceSmartDosing(deviceName, isSmartDosingEnabled);
         if (smartDosingResult.success && orig?.smartDosing !== isSmartDosingEnabled) {
           logActivity({ device: deviceName, category: 'config', action: `Smart dosing ${isSmartDosingEnabled ? 'enabled' : 'disabled'}`, detail: { smart_dosing: isSmartDosingEnabled } });
+        }
+        const minWlMm = tankHeightMm > 0 ? Math.round((minWlPercent / 100) * tankHeightMm) : 0;
+        const minWlResult = await saveDeviceMinWlDosing(deviceName, minWlMm);
+        if (minWlResult.success && orig?.minWlPercent !== minWlPercent) {
+          logActivity({ device: deviceName, category: 'config', action: `Min water level for dosing set to ${minWlPercent}% (${minWlMm}mm)`, detail: { min_wl_dosing: minWlMm, min_wl_percent: minWlPercent } });
         }
       } catch (error) {
         console.error('Error saving settings:', error);
@@ -1758,6 +1791,49 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
 
               </div>
             </div>
+
+            {/* Min Water Level row */}
+            <div className={`relative ${!isAutoDosingEnabled ? 'group/minwl' : ''}`}>
+              {!isAutoDosingEnabled && (
+                <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1.5 bg-popover border border-border text-xs text-foreground rounded-md shadow-lg whitespace-nowrap pointer-events-none opacity-0 group-hover/minwl:opacity-100 transition-opacity z-10">
+                  Requires auto-dosing enabled
+                </div>
+              )}
+              <div className={`p-4 rounded-lg border border-border bg-muted/30 ${!isAutoDosingEnabled ? 'opacity-40 cursor-not-allowed' : ''}`}>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <Label className={`text-sm font-medium ${!isAutoDosingEnabled ? 'text-muted-foreground' : 'text-foreground'}`}>
+                      Min water level to dose
+                    </Label>
+                    <span className="text-xs text-muted-foreground">Dosing paused below this level</span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {currentWlMm !== null && tankHeightMm > 0 && (
+                      <span className="text-xs text-muted-foreground whitespace-nowrap">
+                        Current: {Math.round((currentWlMm / tankHeightMm) * 100)}%
+                      </span>
+                    )}
+                    <Select
+                      value={minWlPercent.toString()}
+                      onValueChange={(v) => setMinWlPercent(parseInt(v, 10))}
+                      disabled={!isAutoDosingEnabled}
+                    >
+                      <SelectTrigger className="w-24 bg-card border-border">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="10">10%</SelectItem>
+                        <SelectItem value="15">15%</SelectItem>
+                        <SelectItem value="20">20%</SelectItem>
+                        <SelectItem value="25">25%</SelectItem>
+                        <SelectItem value="30">30%</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+            </div>
+
           </div>
 
           <div className="flex gap-3">
