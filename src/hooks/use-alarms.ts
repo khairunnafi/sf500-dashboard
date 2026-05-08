@@ -31,8 +31,18 @@ const ALARM_IDS = [
 
 type AlarmId = typeof ALARM_IDS[number];
 
-// Condition must persist this long before the alarm opens (anti-flap)
-const DEBOUNCE_MS = 30_000;
+// How long a condition must persist before the alarm opens (anti-flap).
+// device_offline uses 12 min so only genuine outages (>15 min total with the
+// 3-min UI threshold) produce a log entry — MQTT blips are silently absorbed.
+const DEBOUNCE_MS: Record<AlarmId, number> = {
+  device_offline:    12 * 60_000,
+  ec_sensor_missing: 30_000,
+  wl_sensor_missing: 30_000,
+  ec_low:            30_000,
+  ec_high:           30_000,
+  wl_low:            30_000,
+  auto_dosing_alarm: 30_000,
+};
 
 // Normalized alarms linger in the card for this long before disappearing
 const NORMALIZED_LINGER_MS = 5 * 60_000;
@@ -58,12 +68,26 @@ interface LatestValues {
 }
 
 function buildNormalizedMessage(id: AlarmId, vals: LatestValues): string {
+  const { ecMs, wl, tankHeightMm, maxCapacityLitres } = vals;
+  const toL = (mm: number) =>
+    maxCapacityLitres > 0 && tankHeightMm > 0
+      ? (maxCapacityLitres / tankHeightMm) * mm
+      : null;
+
   switch (id) {
     case 'device_offline':      return 'Device back online';
     case 'ec_sensor_missing':   return 'EC sensor restored';
     case 'wl_sensor_missing':   return 'Water level sensor restored';
     case 'auto_dosing_alarm':   return 'Auto-dosing alarm cleared';
-    default:                    return buildMessage(id, vals);
+    case 'ec_low':
+    case 'ec_high':
+      return `EC back in range · ${ecMs?.toFixed(2) ?? '?'} mS/cm`;
+    case 'wl_low': {
+      const currentL = wl !== null ? toL(wl) : null;
+      return currentL !== null
+        ? `Water level back in range · ${currentL.toFixed(1)} L`
+        : `Water level back in range · ${wl ?? '?'} mmH₂O`;
+    }
   }
 }
 
@@ -99,16 +123,26 @@ function buildMessage(id: AlarmId, vals: LatestValues): string {
 }
 
 // ─── Cross-tab deduplication ─────────────────────────────────────────────────
-// Multiple browser tabs share the same localStorage. Before writing an alarm
-// log entry, claim the slot by writing a timestamp. If another tab already
-// claimed it within the TTL window, skip — that tab already logged this event.
-const ALARM_LOG_TTL_MS = 90_000; // 90 s — well above the 30 s debounce
+// Multiple browser tabs share localStorage. Before logging an alarm event,
+// each tab claims the slot by writing a timestamp. If another tab claimed
+// within the TTL, skip. TTL is per-alarm: device_offline uses 20 min (above
+// its 12-min debounce) so the same blip cycle cannot log twice across tabs.
+const ALARM_LOG_TTL_MS: Record<AlarmId, number> = {
+  device_offline:    20 * 60_000,
+  ec_sensor_missing: 90_000,
+  wl_sensor_missing: 90_000,
+  ec_low:            90_000,
+  ec_high:           90_000,
+  wl_low:            90_000,
+  auto_dosing_alarm: 90_000,
+};
 
 function claimAlarmLog(device: string, alarmId: string, event: 'triggered' | 'normalized'): boolean {
   try {
     const key = `${STORAGE_KEYS.ALARM_LOG_PREFIX}${device}_${alarmId}_${event}`;
     const last = localStorage.getItem(key);
-    if (last && Date.now() - Number(last) < ALARM_LOG_TTL_MS) return false;
+    const ttl = ALARM_LOG_TTL_MS[alarmId as AlarmId] ?? 90_000;
+    if (last && Date.now() - Number(last) < ttl) return false;
     localStorage.setItem(key, String(Date.now()));
     return true;
   } catch {
@@ -195,7 +229,7 @@ export function useAlarms({
     const prev = prevActiveRef.current;
     const curr = activeAlarmIds;
 
-    // Newly appeared: start 30s debounce timer
+    // Newly appeared: start debounce timer (per-alarm duration)
     for (const id of curr) {
       if (!prev.has(id) && !pendingTimersRef.current.has(id as AlarmId)) {
         const alarmId = id as AlarmId;
@@ -226,7 +260,7 @@ export function useAlarms({
               source: 'system',
             });
           }
-        }, DEBOUNCE_MS);
+        }, DEBOUNCE_MS[alarmId]);
 
         pendingTimersRef.current.set(alarmId, timer);
       }

@@ -355,7 +355,7 @@ const Dashboard = () => {
     
     const now = Date.now();
     const timeSinceLastMessage = now - lastMessageTimestamp;
-    const OFFLINE_THRESHOLD = 5000; // 5 seconds
+    const OFFLINE_THRESHOLD = 3 * 60_000; // 3 minutes
     
     if (timeSinceLastMessage < OFFLINE_THRESHOLD) {
       return { status: 'online' as const, isOnline: true };
