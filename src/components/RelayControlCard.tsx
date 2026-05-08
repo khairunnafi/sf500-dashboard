@@ -1764,7 +1764,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             <Button
               variant="outline"
               onClick={() => setIsDialogOpen(false)}
-              className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
+              className="flex-1 border-slate-300"
               disabled={isLoadingDosingTime}
             >
               Cancel

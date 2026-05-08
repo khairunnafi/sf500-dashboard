@@ -84,7 +84,6 @@ const AdminDevicePanel: React.FC = () => {
   // Create dialog
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState('');
-  const [createMac, setCreateMac] = useState('');
   const [createUserSearch, setCreateUserSearch] = useState('');
   const [createAssignedUser, setCreateAssignedUser] = useState<UserRow | null>(null);
   const [creating, setCreating] = useState(false);
@@ -180,12 +179,11 @@ const AdminDevicePanel: React.FC = () => {
   // ── Create Device ──────────────────────────────────────────────────────────
   const handleCreate = async () => {
     if (!createName.trim()) { toast({ title: 'Device name is required', variant: 'destructive' }); return; }
-    if (!createMac.trim()) { toast({ title: 'MAC address is required', variant: 'destructive' }); return; }
     setCreating(true);
     try {
       const { data: newDevice, error: devErr } = await supabase
         .from('device_management')
-        .insert({ device: createName.trim().toLowerCase(), mac: createMac.trim() })
+        .insert({ device: createName.trim().toLowerCase() })
         .select('id, device, mac, site_name, location')
         .single();
       if (devErr) throw devErr;
@@ -200,7 +198,7 @@ const AdminDevicePanel: React.FC = () => {
 
       toast({ title: 'Device created', description: newDevice.device });
       setCreateOpen(false);
-      setCreateName(''); setCreateMac(''); setCreateAssignedUser(null); setCreateUserSearch('');
+      setCreateName(''); setCreateAssignedUser(null); setCreateUserSearch('');
       load();
     } catch (err: any) {
       toast({ title: 'Create failed', description: err.message, variant: 'destructive' });
@@ -652,10 +650,6 @@ const AdminDevicePanel: React.FC = () => {
               <p className="text-xs text-muted-foreground">Lowercase with underscores (e.g. sf500_1078bc)</p>
             </div>
             <div className="space-y-2">
-              <Label>MAC Address</Label>
-              <Input placeholder="e.g. 10:78:bc:00:00:00" value={createMac} onChange={(e) => setCreateMac(e.target.value)} />
-            </div>
-            <div className="space-y-2">
               <Label>Grant access to user <span className="text-muted-foreground font-normal">(optional)</span></Label>
               {createAssignedUser ? (
                 <div className="flex items-center justify-between p-2.5 bg-muted rounded-lg border border-border">
@@ -695,7 +689,7 @@ const AdminDevicePanel: React.FC = () => {
               )}
             </div>
             <div className="flex gap-3 pt-2">
-              <Button variant="outline" className="flex-1" onClick={() => setCreateOpen(false)}>Cancel</Button>
+              <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setCreateOpen(false)}>Cancel</Button>
               <Button className="flex-1" onClick={handleCreate} disabled={creating}>
                 {creating && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
                 Create Device

@@ -754,14 +754,14 @@ const DeviceRegistration: React.FC = () => {
                       setSelectedMethod('manual');
                     }}
                     variant="outline"
-                    className="flex-1"
+                    className="flex-1 border-slate-300"
                   >
                     Use Manual Entry
                   </Button>
                 </div>
 
                 <p className="text-xs text-center text-muted-foreground">
-                  The scanner will automatically detect device information from the QR code
+                  The scanner will automatically detect device ID from QR code
                 </p>
               </CardContent>
             </Card>

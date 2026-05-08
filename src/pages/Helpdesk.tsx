@@ -332,7 +332,7 @@ const CaseDetailView = ({
                 size="sm"
                 onClick={handleCancelEdit}
                 disabled={submittingSolution}
-                className="w-24 border-[1px] border-slate-300 text-foreground hover:bg-muted"
+                className="w-24 border-slate-300"
               >
                 Cancel
               </Button>
@@ -364,7 +364,7 @@ const CaseDetailView = ({
                   variant="outline"
                   size="sm"
                   onClick={() => { onSolutionChange(c.solution ?? ''); setIsEditingSolution(true); }}
-                  className="border-[1px] border-slate-300 text-foreground hover:bg-muted"
+                  className="border-slate-300"
                 >
                   {c.solution ? 'Edit' : 'Add Solution'}
                 </Button>
@@ -910,6 +910,7 @@ const Helpdesk = () => {
                   variant="outline"
                   size="sm"
                   type="button"
+                  className="border-slate-300"
                   onClick={() => formFileRef.current?.click()}
                 >
                   <Paperclip className="h-3.5 w-3.5 mr-1.5" /> Attach file
@@ -937,7 +938,7 @@ const Helpdesk = () => {
             <div className="flex gap-3 pt-1">
               <Button
                 variant="outline"
-                className="flex-1"
+                className="flex-1 border-slate-300"
                 onClick={() => { setOpenCaseDialog(false); setForm(EMPTY_FORM); setFormFiles([]); }}
               >
                 Cancel

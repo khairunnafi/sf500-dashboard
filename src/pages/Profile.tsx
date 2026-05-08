@@ -401,7 +401,7 @@ const Profile: React.FC = () => {
               <p className="text-lg text-slate-800">{error || 'Profile information is unavailable.'}</p>
               <Button
                 variant="outline"
-                className="rounded-xl border-slate-400 text-slate-800 hover:bg-slate-100"
+                className="border-slate-300"
                 onClick={loadProfile}
               >
                 Retry
@@ -619,7 +619,7 @@ const Profile: React.FC = () => {
                   <Button
                     type="button"
                     variant="outline"
-                    className="flex-1 h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
+                    className="flex-1 h-11 border-slate-300"
                     onClick={handleCancel}
                     disabled={isSaving}
                   >
@@ -630,14 +630,14 @@ const Profile: React.FC = () => {
                 <>
                   <Button
                     variant="outline"
-                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
+                    className="w-full h-11 border-slate-300"
                     onClick={() => setIsEditing(true)}
                   >
                     Edit Profile
                   </Button>
                   <Button
                     variant="outline"
-                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
+                    className="w-full h-11 border-slate-300"
                     disabled={isSendingReset}
                     onClick={() => setShowResetConfirm(true)}
                   >

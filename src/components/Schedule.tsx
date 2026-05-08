@@ -622,7 +622,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
             <Button
               variant="outline"
               onClick={() => setIsOpen(false)}
-              className="w-full bg-white text-foreground border-border hover:bg-muted"
+              className="w-full border-slate-300"
             >
               Cancel
             </Button>

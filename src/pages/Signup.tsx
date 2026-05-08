@@ -162,7 +162,7 @@ const Signup: React.FC = () => {
                   onClick={handleResend}
                   disabled={isResending}
                   variant="outline"
-                  className="w-full border-slate-300 text-slate-700"
+                  className="w-full border-slate-300"
                 >
                   {isResending ? (
                     <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Sending...</>

@@ -218,7 +218,7 @@ const UserManagement: React.FC = () => {
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{formatDate(user.created_at)}</TableCell>
                   <TableCell>
-                    <DropdownMenu>
+                    <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
@@ -248,7 +248,10 @@ const UserManagement: React.FC = () => {
       </div>
 
       {/* Add User Dialog */}
-      <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+      <Dialog open={isAddDialogOpen} onOpenChange={(open) => {
+        setIsAddDialogOpen(open);
+        if (!open) setTimeout(() => document.body.style.removeProperty('pointer-events'), 0);
+      }}>
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Add User</DialogTitle>
@@ -278,7 +281,7 @@ const UserManagement: React.FC = () => {
               </Select>
             </div>
             <div className="flex gap-3 pt-2">
-              <Button variant="outline" className="flex-1" onClick={() => setIsAddDialogOpen(false)}>Cancel</Button>
+              <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setIsAddDialogOpen(false)}>Cancel</Button>
               <Button className="flex-1" onClick={handleAddUser}>Create User</Button>
             </div>
           </div>
@@ -286,7 +289,10 @@ const UserManagement: React.FC = () => {
       </Dialog>
 
       {/* Edit User Dialog */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+      <Dialog open={isEditDialogOpen} onOpenChange={(open) => {
+        setIsEditDialogOpen(open);
+        if (!open) setTimeout(() => document.body.style.removeProperty('pointer-events'), 0);
+      }}>
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Edit User</DialogTitle>
@@ -323,7 +329,7 @@ const UserManagement: React.FC = () => {
               />
             </div>
             <div className="flex gap-3 pt-2">
-              <Button variant="outline" className="flex-1" onClick={() => setIsEditDialogOpen(false)}>Cancel</Button>
+              <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setIsEditDialogOpen(false)}>Cancel</Button>
               <Button className="flex-1" onClick={handleEditUser}>Save Changes</Button>
             </div>
           </div>

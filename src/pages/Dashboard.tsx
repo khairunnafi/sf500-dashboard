@@ -986,7 +986,7 @@ const Dashboard = () => {
               <Button
                 variant="outline"
                 onClick={() => setIsExportDialogOpen(false)}
-                className="flex-1 py-3 bg-white text-foreground border-[1px] border-slate-300 hover:bg-muted transition-all"
+                className="flex-1 border-slate-300"
               >
                 Cancel
               </Button>

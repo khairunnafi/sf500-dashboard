@@ -326,7 +326,7 @@ const SchedulePage: React.FC = () => {
                         </Badge>
                         
                         {/* 3-dot menu */}
-                        <DropdownMenu>
+                        <DropdownMenu modal={false}>
                           <DropdownMenuTrigger asChild>
                             <button
                               type="button"

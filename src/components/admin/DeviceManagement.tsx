@@ -130,10 +130,10 @@ const DeviceManagement: React.FC = () => {
 
   // Device CRUD handlers
   const handleAddDevice = async () => {
-    if (!deviceForm.device_id.trim() || !deviceForm.device_name.trim()) {
+    if (!deviceForm.device_name.trim()) {
       toast({
         title: 'Validation Error',
-        description: 'Device MAC and name are required',
+        description: 'Device name is required',
         variant: 'destructive'
       });
       return;
@@ -728,7 +728,7 @@ const DeviceManagement: React.FC = () => {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="flex-1"
+                        className="flex-1 border-slate-300"
                         onClick={() => openViewDevice(device)}
                       >
                         <Eye className="h-4 w-4 mr-1" />
@@ -737,7 +737,7 @@ const DeviceManagement: React.FC = () => {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="flex-1"
+                        className="flex-1 border-slate-300"
                         onClick={() => openConfigureSensors(device)}
                       >
                         <Settings className="h-4 w-4 mr-1" />
@@ -766,18 +766,6 @@ const DeviceManagement: React.FC = () => {
           </DialogHeader>
           
           <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="device_id">Device MAC Address *</Label>
-              <Input
-                id="device_id"
-                placeholder="34EAE7F0701C"
-                value={deviceForm.device_id}
-                onChange={(e) => setDeviceForm({...deviceForm, device_id: e.target.value.toUpperCase()})}
-                maxLength={12}
-              />
-              <p className="text-xs text-gray-500">Example: 34EAE7F0701C (12 hex characters, no colons)</p>
-            </div>
-
             <div className="space-y-2">
               <Label htmlFor="device_name">Device Name *</Label>
               <Input
@@ -809,10 +797,10 @@ const DeviceManagement: React.FC = () => {
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsAddDeviceOpen(false)}>
+            <Button variant="outline" className="border-slate-300" onClick={() => setIsAddDeviceOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleAddDevice} className="bg-teal-600 hover:bg-teal-700">
+            <Button onClick={handleAddDevice}>
               💾 Register Device
             </Button>
           </DialogFooter>
@@ -832,7 +820,7 @@ const DeviceManagement: React.FC = () => {
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <h3 className="text-lg font-semibold">🔧 Configured Sensors ({deviceSensors.length})</h3>
-              <Button onClick={openAddSensor} size="sm" className="bg-teal-600 hover:bg-teal-700">
+              <Button onClick={openAddSensor} size="sm">
                 <Plus className="h-4 w-4 mr-2" />
                 Add Sensor
               </Button>
@@ -912,7 +900,7 @@ const DeviceManagement: React.FC = () => {
           </div>
 
           <DialogFooter className="flex justify-between">
-            <Button variant="outline" onClick={() => setIsConfigureSensorsOpen(false)}>
+            <Button variant="outline" className="border-slate-300" onClick={() => setIsConfigureSensorsOpen(false)}>
               Close
             </Button>
             <div className="flex gap-2">
@@ -1053,13 +1041,13 @@ const DeviceManagement: React.FC = () => {
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsAddSensorOpen(false)}>
+            <Button variant="outline" className="border-slate-300" onClick={() => setIsAddSensorOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={() => handleAddSensor(false)} variant="outline">
+            <Button onClick={() => handleAddSensor(false)} variant="outline" className="border-slate-300">
               💾 Add Sensor
             </Button>
-            <Button onClick={() => handleAddSensor(true)} className="bg-teal-600 hover:bg-teal-700">
+            <Button onClick={() => handleAddSensor(true)}>
               💾 Add & Push Config
             </Button>
           </DialogFooter>

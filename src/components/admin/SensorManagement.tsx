@@ -380,7 +380,7 @@ const SensorManagement: React.FC = () => {
                 <CardDescription>Configure and manage your Modbus sensors dynamically</CardDescription>
               </div>
             </div>
-            <Button onClick={openAddModal} className="bg-blue-600 hover:bg-blue-700">
+            <Button onClick={openAddModal}>
               <Plus className="h-4 w-4 mr-2" />
               Add New Sensor
             </Button>
@@ -456,7 +456,7 @@ const SensorManagement: React.FC = () => {
 
           {/* Filter Actions */}
           <div className="flex items-center gap-2">
-            <Button onClick={applyFilters} className="bg-cyan-500 hover:bg-cyan-600">
+            <Button onClick={applyFilters}>
               <Filter className="h-4 w-4 mr-2" />
               Apply Filter
             </Button>
@@ -624,11 +624,11 @@ const SensorManagement: React.FC = () => {
                       </span>
                     </div>
                     <div className="flex items-center gap-2 pt-2">
-                      <Button size="sm" variant="outline" className="flex-1" onClick={() => openViewModal(sensor)}>
+                      <Button size="sm" variant="outline" className="flex-1 border-slate-300" onClick={() => openViewModal(sensor)}>
                         <Eye className="h-3 w-3 mr-1" />
                         View
                       </Button>
-                      <Button size="sm" variant="outline" className="flex-1" onClick={() => openEditModal(sensor)}>
+                      <Button size="sm" variant="outline" className="flex-1 border-slate-300" onClick={() => openEditModal(sensor)}>
                         <Pencil className="h-3 w-3 mr-1" />
                         Edit
                       </Button>
@@ -824,10 +824,10 @@ const SensorManagement: React.FC = () => {
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsAddModalOpen(false)}>
+            <Button variant="outline" className="border-slate-300" onClick={() => setIsAddModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleAddSensor} className="bg-blue-600 hover:bg-blue-700">
+            <Button onClick={handleAddSensor}>
               <Plus className="h-4 w-4 mr-2" />
               Save Sensor
             </Button>
@@ -978,10 +978,10 @@ const SensorManagement: React.FC = () => {
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsEditModalOpen(false)}>
+            <Button variant="outline" className="border-slate-300" onClick={() => setIsEditModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleEditSensor} className="bg-blue-600 hover:bg-blue-700">
+            <Button onClick={handleEditSensor}>
               Save Changes
             </Button>
           </DialogFooter>
@@ -1066,7 +1066,7 @@ const SensorManagement: React.FC = () => {
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsViewModalOpen(false)}>
+            <Button variant="outline" className="border-slate-300" onClick={() => setIsViewModalOpen(false)}>
               Close
             </Button>
             <Button onClick={() => {
