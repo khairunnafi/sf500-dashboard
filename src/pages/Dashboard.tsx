@@ -625,7 +625,6 @@ const Dashboard = () => {
     const end = new Date();
     const start = new Date();
     start.setDate(start.getDate() - days);
-    
     setExportStart(start.toISOString().slice(0, 10));
     setExportEnd(end.toISOString().slice(0, 10));
   };
@@ -991,7 +990,7 @@ const Dashboard = () => {
                 className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
                   disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 border-[1px] border-slate-300"
               >
-                Download
+                Export CSV
               </Button>
             </div>
           </DialogContent>

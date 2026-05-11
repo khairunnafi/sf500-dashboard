@@ -39,7 +39,9 @@ const App = () => {
     const initSearch = new URLSearchParams(window.location.search);
     const initHash = window.location.hash;
     const RECOVERY_HASH_MARKER = 'type=recovery';
-    const isEmailVerifyLoad = initSearch.has('code') && !initHash.includes(RECOVERY_HASH_MARKER);
+    // Only treat ?code= as email verification when there is no OAuth provider state param.
+    // Google OAuth also uses ?code= but always pairs it with ?state= in the URL.
+    const isEmailVerifyLoad = initSearch.has('code') && !initSearch.has('state') && !initHash.includes(RECOVERY_HASH_MARKER);
 
     // Non-PKCE recovery hash: redirect straight to reset-password, preserving the hash tokens
     if (initHash.includes(RECOVERY_HASH_MARKER) && !window.location.pathname.includes('/reset-password')) {

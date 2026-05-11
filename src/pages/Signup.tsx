@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase';
 import { ArrowLeft, Mail, Loader2 } from 'lucide-react';
+import GoogleSignInButton from '@/components/GoogleSignInButton';
 
 const Signup: React.FC = () => {
   const [name, setName] = useState('');
@@ -270,6 +271,18 @@ const Signup: React.FC = () => {
               >
                 {isLoading ? 'Creating Account...' : 'Register'}
               </Button>
+
+              {/* Divider */}
+              <div className="relative my-2">
+                <div className="absolute inset-0 flex items-center">
+                  <span className="w-full border-t border-slate-200" />
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="bg-white px-3 text-slate-400">or</span>
+                </div>
+              </div>
+
+              <GoogleSignInButton />
             </form>
           </div>
         </div>
