@@ -43,8 +43,7 @@ interface WaterLevelCardProps {
   tankHeightMm?: number;
   maxCapacityLitres?: number;
   lowThreshold?: number;
-  onTankHeightChange?: (newHeight: number) => void;
-  onMaxCapacityChange?: (litres: number) => void;
+  onTankConfigChange?: (heightMm: number, capacityLitres: number) => void;
   sensorData?: SensorDataHistory[] | null;
   deviceName?: string | null;
   loading?: boolean;
@@ -56,8 +55,7 @@ const WaterLevelCard = ({
   tankHeightMm = 320,
   maxCapacityLitres = 0,
   lowThreshold = 20,
-  onTankHeightChange,
-  onMaxCapacityChange,
+  onTankConfigChange,
   sensorData,
   deviceName,
   loading = false,
@@ -170,8 +168,7 @@ const WaterLevelCard = ({
       toast({ title: "Invalid capacity", description: "Please enter a valid max capacity in litres.", variant: "destructive" });
       return;
     }
-    onTankHeightChange?.(newHeight);
-    onMaxCapacityChange?.(newCapacity);
+    onTankConfigChange?.(newHeight, newCapacity);
     logActivity({ device: deviceName, category: 'config', action: `Tank config updated: height ${newHeight}mm, max capacity ${newCapacity}L`, detail: { height: newHeight, maxCapacity: newCapacity } });
     toast({ title: "Tank settings updated", description: `Height: ${newHeight}mm · Max: ${newCapacity} L` });
     setIsDialogOpen(false);

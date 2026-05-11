@@ -106,19 +106,19 @@ function buildLogTriggeredMessage(id: AlarmId, vals: LatestValues): string {
       ? (maxCapacityLitres / tankHeightMm) * mm
       : null;
   switch (id) {
-    case 'device_offline':      return 'Device offline alarm: no data received';
-    case 'ec_sensor_missing':   return 'EC sensor alarm: sensor not responding';
-    case 'wl_sensor_missing':   return 'Water level sensor alarm: sensor not responding';
-    case 'ec_low':              return `EC low alarm: ${ecMs?.toFixed(2) ?? '?'} mS/cm (min ${ecThreshold.min})`;
-    case 'ec_high':             return `EC high alarm: ${ecMs?.toFixed(2) ?? '?'} mS/cm (max ${ecThreshold.max})`;
+    case 'device_offline':      return 'Alarm triggered: Device offline — no data received';
+    case 'ec_sensor_missing':   return 'Alarm triggered: EC sensor missing — not responding';
+    case 'wl_sensor_missing':   return 'Alarm triggered: Water level sensor missing — not responding';
+    case 'ec_low':              return `Alarm triggered: EC low · ${ecMs?.toFixed(2) ?? '?'} mS/cm (min ${ecThreshold.min})`;
+    case 'ec_high':             return `Alarm triggered: EC high · ${ecMs?.toFixed(2) ?? '?'} mS/cm (max ${ecThreshold.max})`;
     case 'wl_low': {
       const currentL = wl !== null ? toL(wl) : null;
       const minL = toL(waterlevelMin);
       return currentL !== null && minL !== null
-        ? `Water level alarm: ${currentL.toFixed(1)} L (min ${minL.toFixed(1)} L)`
-        : `Water level alarm: ${wl ?? '?'} mmH₂O (min ${waterlevelMin})`;
+        ? `Alarm triggered: Water level low · ${currentL.toFixed(1)} L (min ${minL.toFixed(1)} L)`
+        : `Alarm triggered: Water level low · ${wl ?? '?'} mmH₂O (min ${waterlevelMin})`;
     }
-    case 'auto_dosing_alarm':   return 'Auto-dosing alarm: no EC response after 3 doses';
+    case 'auto_dosing_alarm':   return 'Alarm triggered: Auto-dosing stopped · EC did not respond';
   }
 }
 
@@ -136,13 +136,13 @@ function buildLogAckedMessage(id: AlarmId): string {
 
 function buildLogNormalizedMessage(id: AlarmId): string {
   switch (id) {
-    case 'device_offline':      return 'Device offline alarm cleared';
-    case 'ec_sensor_missing':   return 'EC sensor alarm cleared';
-    case 'wl_sensor_missing':   return 'Water level sensor alarm cleared';
-    case 'ec_low':              return 'EC low alarm cleared';
-    case 'ec_high':             return 'EC high alarm cleared';
-    case 'wl_low':              return 'Water level alarm cleared';
-    case 'auto_dosing_alarm':   return 'Auto-dosing alarm cleared';
+    case 'device_offline':      return 'Alarm normalized: Device back online';
+    case 'ec_sensor_missing':   return 'Alarm normalized: EC sensor back online';
+    case 'wl_sensor_missing':   return 'Alarm normalized: Water level sensor back online';
+    case 'ec_low':              return 'Alarm normalized: EC low resolved';
+    case 'ec_high':             return 'Alarm normalized: EC high resolved';
+    case 'wl_low':              return 'Alarm normalized: Water level restored';
+    case 'auto_dosing_alarm':   return 'Alarm normalized: Auto-dosing alarm cleared';
   }
 }
 

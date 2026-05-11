@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, saveWaterCapacity, logActivity } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -588,42 +588,34 @@ const Dashboard = () => {
     }
   };
 
-  const handleMaxCapacityChange = (litres: number) => {
-    setMaxCapacityLitres(litres);
-    localStorage.setItem('tankMaxCapacityLitres', String(litres));
-    if (selectedDeviceName) {
-      saveWaterCapacity(selectedDeviceName, litres);
-    }
-  };
-
-  const handleTankHeightChange = async (newHeight: number) => {
+  const handleTankConfigChange = async (newHeight: number, newCapacity: number) => {
     setTankHeightMm(newHeight);
-    // Save to new sensor_config table
+    setMaxCapacityLitres(newCapacity);
+    localStorage.setItem('tankMaxCapacityLitres', String(newCapacity));
     if (selectedDeviceName) {
-      const { saveWaterLevelConfig } = await import('@/lib/supabase');
-      const result = await saveWaterLevelConfig(selectedDeviceName, newHeight);
+      const { saveTankConfig } = await import('@/lib/supabase');
+      const result = await saveTankConfig(selectedDeviceName, newHeight, newCapacity);
       if (result.success) {
         toast({
-          title: "Tank height updated",
-          description: `Tank height set to ${newHeight} mm`,
+          title: "Tank settings updated",
+          description: `Height: ${newHeight} mm · Capacity: ${newCapacity} L`,
         });
-        // Config is already updated in state, no need to reload
       } else {
         toast({
           title: "Update failed",
-          description: result.error || "Could not save tank height configuration. Please check the browser console for details.",
+          description: result.error || "Could not save tank configuration.",
           variant: "destructive",
         });
-        // Reload config on error to revert to saved values
         const wlResult = await getWaterLevelConfig(selectedDeviceName);
-        if (wlResult.success && wlResult.tankMax !== undefined) {
-          setTankHeightMm(wlResult.tankMax);
+        if (wlResult.success) {
+          if (wlResult.tankMax !== undefined) setTankHeightMm(wlResult.tankMax);
+          if (wlResult.tankCapacityLitres !== undefined) setMaxCapacityLitres(wlResult.tankCapacityLitres);
         }
       }
     } else {
       toast({
         title: "No device selected",
-        description: "Please select a device before updating tank height.",
+        description: "Please select a device before updating tank settings.",
         variant: "destructive",
       });
     }
@@ -1157,8 +1149,7 @@ const Dashboard = () => {
               tankHeightMm={tankHeightMm}
               maxCapacityLitres={maxCapacityLitres}
               lowThreshold={25}
-              onTankHeightChange={handleTankHeightChange}
-              onMaxCapacityChange={handleMaxCapacityChange}
+              onTankConfigChange={handleTankConfigChange}
               sensorData={displayData}
               deviceName={selectedDeviceName}
               loading={false}

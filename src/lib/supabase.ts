@@ -461,6 +461,28 @@ export async function saveWaterCapacity(deviceName: string, maxCapacityLitres: n
 }
 
 /**
+ * Save both tank height (max_thres) and capacity (min_thres) in a single write.
+ * Replaces calling saveWaterLevelConfig + saveWaterCapacity separately, which
+ * caused a race condition that inserted duplicate sensor_config rows.
+ */
+export async function saveTankConfig(
+  deviceName: string,
+  tankHeightMm: number,
+  maxCapacityLitres: number,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const sensors = await getDeviceSensorInfo(deviceName)
+    if (!sensors || sensors.length === 0) return { success: false, error: `No sensors found for device: ${deviceName}` }
+    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
+    if (!wlSensor) return { success: false, error: `Water Level sensor not found for device: ${deviceName}` }
+    return upsertSensorConfig(deviceName, wlSensor.sensor_id, { max_thres: tankHeightMm, min_thres: maxCapacityLitres }, 'saveTankConfig')
+  } catch (err: any) {
+    console.error('❌ saveTankConfig exception:', err)
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
+  }
+}
+
+/**
  * Get user's location (city/state) from device_management table
  * Gets location from the specified device, or the first device if not specified
  * @param deviceName - Optional device name to get location from. If not provided, uses selectedDeviceName from localStorage or first device
