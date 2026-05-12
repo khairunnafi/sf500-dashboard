@@ -83,7 +83,7 @@ function buildMessage(params: {
   const { alarmId, alarmMessage, device, siteName } = params
   const title = siteName ? `${siteName} (${device})` : device
   return [
-    `*SF500 Alarm — ${title}*`,
+    `*Alarm — ${title}*`,
     `Alarm: ${alarmMessage}`,
     `_Action: ${getAction(alarmId)}_`,
   ].join('\n')
@@ -225,7 +225,7 @@ serve(async (req) => {
   const { data: deviceRow } = await sb
     .from('device_management')
     .select('site_name')
-    .eq('device_name', device)
+    .eq('device', device)
     .maybeSingle()
   const siteName = deviceRow?.site_name ?? null
 

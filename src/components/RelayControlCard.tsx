@@ -285,6 +285,23 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
 
   const { toast } = useToast();
 
+  // Reset all relay tracking state when device changes to prevent cross-device bleed
+  useEffect(() => {
+    setRelayState({
+      relay1_input: false,
+      relay2_input: false,
+      relay1_output: false,
+      relay2_output: false,
+      synced: true
+    });
+    setIsManuallyOn(false);
+    manuallyOnRelayRef.current = null;
+    shouldMaintainManualStateRef.current = false;
+    setR1EndMs(null);
+    setR2EndMs(null);
+    setSelectedRelay('1');
+  }, [deviceName]);
+
   // Connect to MQTT broker
   useEffect(() => {
     // Derive MAC suffix from device name

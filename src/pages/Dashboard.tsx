@@ -127,12 +127,36 @@ const Dashboard = () => {
         .from('device_management')
         .select('id, device, mac, status, site_name, updated_at')
         .in('device', allowedDevices);
-      
+
       if (devicesError) {
         console.error('Error fetching devices:', devicesError);
       } else {
         devices = data || [];
       }
+
+      // Fetch true "last seen" from sensor_metrics (firmware-only writes) so that
+      // dashboard config changes don't pollute the online/offline timestamp.
+      let lastSeenMap: Record<string, string> = {};
+      const { data: rpcData, error: rpcError } = await supabase.rpc('get_device_last_seen');
+      if (!rpcError && rpcData) {
+        (rpcData as any[]).forEach((row) => { lastSeenMap[row.device] = row.last_seen; });
+      } else {
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const { data: lsData } = await supabase
+          .from('sensor_metrics')
+          .select('device, updated_at')
+          .in('device', allowedDevices)
+          .gte('updated_at', since)
+          .order('updated_at', { ascending: false })
+          .limit(200);
+        if (lsData) {
+          lsData.forEach((row: { device: string; updated_at: string }) => {
+            if (!lastSeenMap[row.device]) lastSeenMap[row.device] = row.updated_at;
+          });
+        }
+      }
+
+      devices = devices.map((d) => ({ ...d, last_seen: lastSeenMap[d.device] || null }));
     }
 
     setUserDevices(devices || []);
@@ -383,15 +407,15 @@ const Dashboard = () => {
     return () => clearInterval(interval);
   }, [selectedDeviceMAC, lastMessageTimestamp]);
 
-  // Seed lastUpdate immediately from device_management.updated_at when the selected device changes.
-  // This is the same source the device card uses, so banner and card always agree for offline devices.
-  // When the device comes online and real MQTT messages arrive, lastMessageTimestamp will be set
-  // and we update lastUpdate to the live arrival time.
+  // Seed lastUpdate from sensor_metrics last_seen when the selected device changes.
+  // last_seen is firmware-only (sensor_metrics), so config writes don't pollute the timestamp.
+  // When the device comes online and real MQTT messages arrive, lastMessageTimestamp takes over.
   useEffect(() => {
     if (!selectedDeviceMAC) return;
     const selectedDevice = userDevices.find((d) => d.mac === selectedDeviceMAC);
-    if (selectedDevice?.updated_at) {
-      setLastUpdate(new Date(selectedDevice.updated_at));
+    const seed = selectedDevice?.last_seen || selectedDevice?.updated_at;
+    if (seed) {
+      setLastUpdate(new Date(seed));
     }
   }, [selectedDeviceMAC, userDevices]);
 
@@ -1040,12 +1064,12 @@ const Dashboard = () => {
                   <div className="space-y-2">
                     {userDevices.map((device) => {
                       const isSelected = selectedDeviceMAC === device.mac;
-                      const isOnlineDevice = device.updated_at
-                        ? Date.now() - new Date(device.updated_at).getTime() < 2 * 60 * 1000
+                      const isOnlineDevice = device.last_seen
+                        ? Date.now() - new Date(device.last_seen).getTime() < 5 * 60 * 1000
                         : false;
                       const displayName = device.site_name || device.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE';
                       const subName = device.device?.replace(/_/g, '-').toUpperCase() || '';
-                      const lastSeenText = device.updated_at ? timeAgo(device.updated_at) : null;
+                      const lastSeenText = device.last_seen ? timeAgo(device.last_seen) : null;
 
                       return (
                         <div
