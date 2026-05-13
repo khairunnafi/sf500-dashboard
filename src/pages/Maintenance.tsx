@@ -238,7 +238,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card">
+        <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Warranty Settings</DialogTitle>
           </DialogHeader>
@@ -246,7 +246,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
             <div className="space-y-3">
               <p className="text-xs font-semibold text-muted-foreground">Edit Start Date</p>
               <div className="space-y-1.5">
-                <div className="relative">
+                <div className="relative grid w-full">
                   <Input
                     type="date"
                     value={startInput}
@@ -299,7 +299,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
       </Dialog>
 
       <Dialog open={policyOpen} onOpenChange={setPolicyOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl shadow-2xl border-border bg-card">
+        <DialogContent className="sm:max-w-md rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Warranty Policy</DialogTitle>
           </DialogHeader>
@@ -614,7 +614,7 @@ function CalibrationCard({
       </div>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card">
+        <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Edit Calibration — {editTarget?.sensor_label}</DialogTitle>
           </DialogHeader>
@@ -653,7 +653,7 @@ function CalibrationCard({
       </Dialog>
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card">
+        <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Add Sensor to Maintain</DialogTitle>
           </DialogHeader>
@@ -694,7 +694,7 @@ function CalibrationCard({
             </div>
             <div className="space-y-1.5">
               <Label>First Due Date</Label>
-              <div className="relative">
+              <div className="relative grid w-full">
                 <Input
                   type="date"
                   value={firstDue}

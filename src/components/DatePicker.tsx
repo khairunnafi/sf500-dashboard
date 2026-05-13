@@ -113,30 +113,34 @@ export const DatePicker = ({
           <label className="text-xs font-semibold text-slate-600 mb-1.5 block">
             Start Date
           </label>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => onStartDateChange(e.target.value)}
-            min={minDate}
-            max={today}
-            className="w-full px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
-              focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium"
-          />
+          <div className="grid">
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => onStartDateChange(e.target.value)}
+              min={minDate}
+              max={today}
+              className="w-full min-w-0 px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
+                focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium"
+            />
+          </div>
         </div>
 
         <div>
           <label className="text-xs font-semibold text-slate-600 mb-1.5 block">
             End Date
           </label>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => onEndDateChange(e.target.value)}
-            min={startDate}
-            max={today}
-            className="w-full px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
-              focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium"
-          />
+          <div className="grid">
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => onEndDateChange(e.target.value)}
+              min={startDate}
+              max={today}
+              className="w-full min-w-0 px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
+                focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium"
+            />
+          </div>
         </div>
       </div>
 
