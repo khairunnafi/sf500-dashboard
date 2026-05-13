@@ -113,7 +113,7 @@ export const DatePicker = ({
           <label className="text-xs font-semibold text-slate-600 mb-1.5 block">
             Start Date
           </label>
-          <div className="grid">
+          <div className="grid grid-cols-1">
             <input
               type="date"
               value={startDate}
@@ -130,7 +130,7 @@ export const DatePicker = ({
           <label className="text-xs font-semibold text-slate-600 mb-1.5 block">
             End Date
           </label>
-          <div className="grid">
+          <div className="grid grid-cols-1">
             <input
               type="date"
               value={endDate}

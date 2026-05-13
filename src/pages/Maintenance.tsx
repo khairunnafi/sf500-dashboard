@@ -246,7 +246,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
             <div className="space-y-3">
               <p className="text-xs font-semibold text-muted-foreground">Edit Start Date</p>
               <div className="space-y-1.5">
-                <div className="relative grid w-full">
+                <div className="relative grid grid-cols-1 w-full">
                   <Input
                     type="date"
                     value={startInput}
@@ -694,7 +694,7 @@ function CalibrationCard({
             </div>
             <div className="space-y-1.5">
               <Label>First Due Date</Label>
-              <div className="relative grid w-full">
+              <div className="relative grid grid-cols-1 w-full">
                 <Input
                   type="date"
                   value={firstDue}
