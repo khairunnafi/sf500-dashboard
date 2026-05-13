@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -358,6 +358,14 @@ const DashboardHeader = ({
                   >
                     <User className="h-4 w-4 mr-3 text-muted-foreground" />
                     <span className="font-medium text-foreground">Profile</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem
+                    onClick={() => navigate('/maintenance')}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <Wrench className="h-4 w-4 mr-3 text-muted-foreground" />
+                    <span className="font-medium text-foreground">Maintenance</span>
                   </DropdownMenuItem>
 
                   <DropdownMenuItem

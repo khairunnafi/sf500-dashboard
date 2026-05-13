@@ -17,6 +17,7 @@ import Admin from "./pages/Admin";
 import DeviceRegistration from "./pages/DeviceRegistration";
 import SchedulePage from "./pages/SchedulePage";
 import Helpdesk from "./pages/Helpdesk";
+import Maintenance from "./pages/Maintenance";
 import ActivityPage from "./pages/ActivityPage";
 import InstallPrompt from "./components/InstallPrompt";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -255,6 +256,13 @@ const App = () => {
                 element={
                   !session ? <Navigate to="/login" replace /> :
                   <Helpdesk />
+                }
+              />
+              <Route
+                path="/maintenance"
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  <Maintenance />
                 }
               />
               <Route

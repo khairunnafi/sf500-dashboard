@@ -55,6 +55,34 @@ const PRIORITY_META: Record<CasePriority, { label: string; cls: string }> = {
 
 const EMPTY_FORM = { title: '', description: '', priority: 'medium' as CasePriority, device: 'none' };
 
+// --- Priority keyword config — edit these lists to tune auto-suggestion ---
+const PRIORITY_KEYWORDS: Record<'urgent' | 'high' | 'low', string[]> = {
+  urgent: [
+    'urgent', 'critical', 'emergency', 'down', 'not working', 'completely stopped',
+    'total failure', 'system failure', 'offline', 'no power', 'dead',
+  ],
+  high: [
+    'broken', 'error', 'fail', 'failed', 'failing', "can't", 'cannot', 'unable',
+    'wrong reading', 'incorrect', 'malfunction', 'stuck', 'unresponsive',
+    // dosing-related
+    'dosing', 'dose', 'auto dose', 'auto-dose', 'auto dosing', 'dosing pump',
+    'pump not dosing', 'no dose', 'overdose', 'underdose', 'dosing alarm',
+    'ec not rising', 'ec alarm', 'nutrient',
+  ],
+  low: [
+    'question', 'how to', 'how do', 'wondering', 'suggestion', 'feedback',
+    'improve', 'feature request', 'when will', 'clarify', 'info', 'information',
+  ],
+};
+
+function suggestPriority(title: string, description: string): CasePriority {
+  const text = (title + ' ' + description).toLowerCase();
+  for (const kw of PRIORITY_KEYWORDS.urgent) if (text.includes(kw)) return 'urgent';
+  for (const kw of PRIORITY_KEYWORDS.high)   if (text.includes(kw)) return 'high';
+  for (const kw of PRIORITY_KEYWORDS.low)    if (text.includes(kw)) return 'low';
+  return 'medium';
+}
+
 const formatDate = (iso: string) => {
   const d = new Date(iso);
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) +
@@ -271,7 +299,7 @@ const CaseDetailView = ({
           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Assigned To</p>
           {canAssign ? (
             <Select value={c.assigned_to ?? ''} onValueChange={(v) => onAssign(v)}>
-              <SelectTrigger className="text-sm h-9 w-64 bg-background border-slate-300">
+              <SelectTrigger className="text-sm h-9 w-64 bg-white border-slate-300">
                 <SelectValue placeholder="Select assignee..." />
               </SelectTrigger>
               <SelectContent>
@@ -324,7 +352,7 @@ const CaseDetailView = ({
               onChange={e => onSolutionChange(e.target.value)}
               placeholder="Describe the resolution steps or fix..."
               rows={4}
-              className="resize-none text-sm bg-background border-slate-300"
+              className="resize-none text-sm bg-white border-slate-300"
             />
             <div className="flex justify-end gap-2 mt-3">
               <Button
@@ -332,7 +360,7 @@ const CaseDetailView = ({
                 size="sm"
                 onClick={handleCancelEdit}
                 disabled={submittingSolution}
-                className="w-24 border-slate-300"
+                className="w-24 border-slate-300 bg-white"
               >
                 Cancel
               </Button>
@@ -364,7 +392,7 @@ const CaseDetailView = ({
                   variant="outline"
                   size="sm"
                   onClick={() => { onSolutionChange(c.solution ?? ''); setIsEditingSolution(true); }}
-                  className="border-slate-300"
+                  className="border-slate-300 bg-white"
                 >
                   {c.solution ? 'Edit' : 'Add Solution'}
                 </Button>
@@ -837,10 +865,14 @@ const Helpdesk = () => {
               <label className="text-sm font-medium text-foreground">Title *</label>
               <Input
                 value={form.title}
-                onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
+                onChange={e => setForm(f => {
+                  const next = { ...f, title: e.target.value };
+                  next.priority = suggestPriority(e.target.value, f.description);
+                  return next;
+                })}
                 placeholder="Brief summary of your issue"
                 maxLength={120}
-                className="text-sm py-2.5"
+                className="text-sm py-2.5 border border-slate-300"
               />
             </div>
 
@@ -848,28 +880,23 @@ const Helpdesk = () => {
               <label className="text-sm font-medium text-foreground">Description *</label>
               <Textarea
                 value={form.description}
-                onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+                onChange={e => setForm(f => {
+                  const next = { ...f, description: e.target.value };
+                  next.priority = suggestPriority(f.title, e.target.value);
+                  return next;
+                })}
                 placeholder="Describe the issue in detail"
                 rows={4}
-                className="resize-none text-sm"
+                className="resize-none text-sm border border-slate-300"
               />
             </div>
 
             <div className={`grid gap-4 ${userDevices.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground">Priority</label>
-                <Select
-                  value={form.priority}
-                  onValueChange={v => setForm(f => ({ ...f, priority: v as CasePriority }))}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="low">Low</SelectItem>
-                    <SelectItem value="medium">Medium</SelectItem>
-                    <SelectItem value="high">High</SelectItem>
-                    <SelectItem value="urgent">Urgent</SelectItem>
-                  </SelectContent>
-                </Select>
+                <div className="flex h-10 w-full items-center rounded-md border border-slate-300 bg-background px-3 text-sm text-foreground capitalize">
+                  {form.priority}
+                </div>
               </div>
               {userDevices.length > 1 && (
                 <div className="space-y-1.5">
@@ -878,7 +905,7 @@ const Helpdesk = () => {
                     value={form.device}
                     onValueChange={v => setForm(f => ({ ...f, device: v }))}
                   >
-                    <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                    <SelectTrigger className="border border-slate-300"><SelectValue placeholder="None" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">None</SelectItem>
                       {userDevices.map(d => (

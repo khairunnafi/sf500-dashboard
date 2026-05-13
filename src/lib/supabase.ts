@@ -2024,3 +2024,168 @@ export async function fetchActivityOwners(device: string): Promise<string[]> {
   if (error) return []
   return [...new Set((data ?? []).map((r: any) => r.owner_name).filter(Boolean) as string[])]
 }
+
+// ─── WARRANTY ────────────────────────────────────────────────────────────────
+
+export interface DeviceWarranty {
+  id: string
+  device: string
+  start_date: string
+  end_date: string
+  created_at: string
+  updated_at: string
+}
+
+export async function getDeviceWarranty(device: string): Promise<DeviceWarranty | null> {
+  const { data, error } = await supabase
+    .from('device_warranty')
+    .select('*')
+    .eq('device', device)
+    .maybeSingle()
+  if (error) { console.error('❌ getDeviceWarranty:', error); return null }
+  return data as DeviceWarranty | null
+}
+
+export async function saveDeviceWarranty(
+  device: string,
+  start_date: string,
+  end_date: string
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('device_warranty')
+    .upsert({ device, start_date, end_date, updated_at: new Date().toISOString() }, { onConflict: 'device' })
+  if (error) { console.error('❌ saveDeviceWarranty:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function extendDeviceWarranty(
+  device: string,
+  months: number
+): Promise<{ success: boolean; error?: string }> {
+  const warranty = await getDeviceWarranty(device)
+  if (!warranty) return { success: false, error: 'No warranty found' }
+  const newEnd = new Date(warranty.end_date)
+  newEnd.setMonth(newEnd.getMonth() + months)
+  return saveDeviceWarranty(device, warranty.start_date, newEnd.toISOString().split('T')[0])
+}
+
+// ─── CALIBRATION ─────────────────────────────────────────────────────────────
+
+export interface CalibrationSchedule {
+  id: string
+  device: string
+  sensor_id: string
+  sensor_label: string
+  interval_weeks: number
+  next_due_date: string
+  last_done_date: string | null
+  last_done_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CalibrationHistory {
+  id: string
+  device: string
+  sensor_id: string
+  sensor_label: string
+  due_date: string
+  done_date: string
+  done_by: string
+  done_by_user_id: string | null
+  status: 'on_time' | 'late'
+  created_at: string
+}
+
+export async function getCalibrationSchedules(device: string): Promise<CalibrationSchedule[]> {
+  const { data, error } = await supabase
+    .from('calibration_schedule')
+    .select('*')
+    .eq('device', device)
+    .order('sensor_label')
+  if (error) { console.error('❌ getCalibrationSchedules:', error); return [] }
+  return (data ?? []) as CalibrationSchedule[]
+}
+
+export async function upsertCalibrationSchedule(
+  schedule: Omit<CalibrationSchedule, 'id' | 'created_at' | 'updated_at' | 'last_done_date' | 'last_done_by'>
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('calibration_schedule')
+    .upsert({ ...schedule, updated_at: new Date().toISOString() }, { onConflict: 'device,sensor_id' })
+  if (error) { console.error('❌ upsertCalibrationSchedule:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function updateCalibrationInterval(
+  device: string,
+  sensor_id: string,
+  interval_weeks: number
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('calibration_schedule')
+    .update({ interval_weeks, updated_at: new Date().toISOString() })
+    .eq('device', device)
+    .eq('sensor_id', sensor_id)
+  if (error) { console.error('❌ updateCalibrationInterval:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function markCalibrationDone(
+  schedule: CalibrationSchedule,
+  doneByName: string,
+  doneByUserId: string
+): Promise<{ success: boolean; error?: string }> {
+  const today = new Date().toISOString().split('T')[0]
+  const dueDate = new Date(schedule.next_due_date)
+  const doneDate = new Date(today)
+  const status: 'on_time' | 'late' = doneDate <= dueDate ? 'on_time' : 'late'
+
+  const nextDue = new Date(today)
+  nextDue.setDate(nextDue.getDate() + schedule.interval_weeks * 7)
+  const next_due_date = nextDue.toISOString().split('T')[0]
+
+  const { error: schedErr } = await supabase
+    .from('calibration_schedule')
+    .update({
+      last_done_date: today,
+      last_done_by: doneByName,
+      next_due_date,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', schedule.id)
+  if (schedErr) { console.error('❌ markCalibrationDone schedule:', schedErr); return { success: false, error: schedErr.message } }
+
+  const { error: histErr } = await supabase
+    .from('calibration_history')
+    .insert({
+      device: schedule.device,
+      sensor_id: schedule.sensor_id,
+      sensor_label: schedule.sensor_label,
+      due_date: schedule.next_due_date,
+      done_date: today,
+      done_by: doneByName,
+      done_by_user_id: doneByUserId,
+      status,
+    })
+  if (histErr) { console.error('❌ markCalibrationDone history:', histErr); return { success: false, error: histErr.message } }
+
+  return { success: true }
+}
+
+export async function getCalibrationHistory(device: string, limit = 20): Promise<CalibrationHistory[]> {
+  const { data, error } = await supabase
+    .from('calibration_history')
+    .select('*')
+    .eq('device', device)
+    .order('done_date', { ascending: false })
+    .limit(limit)
+  if (error) { console.error('❌ getCalibrationHistory:', error); return [] }
+  return (data ?? []) as CalibrationHistory[]
+}
+
+export async function deleteCalibrationSchedule(id: string): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase.from('calibration_schedule').delete().eq('id', id)
+  if (error) { console.error('❌ deleteCalibrationSchedule:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
