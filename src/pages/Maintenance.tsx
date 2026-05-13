@@ -246,12 +246,12 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
             <div className="space-y-3">
               <p className="text-xs font-semibold text-muted-foreground">Edit Start Date</p>
               <div className="space-y-1.5">
-                <div className="relative grid grid-cols-1 w-full">
+                <div className="relative grid grid-cols-1 w-full overflow-hidden">
                   <Input
                     type="date"
                     value={startInput}
                     onChange={e => setStartInput(e.target.value)}
-                    className="w-full min-w-0 border-slate-300 pr-9 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                    className="w-full min-w-0 appearance-none border-slate-300 pr-9 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:w-0 [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:p-0"
                   />
                   <Calendar size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
                 </div>
@@ -694,12 +694,12 @@ function CalibrationCard({
             </div>
             <div className="space-y-1.5">
               <Label>First Due Date</Label>
-              <div className="relative grid grid-cols-1 w-full">
+              <div className="relative grid grid-cols-1 w-full overflow-hidden">
                 <Input
                   type="date"
                   value={firstDue}
                   onChange={e => setFirstDue(e.target.value)}
-                  className="w-full min-w-0 border-slate-300 pr-9 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                  className="w-full min-w-0 appearance-none border-slate-300 pr-9 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:w-0 [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:p-0"
                 />
                 <Calendar size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
               </div>

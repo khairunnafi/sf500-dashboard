@@ -113,15 +113,16 @@ export const DatePicker = ({
           <label className="text-xs font-semibold text-slate-600 mb-1.5 block">
             Start Date
           </label>
-          <div className="grid grid-cols-1">
+          <div className="grid grid-cols-1 overflow-hidden">
             <input
               type="date"
               value={startDate}
               onChange={(e) => onStartDateChange(e.target.value)}
               min={minDate}
               max={today}
-              className="w-full min-w-0 px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
-                focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium"
+              className="w-full min-w-0 appearance-none px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
+                focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium
+                [&::-webkit-calendar-picker-indicator]:w-0 [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:p-0"
             />
           </div>
         </div>
@@ -130,15 +131,16 @@ export const DatePicker = ({
           <label className="text-xs font-semibold text-slate-600 mb-1.5 block">
             End Date
           </label>
-          <div className="grid grid-cols-1">
+          <div className="grid grid-cols-1 overflow-hidden">
             <input
               type="date"
               value={endDate}
               onChange={(e) => onEndDateChange(e.target.value)}
               min={startDate}
               max={today}
-              className="w-full min-w-0 px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
-                focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium"
+              className="w-full min-w-0 appearance-none px-3 py-2.5 rounded-lg border-2 border-slate-200 focus:border-primary
+                focus:ring-2 focus:ring-primary/20 outline-none transition-all text-slate-700 text-sm font-medium
+                [&::-webkit-calendar-picker-indicator]:w-0 [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:p-0"
             />
           </div>
         </div>
