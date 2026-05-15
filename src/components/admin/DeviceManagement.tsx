@@ -480,7 +480,7 @@ const DeviceManagement: React.FC = () => {
             </div>
             <Button
               onClick={openAddDevice}
-              className="bg-teal-600 hover:bg-teal-700"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
             >
               <Plus className="h-4 w-4 mr-2" />
               Add New Device
@@ -800,7 +800,7 @@ const DeviceManagement: React.FC = () => {
             <Button variant="outline" className="border-slate-300" onClick={() => setIsAddDeviceOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleAddDevice}>
+            <Button onClick={handleAddDevice} className="bg-emerald-600 hover:bg-emerald-700 text-white">
               💾 Register Device
             </Button>
           </DialogFooter>
@@ -820,7 +820,7 @@ const DeviceManagement: React.FC = () => {
           <div className="space-y-4">
             <div className="flex justify-between items-center">
               <h3 className="text-lg font-semibold">🔧 Configured Sensors ({deviceSensors.length})</h3>
-              <Button onClick={openAddSensor} size="sm">
+              <Button onClick={openAddSensor} size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white">
                 <Plus className="h-4 w-4 mr-2" />
                 Add Sensor
               </Button>
@@ -1044,10 +1044,10 @@ const DeviceManagement: React.FC = () => {
             <Button variant="outline" className="border-slate-300" onClick={() => setIsAddSensorOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={() => handleAddSensor(false)} variant="outline" className="border-slate-300">
+            <Button onClick={() => handleAddSensor(false)} className="bg-emerald-600 hover:bg-emerald-700 text-white">
               💾 Add Sensor
             </Button>
-            <Button onClick={() => handleAddSensor(true)}>
+            <Button onClick={() => handleAddSensor(true)} className="bg-emerald-600 hover:bg-emerald-700 text-white">
               💾 Add & Push Config
             </Button>
           </DialogFooter>

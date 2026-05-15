@@ -1612,8 +1612,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 <Button
                   onClick={handleStart}
                   disabled={noRelayAvailable}
-                  className="w-full py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-primary text-primary-foreground hover:opacity-90 active:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ borderColor: '#4B5563' }}
+                  className="w-full py-6 text-lg font-bold shadow-lg transition-all duration-300 bg-emerald-600 hover:bg-emerald-700 text-white active:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Play className="h-5 w-5 mr-2" />
                   Start
@@ -1864,7 +1863,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             </Button>
             <Button
               onClick={handleSaveRelayNames}
-              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90 shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+              className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg hover:shadow-xl transition-all duration-200"
               disabled={isLoadingDosingTime}
             >
               {isLoadingDosingTime ? 'Saving...' : 'Save Changes'}

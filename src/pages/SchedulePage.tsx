@@ -263,7 +263,7 @@ const SchedulePage: React.FC = () => {
                 type="button"
                 size="icon"
                 variant="outline"
-                className="h-8 w-8 rounded-full bg-white text-foreground border-slate-200 hover:bg-primary hover:text-primary-foreground transition-colors text-lg"
+                className="h-8 w-8 rounded-full bg-white text-foreground border-slate-200 hover:bg-emerald-600 hover:text-white transition-colors text-lg"
                 onClick={() => setIsDialogOpen(true)}
                 title="Add schedule"
               >

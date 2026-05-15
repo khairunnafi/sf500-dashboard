@@ -658,7 +658,7 @@ const DeviceRegistration: React.FC = () => {
                   <Button
                     onClick={handleRegisterDevice}
                     disabled={loading}
-                    className="w-full h-14 rounded-xl text-base font-semibold shadow-lg hover:shadow-xl transition-all duration-300 bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/90 disabled:opacity-50"
+                    className="w-full h-14 rounded-xl text-base font-semibold shadow-lg hover:shadow-xl transition-all duration-300 bg-emerald-600 hover:bg-emerald-700 text-white active:bg-emerald-700 disabled:opacity-50"
                   >
                     {loading ? (
                       <>
@@ -733,7 +733,7 @@ const DeviceRegistration: React.FC = () => {
                   {!isScanning ? (
                     <Button
                       onClick={startQRScanner}
-                      className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
                     >
                       <Camera className="h-4 w-4 mr-2" />
                       Start Scanner

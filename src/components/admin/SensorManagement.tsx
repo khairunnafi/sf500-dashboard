@@ -380,7 +380,7 @@ const SensorManagement: React.FC = () => {
                 <CardDescription>Configure and manage your Modbus sensors dynamically</CardDescription>
               </div>
             </div>
-            <Button onClick={openAddModal}>
+            <Button onClick={openAddModal} className="bg-emerald-600 hover:bg-emerald-700 text-white">
               <Plus className="h-4 w-4 mr-2" />
               Add New Sensor
             </Button>
@@ -827,7 +827,7 @@ const SensorManagement: React.FC = () => {
             <Button variant="outline" className="border-slate-300" onClick={() => setIsAddModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleAddSensor}>
+            <Button onClick={handleAddSensor} className="bg-emerald-600 hover:bg-emerald-700 text-white">
               <Plus className="h-4 w-4 mr-2" />
               Save Sensor
             </Button>
@@ -981,7 +981,7 @@ const SensorManagement: React.FC = () => {
             <Button variant="outline" className="border-slate-300" onClick={() => setIsEditModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleEditSensor}>
+            <Button onClick={handleEditSensor} className="bg-emerald-600 hover:bg-emerald-700 text-white">
               Save Changes
             </Button>
           </DialogFooter>

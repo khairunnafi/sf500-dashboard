@@ -605,7 +605,7 @@ const ECMonitorCard = ({
             </Button>
             <Button
               onClick={handleSave}
-              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90 shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+              className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg hover:shadow-xl transition-all duration-200"
             >
               Save Changes
             </Button>

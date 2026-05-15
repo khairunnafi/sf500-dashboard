@@ -1954,6 +1954,21 @@ export async function logActivity({
         .maybeSingle()
       ownerName = (profile as any)?.name ?? (profile as any)?.full_name ?? user.email?.split('@')[0] ?? null
     }
+    // For alarm events, skip insert if an identical entry already exists within 5 minutes.
+    // This is the server-side backstop against multi-tab race conditions in claimAlarmLog.
+    if (category === 'alarm') {
+      const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString()
+      const { data: existing } = await supabase
+        .from('activity_log')
+        .select('id')
+        .eq('device', device)
+        .eq('action', action)
+        .gte('created_at', fiveMinutesAgo)
+        .limit(1)
+        .maybeSingle()
+      if (existing) return
+    }
+
     await supabase.from('activity_log').insert({
       device,
       category,
@@ -2076,6 +2091,7 @@ export interface CalibrationSchedule {
   device: string
   sensor_id: string
   sensor_label: string
+  maintenance_type: 'clean' | 'calibrate' | null
   interval_weeks: number
   next_due_date: string
   last_done_date: string | null
@@ -2112,21 +2128,20 @@ export async function upsertCalibrationSchedule(
 ): Promise<{ success: boolean; error?: string }> {
   const { error } = await supabase
     .from('calibration_schedule')
-    .upsert({ ...schedule, updated_at: new Date().toISOString() }, { onConflict: 'device,sensor_id' })
+    .upsert({ ...schedule, updated_at: new Date().toISOString() }, { onConflict: 'device,sensor_id,maintenance_type' })
   if (error) { console.error('❌ upsertCalibrationSchedule:', error); return { success: false, error: error.message } }
   return { success: true }
 }
 
 export async function updateCalibrationInterval(
-  device: string,
-  sensor_id: string,
-  interval_weeks: number
+  id: string,
+  interval_weeks: number,
+  maintenance_type: 'clean' | 'calibrate'
 ): Promise<{ success: boolean; error?: string }> {
   const { error } = await supabase
     .from('calibration_schedule')
-    .update({ interval_weeks, updated_at: new Date().toISOString() })
-    .eq('device', device)
-    .eq('sensor_id', sensor_id)
+    .update({ interval_weeks, maintenance_type, updated_at: new Date().toISOString() })
+    .eq('id', id)
   if (error) { console.error('❌ updateCalibrationInterval:', error); return { success: false, error: error.message } }
   return { success: true }
 }

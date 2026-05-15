@@ -368,7 +368,7 @@ const CaseDetailView = ({
                 size="sm"
                 onClick={handleSaveSolution}
                 disabled={submittingSolution || !solutionText.trim()}
-                className="w-24"
+                className="w-24 bg-emerald-600 hover:bg-emerald-700 text-white"
               >
                 {submittingSolution && <Loader2 className="h-3.5 w-3.5 mr-2 animate-spin" />}
                 Save
@@ -971,7 +971,7 @@ const Helpdesk = () => {
                 Cancel
               </Button>
               <Button
-                className="flex-1"
+                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
                 onClick={handleSubmitCase}
                 disabled={submitting || !form.title.trim() || !form.description.trim()}
               >

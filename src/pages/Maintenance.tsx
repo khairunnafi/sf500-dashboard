@@ -24,8 +24,8 @@ import {
 } from '@/lib/supabase'
 
 function fmtDate(dateStr: string) {
-  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-MY', {
-    day: 'numeric', month: 'short', year: 'numeric',
+  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', year: '2-digit',
   })
 }
 
@@ -111,7 +111,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
   const reload = () => getDeviceWarranty(device).then(setWarranty)
 
   const openDialog = () => {
-    setStartInput(warranty?.start_date ?? '')
+    setStartInput(warranty?.start_date ?? new Date().toISOString().split('T')[0])
     setDialogOpen(true)
   }
 
@@ -304,7 +304,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
             <DialogTitle>Warranty Policy</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 pt-1 text-sm text-foreground leading-relaxed">
-            <p>REDtone IoT provides a limited warranty covering:</p>
+            <p>REDtone IOT provides a limited warranty covering:</p>
             <div className="border border-slate-300 rounded-xl overflow-hidden">
               <table className="w-full text-sm">
                 <tbody>
@@ -321,7 +321,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
             </div>
             <p>
               This warranty covers defects in materials and workmanship under normal use.
-              REDtone IoT will repair or replace defective products at its discretion.
+              REDtone IOT will repair or replace defective products at its discretion.
             </p>
             <div>
               <p className="font-semibold mb-2">This warranty does not cover:</p>
@@ -335,7 +335,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
             </div>
             <p>
               To claim warranty service, proof of purchase and issue details must be provided.
-              REDtone IoT is not liable for any indirect or consequential damages.
+              REDtone IOT is not liable for any indirect or consequential damages.
             </p>
           </div>
         </DialogContent>
@@ -367,11 +367,13 @@ function CalibrationCard({
   const [deviceSensors, setDeviceSensors] = useState<ParsedSensorInfo[]>([])
   const [selectedSensorId, setSelectedSensorId] = useState('')
   const [intervalWeeks, setIntervalWeeks] = useState('4')
+  const [maintenanceType, setMaintenanceType] = useState<'clean' | 'calibrate' | ''>('')
   const [firstDue, setFirstDue] = useState('')
   const [addSaving, setAddSaving] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [editTarget, setEditTarget] = useState<CalibrationSchedule | null>(null)
   const [editIntervalWeeks, setEditIntervalWeeks] = useState('4')
+  const [editMaintenanceType, setEditMaintenanceType] = useState<'clean' | 'calibrate' | ''>('')
   const [editSaving, setEditSaving] = useState(false)
 
   const reload = useCallback(async () => {
@@ -393,25 +395,28 @@ function CalibrationCard({
       setDeviceSensors(sensors ?? [])
       setSelectedSensorId('')
       setIntervalWeeks('4')
+      setMaintenanceType('')
       setFirstDue('')
     })
   }, [addOpen, device])
 
-  const availableSensors = deviceSensors.filter(
-    ds => !schedules.some(sc => sc.sensor_id === ds.sensor_id)
-  )
+  const availableSensors = deviceSensors.filter(ds => {
+    const existing = schedules.filter(sc => sc.sensor_id === ds.sensor_id).map(sc => sc.maintenance_type)
+    return !existing.includes('clean') || !existing.includes('calibrate')
+  })
 
   const openEdit = (schedule: CalibrationSchedule) => {
     setEditTarget(schedule)
     setEditIntervalWeeks(String(schedule.interval_weeks))
+    setEditMaintenanceType(schedule.maintenance_type ?? '')
     setEditOpen(true)
   }
 
   const handleEditSave = async () => {
-    if (!editTarget) return
+    if (!editTarget || !editMaintenanceType) return
     setEditSaving(true)
     const weeks = parseInt(editIntervalWeeks)
-    const res = await updateCalibrationInterval(device, editTarget.sensor_id, weeks)
+    const res = await updateCalibrationInterval(editTarget.id, weeks, editMaintenanceType)
     setEditSaving(false)
     if (res.success) {
       toast({ title: 'Interval updated' })
@@ -435,7 +440,7 @@ function CalibrationCard({
   }
 
   const handleAddSensor = async () => {
-    if (!selectedSensorId || !firstDue) return
+    if (!selectedSensorId || !firstDue || !maintenanceType) return
     const sensor = availableSensors.find(s => s.sensor_id === selectedSensorId)
     if (!sensor) return
     setAddSaving(true)
@@ -443,6 +448,7 @@ function CalibrationCard({
       device,
       sensor_id: sensor.sensor_id,
       sensor_label: sensorTypeToLabel(sensor.type),
+      maintenance_type: maintenanceType,
       interval_weeks: parseInt(intervalWeeks),
       next_due_date: firstDue,
     })
@@ -506,6 +512,7 @@ function CalibrationCard({
                   <thead className="bg-muted/50 border-b border-border">
                     <tr>
                       <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Sensor</th>
+                      <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Type</th>
                       <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Status</th>
                       <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Due Date</th>
                       <th className="px-4 py-2.5" />
@@ -515,6 +522,7 @@ function CalibrationCard({
                     {schedules.map(s => (
                       <tr key={s.id} className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
                         <td className="px-4 py-3 font-medium text-foreground">{s.sensor_label}</td>
+                        <td className="px-4 py-3 text-muted-foreground capitalize">{s.maintenance_type ?? '—'}</td>
                         <td className="px-4 py-3">
                           {isOverdue(s)
                             ? <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-600">Overdue</span>
@@ -579,10 +587,11 @@ function CalibrationCard({
               <p className="text-sm font-semibold text-foreground mb-3">History</p>
               <div className="rounded-xl border border-border overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs" style={{ minWidth: 420 }}>
+                  <table className="w-full text-xs" style={{ minWidth: 520 }}>
                     <thead className="bg-muted/50 border-b border-border">
                       <tr>
                         <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Sensor</th>
+                        <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Type</th>
                         <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Due Date</th>
                         <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Done Date</th>
                         <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Done By</th>
@@ -590,20 +599,24 @@ function CalibrationCard({
                       </tr>
                     </thead>
                     <tbody>
-                      {history.map(h => (
-                        <tr key={h.id} className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
-                          <td className="px-4 py-3 text-foreground">{h.sensor_label}</td>
-                          <td className="px-4 py-3 text-muted-foreground">{fmtDate(h.due_date)}</td>
-                          <td className="px-4 py-3 text-foreground">{fmtDate(h.done_date)}</td>
-                          <td className="px-4 py-3 text-foreground">{h.done_by}</td>
-                          <td className="px-4 py-3">
-                            {h.status === 'on_time'
-                              ? <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">On Time</span>
-                              : <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-600">Late</span>
-                            }
-                          </td>
-                        </tr>
-                      ))}
+                      {history.map(h => {
+                        const matchedSchedule = schedules.find(s => s.sensor_id === h.sensor_id)
+                        return (
+                          <tr key={h.id} className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
+                            <td className="px-4 py-3 text-foreground">{h.sensor_label}</td>
+                            <td className="px-4 py-3 text-muted-foreground capitalize">{matchedSchedule?.maintenance_type ?? '—'}</td>
+                            <td className="px-4 py-3 text-muted-foreground">{fmtDate(h.due_date)}</td>
+                            <td className="px-4 py-3 text-foreground">{fmtDate(h.done_date)}</td>
+                            <td className="px-4 py-3 text-foreground">{h.done_by}</td>
+                            <td className="px-4 py-3">
+                              {h.status === 'on_time'
+                                ? <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">On Time</span>
+                                : <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-600">Late</span>
+                              }
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -619,6 +632,18 @@ function CalibrationCard({
             <DialogTitle>Edit Calibration — {editTarget?.sensor_label}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <Label>Type</Label>
+              <Select value={editMaintenanceType} onValueChange={v => setEditMaintenanceType(v as 'clean' | 'calibrate')}>
+                <SelectTrigger className="border-slate-300 bg-white">
+                  <SelectValue placeholder="Select type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="clean">Clean</SelectItem>
+                  <SelectItem value="calibrate">Calibrate</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-1.5">
               <Label>Interval</Label>
               <Select value={editIntervalWeeks} onValueChange={setEditIntervalWeeks}>
@@ -636,7 +661,7 @@ function CalibrationCard({
               <Button
                 className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
                 onClick={handleEditSave}
-                disabled={editSaving}
+                disabled={editSaving || !editMaintenanceType}
               >
                 {editSaving && <Loader2 size={14} className="animate-spin mr-2" />}Save
               </Button>
@@ -680,6 +705,18 @@ function CalibrationCard({
               )}
             </div>
             <div className="space-y-1.5">
+              <Label>Type</Label>
+              <Select value={maintenanceType} onValueChange={v => setMaintenanceType(v as 'clean' | 'calibrate')}>
+                <SelectTrigger className="border-slate-300 bg-white">
+                  <SelectValue placeholder="Select type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="clean">Clean</SelectItem>
+                  <SelectItem value="calibrate">Calibrate</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
               <Label>Interval</Label>
               <Select value={intervalWeeks} onValueChange={setIntervalWeeks}>
                 <SelectTrigger className="border-slate-300 bg-white">
@@ -708,7 +745,7 @@ function CalibrationCard({
               <Button
                 className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
                 onClick={handleAddSensor}
-                disabled={addSaving || !selectedSensorId || !firstDue || availableSensors.length === 0}
+                disabled={addSaving || !selectedSensorId || !maintenanceType || !firstDue || availableSensors.length === 0}
               >
                 {addSaving && <Loader2 size={14} className="animate-spin mr-2" />}Add
               </Button>

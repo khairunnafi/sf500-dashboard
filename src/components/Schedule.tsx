@@ -626,7 +626,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
             >
               Cancel
             </Button>
-            <Button onClick={handleSaveSchedule} className="w-full bg-primary hover:bg-primary/90 text-primary-foreground">
+            <Button onClick={handleSaveSchedule} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white">
               {scheduleToEdit ? 'Update Schedule' : 'Save Schedule'}
             </Button>
           </div>

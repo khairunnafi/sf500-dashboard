@@ -67,8 +67,8 @@ export const DatePicker = ({
   };
 
   const activeClass   = 'bg-primary text-primary-foreground border-primary';
-  const inactiveClass = 'hover:bg-muted';
-  const baseClass     = 'transition-all border-[1px] border-slate-300 text-xs';
+  const inactiveClass = 'hover:bg-emerald-600 hover:text-white hover:border-emerald-600';
+  const baseClass     = 'rounded-full transition-colors border-[1px] border-slate-300 text-xs';
 
   return (
     <div className="space-y-3 py-1">

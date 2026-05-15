@@ -603,7 +603,7 @@ const Profile: React.FC = () => {
               {isEditing ? (
                 <div className="flex gap-3">
                   <Button
-                    className="flex-1 h-11 bg-primary text-white hover:bg-primary/90"
+                    className="flex-1 h-11 bg-emerald-600 hover:bg-emerald-700 text-white"
                     onClick={handleSave}
                     disabled={isSaving}
                   >

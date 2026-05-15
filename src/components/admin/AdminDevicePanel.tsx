@@ -366,7 +366,7 @@ const AdminDevicePanel: React.FC = () => {
         <Button variant="outline" size="icon" onClick={load} title="Refresh">
           <RefreshCw className="h-4 w-4" />
         </Button>
-        <Button onClick={() => setCreateOpen(true)} className="gap-2">
+        <Button onClick={() => setCreateOpen(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white">
           <Plus className="h-4 w-4" /> Add Device
         </Button>
       </div>
@@ -604,7 +604,7 @@ const AdminDevicePanel: React.FC = () => {
                               className="w-20 h-9 text-sm"
                               onKeyDown={(e) => e.key === 'Enter' && handleAddSensor()}
                             />
-                            <Button size="sm" onClick={handleAddSensor} disabled={addingSensor || (!typeDef.fixed && !sensorNum)} className="h-9">
+                            <Button size="sm" onClick={handleAddSensor} disabled={addingSensor || (!typeDef.fixed && !sensorNum)} className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white">
                               {addingSensor ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                             </Button>
                           </div>
@@ -690,7 +690,7 @@ const AdminDevicePanel: React.FC = () => {
             </div>
             <div className="flex gap-3 pt-2">
               <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setCreateOpen(false)}>Cancel</Button>
-              <Button className="flex-1" onClick={handleCreate} disabled={creating}>
+              <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={handleCreate} disabled={creating}>
                 {creating && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
                 Create Device
               </Button>

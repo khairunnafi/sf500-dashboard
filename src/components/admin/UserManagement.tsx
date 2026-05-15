@@ -175,7 +175,7 @@ const UserManagement: React.FC = () => {
             <SelectItem value="user">User</SelectItem>
           </SelectContent>
         </Select>
-        <Button onClick={() => setIsAddDialogOpen(true)} className="gap-2">
+        <Button onClick={() => setIsAddDialogOpen(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white">
           <Plus className="h-4 w-4" /> Add User
         </Button>
       </div>
@@ -282,7 +282,7 @@ const UserManagement: React.FC = () => {
             </div>
             <div className="flex gap-3 pt-2">
               <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setIsAddDialogOpen(false)}>Cancel</Button>
-              <Button className="flex-1" onClick={handleAddUser}>Create User</Button>
+              <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={handleAddUser}>Create User</Button>
             </div>
           </div>
         </DialogContent>
@@ -330,7 +330,7 @@ const UserManagement: React.FC = () => {
             </div>
             <div className="flex gap-3 pt-2">
               <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setIsEditDialogOpen(false)}>Cancel</Button>
-              <Button className="flex-1" onClick={handleEditUser}>Save Changes</Button>
+              <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={handleEditUser}>Save Changes</Button>
             </div>
           </div>
         </DialogContent>

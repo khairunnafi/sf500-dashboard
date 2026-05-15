@@ -208,7 +208,7 @@ const DashboardHeader = ({
                 w-10 h-10 p-0 rounded-lg border-0 relative
                 ${onDeviceManagementClick ? 'cursor-pointer' : ''}
                 ${deviceStatus === 'online'
-                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : deviceStatus === 'connecting'
                   ? 'bg-amber-500 text-white hover:bg-amber-600'
                   : 'bg-red-500 text-white hover:bg-red-600'}
@@ -243,7 +243,7 @@ const DashboardHeader = ({
               className={`
                 w-10 h-10 p-0 rounded-lg border-0 relative
                 ${wifiInfo
-                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'bg-red-500 text-white hover:bg-red-600'}
                 transition-all duration-200 hover:scale-105
               `}

@@ -1011,8 +1011,8 @@ const Dashboard = () => {
                   handleDownload();
                 }}
                 disabled={!exportStart || !exportEnd}
-                className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                  disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 border-[1px] border-slate-300"
+                className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white
+                  disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
               >
                 Export CSV
               </Button>
