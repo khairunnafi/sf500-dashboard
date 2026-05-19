@@ -1,0 +1,52 @@
+import { z } from 'zod';
+
+// MQTT sensor payload — all fields optional; firmware sends different subsets per message.
+// .passthrough() so unknown future fields don't cause parse failure.
+export const mqttPayloadSchema = z
+  .object({
+    ec:   z.number().optional(),
+    temp: z.number().optional(),
+    wl:   z.number().optional(),
+    wifi: z
+      .object({
+        ssid: z.string(),
+        rssi: z.number(),
+        ip:   z.string().optional(),
+      })
+      .optional(),
+    auto: z
+      .object({
+        state:       z.string(),
+        samples:     z.number(),
+        avg:         z.number(),
+        doses_today: z.number(),
+        last_dose:   z.string().optional(),
+      })
+      .optional(),
+    sensors: z.object({ ec: z.boolean(), wl: z.boolean() }).optional(),
+    fw: z.string().optional(),
+  })
+  .passthrough();
+
+export type MqttPayload = z.infer<typeof mqttPayloadSchema>;
+
+// Schedule form — duration + day selection (hour/minute come from constrained dropdowns)
+export const scheduleFormSchema = z
+  .object({
+    duration:   z.number().int().min(1, 'Minimum 1 second').max(900, 'Maximum 900 seconds (15 minutes)'),
+    day:        z.enum(['Daily', 'Weekdays', 'Weekends', 'Custom']),
+    customDays: z.array(z.string()).optional(),
+  })
+  .refine(
+    (d) => d.day !== 'Custom' || (d.customDays?.length ?? 0) > 0,
+    { message: 'Select at least one day for Custom schedule', path: ['customDays'] },
+  );
+
+// Admin panel: create a new device row
+export const createDeviceSchema = z.object({
+  name: z
+    .string()
+    .min(1, 'Device name is required')
+    .max(60, 'Name must be 60 characters or fewer')
+    .regex(/^[a-z0-9_]+$/, 'Use only lowercase letters, numbers, and underscores'),
+});

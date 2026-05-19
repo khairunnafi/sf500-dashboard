@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { QrCode, Radio, FileEdit, ChevronRight, Loader2, Camera, X, Wifi, CheckCircle2, XCircle, AlertCircle, MailWarning } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { supabase } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
 import { queryClient } from '@/App';
 
 const DeviceRegistration: React.FC = () => {
@@ -216,9 +217,10 @@ const DeviceRegistration: React.FC = () => {
       }, 1200);
 
     } catch (error: any) {
+      logError('DeviceRegistration', error);
       toast({
         title: 'Error',
-        description: error.message || 'An unexpected error occurred',
+        description: userFacingError(error),
         variant: 'destructive'
       });
       setLoading(false);
@@ -388,11 +390,12 @@ const DeviceRegistration: React.FC = () => {
         throw new Error(errorData.message || 'Failed to send WiFi credentials');
       }
     } catch (error: any) {
+      logError('DeviceProvisioning', error);
       setProvisioningStatus('failed');
       setIsProvisioning(false);
       toast({
         title: 'Provisioning Failed',
-        description: error.message || 'Failed to send WiFi credentials. Make sure you are connected to the device hotspot.',
+        description: 'Failed to send WiFi credentials. Make sure you are connected to the device hotspot.',
         variant: 'destructive'
       });
     }

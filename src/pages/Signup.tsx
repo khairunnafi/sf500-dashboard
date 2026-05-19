@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
 import { ArrowLeft, Mail, Loader2 } from 'lucide-react';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 
@@ -80,9 +81,10 @@ const Signup: React.FC = () => {
       });
 
       if (error) {
+        logError('Signup', error);
         toast({
           title: 'Registration Failed',
-          description: error.message,
+          description: userFacingError(error),
           variant: 'destructive',
         });
         return;

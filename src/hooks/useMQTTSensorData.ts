@@ -15,6 +15,8 @@ const MAX_HISTORY = 50;
 const MAX_LOG_LINES = 300;
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
+import { logError } from '@/lib/errors';
+import { mqttPayloadSchema } from '@/lib/schemas';
 
 function deriveTopicFromDeviceName(deviceName: string | null): string | null {
   const suffix = deriveDeviceSuffix(deviceName);
@@ -188,10 +190,11 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
         const msgStr = msg.toString();
         let updated = false;
 
-        const jsonData = JSON.parse(msgStr);
+        const parseResult = mqttPayloadSchema.safeParse(JSON.parse(msgStr));
+        if (!parseResult.success) return;
+        const jsonData = parseResult.data;
 
-        if (jsonData && typeof jsonData === 'object') {
-          if (jsonData.ec !== undefined) {
+        if (jsonData.ec !== undefined) {
             const ecValue = Number(jsonData.ec);
             if (!Number.isNaN(ecValue)) {
               latestDataRef.current.ec_val = ecValue * 1000; // convert mS/cm → µS/cm
@@ -248,7 +251,6 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
           if (jsonData.fw) {
             setFwVersion(String(jsonData.fw));
           }
-        }
 
         if (updated) {
           const now = Date.now();
@@ -283,16 +285,21 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     });
 
     client.on('error', (err) => {
-      console.error('MQTT error:', err);
+      logError('MQTT', err);
       setIsConnected(false);
     });
-    
+
+    client.on('offline', () => {
+      logError('MQTT', 'client went offline');
+      setIsConnected(false);
+    });
+
     client.on('close', () => {
       setIsConnected(false);
     });
-    
+
     client.on('reconnect', () => {
-      // Reconnecting to MQTT broker
+      // intentionally empty — reconnect loop is handled by mqtt.js internally
     });
 
     return () => {

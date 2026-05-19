@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
+import { createDeviceSchema } from '@/lib/schemas';
 import { Plus, Trash2, RefreshCw, Loader2, Search, X, Monitor } from 'lucide-react';
 
 interface DeviceRow {
@@ -106,7 +107,7 @@ const AdminDevicePanel: React.FC = () => {
         device: Array.isArray(u.device) ? u.device : [],
       }));
 
-      let lastSeenMap: Record<string, string> = {};
+      const lastSeenMap: Record<string, string> = {};
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_device_last_seen');
       if (!rpcError && rpcData) {
         (rpcData as any[]).forEach((row) => { lastSeenMap[row.device] = row.last_seen; });
@@ -178,12 +179,16 @@ const AdminDevicePanel: React.FC = () => {
 
   // ── Create Device ──────────────────────────────────────────────────────────
   const handleCreate = async () => {
-    if (!createName.trim()) { toast({ title: 'Device name is required', variant: 'destructive' }); return; }
+    const validation = createDeviceSchema.safeParse({ name: createName.trim().toLowerCase() });
+    if (!validation.success) {
+      toast({ title: 'Invalid device name', description: validation.error.issues[0]?.message, variant: 'destructive' });
+      return;
+    }
     setCreating(true);
     try {
       const { data: newDevice, error: devErr } = await supabase
         .from('device_management')
-        .insert({ device: createName.trim().toLowerCase() })
+        .insert({ device: validation.data.name })
         .select('id, device, mac, site_name, location')
         .single();
       if (devErr) throw devErr;

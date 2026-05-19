@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { STORAGE_KEYS } from './storage-keys'
+import { throttleMs } from './throttle'
 
 const supabaseUrl = 'https://qkqeysggrqhxizkdmbhx.supabase.co'
 const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrcWV5c2dncnFoeGl6a2RtYmh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTI1MjgsImV4cCI6MjA3OTI2ODUyOH0.86jmhXmxIcohMizA2y5kbv_3x5a_BCq2ZTWZCGZnsSY'
@@ -21,10 +22,6 @@ export const supabase: SupabaseClient = (() => {
   return supabaseInstance
 })()
 
-// Expose client on window for easier debugging in the browser console
-if (typeof window !== 'undefined') {
-  (window as any).__supabase = supabase
-}
 
 // Database types
 export interface History24hData {
@@ -1476,7 +1473,7 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
   }
 
   // Try updating by user_id first (most common case)
-  let { error, data } = await supabase
+  const { error, data } = await supabase
     .from('user_profiles')
     .update(payload)
     .eq('user_id', userId)
@@ -1943,6 +1940,9 @@ export async function logActivity({
   source?: 'user' | 'device' | 'system'
 }): Promise<void> {
   if (!device) return
+  // Deduplicate rapid identical log calls (e.g. button held, multi-tab race).
+  // Alarm category is exempt — it has its own 5-min DB-level dedup below.
+  if (category !== 'alarm' && !throttleMs(`log_${device}_${category}_${action}`, 1000)) return
   try {
     const { data: { user } } = await supabase.auth.getUser()
     let ownerName: string | null = null

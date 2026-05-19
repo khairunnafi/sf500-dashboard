@@ -277,16 +277,18 @@ const SchedulePage: React.FC = () => {
                 Select or register a device to manage schedules.
               </div>
             ) : isLoading ? (
-              // Skeleton loader
+              // Skeleton — mirrors real schedule card: name · detail line · badge + 3-dot menu
               <div className="grid gap-4 md:grid-cols-2">
                 {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="p-2.5 rounded-2xl border border-slate-200 bg-white">
-                    <div className="space-y-3">
-                      <Skeleton className="h-5 w-32" />
-                      <Skeleton className="h-4 w-full" />
-                      <div className="flex justify-end gap-2">
-                        <Skeleton className="h-8 w-8 rounded" />
-                        <Skeleton className="h-8 w-8 rounded" />
+                  <div key={i} className="relative p-2.5 rounded-2xl border border-slate-200 bg-white flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <div className="space-y-1.5 pl-1.5 flex-1">
+                        <Skeleton className="h-4 w-36" />              {/* schedule name */}
+                        <Skeleton className="h-3 w-48 max-w-full" />   {/* time · relay · duration · days */}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 ml-2">
+                        <Skeleton className="h-5 w-14 rounded-full" /> {/* Active / Inactive badge */}
+                        <Skeleton className="h-7 w-7 rounded-md" />    {/* 3-dot menu */}
                       </div>
                     </div>
                   </div>

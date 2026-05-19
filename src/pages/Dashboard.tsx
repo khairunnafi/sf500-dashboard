@@ -136,7 +136,7 @@ const Dashboard = () => {
 
       // Fetch true "last seen" from sensor_metrics (firmware-only writes) so that
       // dashboard config changes don't pollute the online/offline timestamp.
-      let lastSeenMap: Record<string, string> = {};
+      const lastSeenMap: Record<string, string> = {};
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_device_last_seen');
       if (!rpcError && rpcData) {
         (rpcData as any[]).forEach((row) => { lastSeenMap[row.device] = row.last_seen; });
@@ -863,18 +863,23 @@ const Dashboard = () => {
         
         <div className="relative z-10 max-w-7xl mx-auto space-y-8">
           {isInitialLoading ? (
-            // Skeleton loader - matches exact layout and sizes
+            // Skeleton loader - mirrors exact layout, card anatomy, and grid structure of the real dashboard
             <>
-              {/* Header Banner Skeleton - matches DashboardHeader exact structure */}
-              <header className="bg-foreground text-background p-6 rounded-2xl mb-6 shadow border border-border backdrop-blur-sm">
-                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              {/* ── Header skeleton ── mirrors DashboardHeader: dark bg, weather box, site/location/date/device-pill left; action buttons right */}
+              <header className="bg-foreground text-background p-6 rounded-2xl mb-6 shadow border border-border backdrop-blur-sm relative overflow-hidden">
+                <div className="absolute inset-0 bg-foreground/95" />
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+                  {/* Left: text + weather animation box */}
                   <div className="flex items-start gap-4 flex-1">
-                    <div className="flex flex-col flex-1">
-                      <Skeleton className="h-10 w-64 bg-background/20 mb-2" />
-                      <Skeleton className="h-5 w-48 bg-background/20 mb-1" />
-                      <Skeleton className="h-5 w-40 bg-background/20" />
+                    <div className="flex flex-col flex-1 gap-2">
+                      <Skeleton className="h-9 w-52 bg-background/20" />   {/* site name h1 */}
+                      <Skeleton className="h-4 w-40 bg-background/20" />   {/* location */}
+                      <Skeleton className="h-4 w-32 bg-background/20" />   {/* date */}
+                      <Skeleton className="h-6 w-36 rounded-full bg-background/15 mt-1" /> {/* device pill */}
                     </div>
+                    <Skeleton className="h-12 w-20 rounded-xl bg-background/15 flex-shrink-0 self-start" /> {/* weather animation */}
                   </div>
+                  {/* Right: action icon buttons */}
                   <div className="flex flex-col sm:items-end gap-3">
                     <div className="flex items-center gap-3">
                       <Skeleton className="h-10 w-10 rounded-lg bg-background/20" />
@@ -886,56 +891,121 @@ const Dashboard = () => {
                 </div>
               </header>
 
-              {/* Main monitoring cards grid - matches exact structure */}
+              {/* ── Row 1: EC + Water Level cards (2-col grid, same as real layout) ── */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
+
                 {/* EC Monitor Card Skeleton */}
-                <div className="h-full">
-                  <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200 h-full flex flex-col">
-                    <Skeleton className="h-6 w-32 mb-4" />
-                    <Skeleton className="h-24 w-full mb-4 rounded-md" />
-                    <div className="space-y-2 flex-1">
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-3/4" />
-                      <Skeleton className="h-4 w-2/3" />
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  {/* Card header — bg-muted/50 strip with icon box + title + status badge */}
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />   {/* icon box */}
+                      <Skeleton className="h-6 w-24" />               {/* "EC Level" */}
+                    </div>
+                    <Skeleton className="h-7 w-20 rounded-full" />    {/* Normal / Low / High badge */}
+                  </div>
+                  {/* Card content */}
+                  <div className="px-6 py-5 space-y-5 flex-1">
+                    {/* Large reading + unit */}
+                    <div className="flex items-baseline gap-3 mt-2">
+                      <Skeleton className="h-9 w-20" />               {/* e.g. "1.84" */}
+                      <Skeleton className="h-5 w-16" />               {/* "mS/cm" */}
+                    </div>
+                    {/* Chart area */}
+                    <Skeleton className="h-48 w-full rounded-lg" />
+                    {/* Range info + time-range selector row */}
+                    <div className="flex items-center justify-between">
+                      <Skeleton className="h-4 w-28" />
+                      <div className="flex gap-1.5">
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Water Level Card Skeleton */}
-                <div className="h-full">
-                  <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200 h-full flex flex-col">
-                    <Skeleton className="h-6 w-32 mb-4" />
-                    <Skeleton className="h-24 w-full mb-4 rounded-md" />
-                    <div className="space-y-2 flex-1">
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-3/4" />
-                      <Skeleton className="h-4 w-2/3" />
+                {/* Water Level Card Skeleton — same anatomy as EC */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />
+                      <Skeleton className="h-6 w-28" />               {/* "Water Level" */}
+                    </div>
+                    <Skeleton className="h-7 w-20 rounded-full" />
+                  </div>
+                  <div className="px-6 py-5 space-y-5 flex-1">
+                    <div className="flex items-baseline gap-3 mt-2">
+                      <Skeleton className="h-9 w-24" />               {/* depth/volume */}
+                      <Skeleton className="h-5 w-10" />               {/* "mm" */}
+                    </div>
+                    <Skeleton className="h-48 w-full rounded-lg" />
+                    <div className="flex items-center justify-between">
+                      <Skeleton className="h-4 w-28" />
+                      <div className="flex gap-1.5">
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Manual Control Card Skeleton - matches exact structure */}
-              <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200">
-                <Skeleton className="h-6 w-40 mb-4" />
-                <div className="grid grid-cols-2 gap-4 mb-4">
-                  <Skeleton className="h-10 w-full rounded-md" />
-                  <Skeleton className="h-10 w-full rounded-md" />
-                </div>
-                <Skeleton className="h-12 w-full rounded-md mb-4" />
-                <div className="flex gap-2">
-                  <Skeleton className="h-10 flex-1 rounded-md" />
-                  <Skeleton className="h-10 flex-1 rounded-md" />
-                </div>
-              </div>
+              {/* ── Row 2: Manual Control + Alarms (2-col grid, same as real layout) ── */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8" style={{ gridAutoRows: '1fr' }}>
 
-              {/* Alarms Card Skeleton */}
-              <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200">
-                <Skeleton className="h-6 w-32 mb-4" />
-                <div className="space-y-3">
-                  {[1, 2, 3].map((i) => (
-                    <Skeleton key={i} className="h-16 w-full rounded-md" />
-                  ))}
+                {/* Manual Control Card Skeleton */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  {/* Header */}
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-5 w-32" />             {/* "Manual Control" */}
+                        <Skeleton className="h-4 w-20" />             {/* description */}
+                      </div>
+                    </div>
+                  </div>
+                  {/* Content */}
+                  <div className="px-6 py-5 flex-1">
+                    {/* Inner panel — bg-muted/30 rounded panel that wraps all controls */}
+                    <div className="p-5 rounded-xl border border-gray-200 bg-muted/30 space-y-4">
+                      <Skeleton className="h-5 w-40" />               {/* "Timer-based Control" section title */}
+                      <div className="grid grid-cols-2 gap-4">
+                        <Skeleton className="h-10 w-full rounded-md" />  {/* relay selector */}
+                        <Skeleton className="h-10 w-full rounded-md" />  {/* duration selector */}
+                      </div>
+                      <Skeleton className="h-14 w-full rounded-md" />   {/* big START button */}
+                      <div className="flex gap-3">
+                        <Skeleton className="h-10 flex-1 rounded-md" /> {/* Stop */}
+                        <Skeleton className="h-10 flex-1 rounded-md" /> {/* Pause */}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Alarms Card Skeleton — mirrors table-row anatomy: icon · name · time · badge · ack-button */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  {/* Header */}
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center gap-3 shrink-0">
+                    <Skeleton className="h-12 w-12 rounded-xl" />
+                    <Skeleton className="h-6 w-20" />                  {/* "Alarms" */}
+                  </div>
+                  {/* Content — each row: severity icon · alarm name · since · status badge · ack btn */}
+                  <div className="px-6 py-5 space-y-3 flex-1">
+                    {[1, 2, 3, 4, 5].map((i) => (
+                      <div key={i} className="flex items-center gap-3 py-2 border-b border-slate-100 last:border-0">
+                        <Skeleton className="h-7 w-7 rounded-full shrink-0" />   {/* severity icon */}
+                        <div className="flex-1 space-y-1.5 min-w-0">
+                          <Skeleton className="h-4 w-3/4" />                     {/* alarm title */}
+                        </div>
+                        <Skeleton className="h-4 w-12 shrink-0" />               {/* since time */}
+                        <Skeleton className="h-5 w-20 rounded-full shrink-0" />  {/* status badge */}
+                        <Skeleton className="h-7 w-7 rounded-md shrink-0" />     {/* ack button */}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </>

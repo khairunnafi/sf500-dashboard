@@ -76,7 +76,7 @@ export function useWeather(
           return;
         }
       }
-    } catch {}
+    } catch (_) { /* cache miss — proceed to network fetch */ }
 
     let active = true;
     setData({ weatherCode: null, temperature: null, isDay: true, isLoading: true });

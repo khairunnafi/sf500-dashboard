@@ -3,7 +3,7 @@ import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-interface InstallPromptProps {}
+type InstallPromptProps = Record<string, never>;
 
 const InstallPrompt: React.FC<InstallPromptProps> = () => {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);

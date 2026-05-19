@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { CitySearchInput } from '@/components/CitySearchInput';
 import { useToast } from '@/hooks/use-toast';
 import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation, getUserSiteName, saveUserSiteName } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Edit2,
@@ -237,7 +238,8 @@ const Profile: React.FC = () => {
     const { error } = await supabase.auth.resetPasswordForEmail(profile.email, { redirectTo });
     setIsSendingReset(false);
     if (error) {
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      logError('Profile.resetPassword', error);
+      toast({ title: 'Error', description: userFacingError(error), variant: 'destructive' });
     } else {
       toast({ title: 'Reset Email Sent', description: 'Please check your email for the password reset link.' });
     }

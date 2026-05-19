@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Calendar } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { logActivity, fetchSchedules, createSchedule, updateSchedule, RelaySchedule } from '@/lib/supabase';
+import { scheduleFormSchema } from '@/lib/schemas';
 
 interface Schedule {
   id: number;
@@ -258,7 +259,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     schedules.forEach(schedule => {
       if (!schedule.enabled) return;
 
-      let scheduleHour = parseInt(schedule.hour);
+      const scheduleHour = parseInt(schedule.hour);
       const scheduleMinute = parseInt(schedule.minute);
 
       // Check if it's time to execute (within the same second)
@@ -308,26 +309,16 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
   };
 
   const handleSaveSchedule = async () => {
-    // Validate required fields
-    if (!duration || duration <= 0 || duration > 900) {
+    const validation = scheduleFormSchema.safeParse({ duration, day, customDays });
+    if (!validation.success) {
       toast({
-        title: "Invalid Duration",
-        description: "Please enter a duration between 1 and 900 seconds (max 15 minutes).",
-        variant: "destructive"
+        title: 'Validation Error',
+        description: validation.error.issues[0]?.message ?? 'Invalid input',
+        variant: 'destructive',
       });
       return;
     }
 
-    if (!day) {
-      toast({
-        title: "Day Required",
-        description: "Please select a day option",
-        variant: "destructive"
-      });
-      return;
-    }
-
-    // Map selected day option to actual day-of-week array
     const FULL_WEEK = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
     const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
     const WEEKENDS = ['sat', 'sun'];
@@ -341,15 +332,6 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     } else if (day === 'Weekends') {
       dayArray = WEEKENDS;
     } else if (day === 'Custom') {
-      if (customDays.length === 0) {
-        toast({
-          title: "Day Required",
-          description: "For Custom day, please select at least one day.",
-          variant: "destructive"
-        });
-        return;
-      }
-      // Ensure custom days are in the correct order
       dayArray = FULL_WEEK.filter(d => customDays.includes(d));
     }
 

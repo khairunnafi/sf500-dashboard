@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { CheckCircle2 } from 'lucide-react';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
@@ -29,9 +30,10 @@ const Login: React.FC = () => {
       });
 
       if (error) {
+        logError('Login', error);
         toast({
           title: "Login Failed",
-          description: error.message,
+          description: userFacingError(error),
           variant: "destructive"
         });
       } else {

@@ -27,6 +27,14 @@ const KEYFRAMES = `
   @keyframes wx-twinkle { 0%,100% { opacity: 0.2; } 50% { opacity: 1; } }
 `;
 
+// Inject keyframes once at module load — avoids dangerouslySetInnerHTML in JSX
+if (typeof document !== 'undefined' && !document.getElementById('wx-keyframes')) {
+  const s = document.createElement('style');
+  s.id = 'wx-keyframes';
+  s.textContent = KEYFRAMES;
+  document.head.appendChild(s);
+}
+
 function SunRays({ cx, cy, r1, r2, color }: { cx: number; cy: number; r1: number; r2: number; color: string }) {
   return (
     <>
@@ -207,7 +215,6 @@ function WeatherAnimation({ weatherCode, isDay = true, width = 100, height = 65 
   const scene = codeToScene(weatherCode, isDay);
   return (
     <div className="pointer-events-none select-none">
-      <style dangerouslySetInnerHTML={{ __html: KEYFRAMES }} />
       <svg viewBox="0 0 100 65" width={width} height={height} aria-hidden="true" overflow="visible">
         {scene === 'sunny' && <Sunny />}
         {scene === 'partly-cloudy' && <PartlyCloudy />}
