@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { createDeviceSchema } from '@/lib/schemas';
-import { Plus, Trash2, RefreshCw, Loader2, Search, X, Monitor } from 'lucide-react';
+import { Plus, RefreshCw, Loader2, Search, X, Monitor, ChevronDown } from 'lucide-react';
 
 interface DeviceRow {
   id: number;
@@ -24,6 +24,18 @@ interface SensorRow {
   id: number;
   device: string;
   sensor_id: string;
+  lora_node_id: string | null;
+  is_active: boolean;
+}
+
+interface LoraNodeRow {
+  id: string;
+  device: string;
+  channel: number;
+  address: number;
+  label: string | null;
+  is_active: boolean;
+  last_seen: string | null;
 }
 
 interface UserRow {
@@ -36,6 +48,7 @@ interface UserRow {
 interface DeviceWithMeta extends DeviceRow {
   sensors: SensorRow[];
   assignedUsers: UserRow[];
+  loraNodes: LoraNodeRow[];
   lastSeen: string | null;
   isOnline: boolean;
 }
@@ -81,6 +94,13 @@ const AdminDevicePanel: React.FC = () => {
   const [sensorNum, setSensorNum] = useState('');
   const [addingSensor, setAddingSensor] = useState(false);
   const [deletingDevice, setDeletingDevice] = useState(false);
+  const [userAccessOpen, setUserAccessOpen] = useState(false);
+  const [sensorsOpen, setSensorsOpen] = useState(true);
+  const [loraNodesOpen, setLoraNodesOpen] = useState(false);
+  const [loraChannel, setLoraChannel] = useState('');
+  const [loraAddress, setLoraAddress] = useState('');
+  const [loraLabel, setLoraLabel] = useState('');
+  const [addingLoraNode, setAddingLoraNode] = useState(false);
 
   // Create dialog
   const [createOpen, setCreateOpen] = useState(false);
@@ -89,15 +109,20 @@ const AdminDevicePanel: React.FC = () => {
   const [createAssignedUser, setCreateAssignedUser] = useState<UserRow | null>(null);
   const [creating, setCreating] = useState(false);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    const interval = setInterval(() => load(true), 30_000);
+    return () => clearInterval(interval);
+  }, []);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (silent = false): Promise<DeviceWithMeta[]> => {
+    if (!silent) setLoading(true);
     try {
-      const [devRes, sensorRes, userRes] = await Promise.all([
+      const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
         supabase.from('device_management').select('id, device, mac, site_name, location, updated_at').order('device'),
-        supabase.from('sensor_config').select('id, device, sensor_id').order('sensor_id'),
+        supabase.from('sensor_config').select('id, device, sensor_id, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
+        supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
       ]);
 
       const devs: DeviceRow[] = devRes.data || [];
@@ -106,6 +131,7 @@ const AdminDevicePanel: React.FC = () => {
         ...u,
         device: Array.isArray(u.device) ? u.device : [],
       }));
+      const loraNodes: LoraNodeRow[] = loraRes.data || [];
 
       const lastSeenMap: Record<string, string> = {};
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_device_last_seen');
@@ -135,15 +161,18 @@ const AdminDevicePanel: React.FC = () => {
         const isOnline = lastSeen ? now - new Date(lastSeen).getTime() < ONLINE_MS : false;
         const assignedUsers = users.filter((u) => u.device.includes(d.device));
         const devSensors = sensors.filter((s) => s.device === d.device);
-        return { ...d, sensors: devSensors, assignedUsers, lastSeen, isOnline };
+        const devLoraNodes = loraNodes.filter((n) => n.device === d.device);
+        return { ...d, sensors: devSensors, assignedUsers, loraNodes: devLoraNodes, lastSeen, isOnline };
       });
 
       setDevices(merged);
       setAllUsers(users);
+      return merged;
     } catch {
       toast({ title: 'Failed to load devices', variant: 'destructive' });
+      return [];
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -272,7 +301,8 @@ const AdminDevicePanel: React.FC = () => {
     if (selected.sensors.some((s) => s.sensor_id === newId)) { toast({ title: 'Sensor already exists', variant: 'destructive' }); return; }
     setAddingSensor(true);
     try {
-      const { error } = await supabase.from('sensor_config').insert({ device: selected.device, sensor_id: newId });
+      // Use upsert with onConflict to handle any race-condition duplicates gracefully
+      const { error } = await supabase.from('sensor_config').upsert({ device: selected.device, sensor_id: newId }, { onConflict: 'device,sensor_id' });
       if (error) throw error;
       toast({ title: 'Sensor added', description: newId });
       setSensorNum('');
@@ -298,6 +328,52 @@ const AdminDevicePanel: React.FC = () => {
       setSelected((prev) => prev ? { ...prev, sensors: prev.sensors.filter((s) => s.id !== sensor.id) } : null);
     } catch (err: any) {
       toast({ title: 'Delete sensor failed', description: err.message, variant: 'destructive' });
+    }
+  };
+
+  // ── LoRa Nodes ────────────────────────────────────────────────────────────
+  const handleAddLoraNode = async () => {
+    if (!selected) return;
+    const ch = parseInt(loraChannel, 10);
+    const addr = parseInt(loraAddress, 10);
+    if (isNaN(ch) || ch < 0 || isNaN(addr) || addr < 0) {
+      toast({ title: 'Invalid channel or address', variant: 'destructive' });
+      return;
+    }
+    setAddingLoraNode(true);
+    const sel = selected;
+    try {
+      const { error } = await supabase.from('lora_nodes').upsert(
+        { device: sel.device, channel: ch, address: addr, label: loraLabel.trim() || null, is_active: true },
+        { onConflict: 'device,channel,address' }
+      );
+      if (error) throw error;
+      toast({ title: 'LoRa node added', description: `Ch${ch} Addr${addr}` });
+      setLoraChannel('');
+      setLoraAddress('');
+      setLoraLabel('');
+      const updated = await load();
+      setSelected(updated.find((d) => d.device === sel.device) ?? null);
+    } catch (err: any) {
+      toast({ title: 'Failed to add LoRa node', description: err.message, variant: 'destructive' });
+    } finally {
+      setAddingLoraNode(false);
+    }
+  };
+
+  const handleRemoveLoraNode = async (node: LoraNodeRow) => {
+    if (!selected) return;
+    if (!window.confirm(`Remove LoRa node Ch${node.channel} Addr${node.address}?`)) return;
+    const sel = selected;
+    try {
+      await supabase.from('sensor_config').update({ is_active: false }).eq('lora_node_id', node.id);
+      const { error } = await supabase.from('lora_nodes').update({ is_active: false }).eq('id', node.id);
+      if (error) throw error;
+      toast({ title: 'LoRa node removed' });
+      const updated = await load();
+      setSelected(updated.find((d) => d.device === sel.device) ?? null);
+    } catch (err: any) {
+      toast({ title: 'Failed to remove LoRa node', description: err.message, variant: 'destructive' });
     }
   };
 
@@ -337,6 +413,12 @@ const AdminDevicePanel: React.FC = () => {
     setUserSearch('');
     setSensorType('wl');
     setSensorNum('');
+    setUserAccessOpen(false);
+    setSensorsOpen(true);
+    setLoraNodesOpen(false);
+    setLoraChannel('');
+    setLoraAddress('');
+    setLoraLabel('');
     setDrawerOpen(true);
   };
 
@@ -386,20 +468,19 @@ const AdminDevicePanel: React.FC = () => {
               <TableHead className="font-semibold">Sensors</TableHead>
               <TableHead className="font-semibold">Status</TableHead>
               <TableHead className="font-semibold">Last Seen</TableHead>
-              <TableHead className="w-20" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
+                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
                   <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
                   Loading devices…
                 </TableCell>
               </TableRow>
             ) : filteredDevices.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
+                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
               </TableRow>
             ) : (
               filteredDevices.map((d) => (
@@ -412,11 +493,9 @@ const AdminDevicePanel: React.FC = () => {
                     {d.assignedUsers.length === 0 ? (
                       <span className="text-xs text-muted-foreground italic">Unassigned</span>
                     ) : (
-                      <div className="space-y-0.5">
-                        {d.assignedUsers.map((u) => (
-                          <div key={u.user_id} className="text-sm">{u.name || u.email}</div>
-                        ))}
-                      </div>
+                      <span className="text-sm text-muted-foreground">
+                        {d.assignedUsers.length} {d.assignedUsers.length === 1 ? 'user' : 'users'}
+                      </span>
                     )}
                   </TableCell>
                   <TableCell>
@@ -424,9 +503,18 @@ const AdminDevicePanel: React.FC = () => {
                       {d.sensors.length === 0 ? (
                         <span className="text-xs text-muted-foreground italic">None</span>
                       ) : (
-                        d.sensors.map((s) => (
-                          <Badge key={s.id} variant="secondary" className="text-xs font-mono">{s.sensor_id}</Badge>
-                        ))
+                        d.sensors.map((s) =>
+                          s.lora_node_id ? (
+                            <Badge key={s.id} variant="secondary"
+                              className="text-xs font-mono bg-blue-50 border border-blue-200 text-blue-700">
+                              {s.sensor_id}
+                            </Badge>
+                          ) : (
+                            <Badge key={s.id} variant="secondary" className="text-xs font-mono">
+                              {s.sensor_id}
+                            </Badge>
+                          )
+                        )
                       )}
                     </div>
                   </TableCell>
@@ -440,12 +528,6 @@ const AdminDevicePanel: React.FC = () => {
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {d.lastSeen ? timeAgo(d.lastSeen) : '—'}
-                  </TableCell>
-                  <TableCell>
-                    <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground"
-                      onClick={(e) => { e.stopPropagation(); openDrawer(d); }}>
-                      Edit
-                    </Button>
                   </TableCell>
                 </TableRow>
               ))
@@ -483,152 +565,281 @@ const AdminDevicePanel: React.FC = () => {
 
                 {/* ── User Access ── */}
                 <section className="space-y-3">
-                  <h3 className="text-sm font-semibold text-foreground uppercase tracking-wide">
-                    User Access
-                    {selected.assignedUsers.length > 0 && (
-                      <span className="ml-2 text-xs font-normal text-muted-foreground normal-case">
-                        ({selected.assignedUsers.length} {selected.assignedUsers.length === 1 ? 'user' : 'users'})
-                      </span>
-                    )}
-                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setUserAccessOpen((o) => !o)}
+                    className="flex items-center justify-between w-full text-left group"
+                  >
+                    <h3 className="text-sm font-semibold text-foreground tracking-wide">
+                      User Access
+                      {selected.assignedUsers.length > 0 && (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground normal-case">
+                          ({selected.assignedUsers.length})
+                        </span>
+                      )}
+                    </h3>
+                    <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${userAccessOpen ? 'rotate-180' : ''}`} />
+                  </button>
 
-                  {selected.assignedUsers.length === 0 ? (
-                    <p className="text-sm text-muted-foreground italic">No users have access</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {selected.assignedUsers.map((u) => (
-                        <div key={u.user_id} className="flex items-center justify-between p-3 bg-muted rounded-xl border border-border">
-                          <div>
-                            <div className="font-medium text-sm">{u.name || '—'}</div>
-                            <div className="text-xs text-muted-foreground">{u.email}</div>
-                          </div>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-red-400 hover:text-red-600 hover:bg-red-50"
-                            onClick={() => handleRemoveUserAccess(u)}
-                            disabled={savingUser}
-                          >
-                            {savingUser ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
-                          </Button>
+                  {userAccessOpen && (
+                    <>
+                      {selected.assignedUsers.length === 0 ? (
+                        <p className="text-sm text-muted-foreground italic">No users have access</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {selected.assignedUsers.map((u) => (
+                            <div key={u.user_id} className="flex items-center justify-between p-3 bg-muted rounded-xl border border-border">
+                              <div>
+                                <div className="font-medium text-sm">{u.name || '—'}</div>
+                                <div className="text-xs text-muted-foreground">{u.email}</div>
+                              </div>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-red-400 hover:text-red-600 hover:bg-red-50"
+                                onClick={() => handleRemoveUserAccess(u)}
+                                disabled={savingUser}
+                              >
+                                {savingUser ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+                              </Button>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      )}
 
-                  {/* Add user access */}
-                  <div className="space-y-2 pt-1">
-                    <Label className="text-xs text-muted-foreground">Grant access to a user</Label>
-                    <div className="relative">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                      <Input
-                        placeholder="Search by name or email…"
-                        value={userSearch}
-                        onChange={(e) => setUserSearch(e.target.value)}
-                        className="pl-8 h-9 text-sm"
-                      />
-                    </div>
-                    {userSearch.trim() && (
-                      <div className="border border-border rounded-lg overflow-hidden max-h-40 overflow-y-auto">
-                        {unassignedUsersForDrawer.length === 0 ? (
-                          <div className="p-3 text-sm text-muted-foreground text-center">
-                            No other users found
+                      {/* Add user access */}
+                      <div className="space-y-2 pt-1">
+                        <Label className="text-xs text-muted-foreground">Grant access to a user</Label>
+                        <div className="relative">
+                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                          <Input
+                            placeholder="Search by name or email…"
+                            value={userSearch}
+                            onChange={(e) => setUserSearch(e.target.value)}
+                            className="pl-8 h-9 text-sm border-slate-300"
+                          />
+                        </div>
+                        {userSearch.trim() && (
+                          <div className="border border-border rounded-lg overflow-hidden max-h-40 overflow-y-auto">
+                            {unassignedUsersForDrawer.length === 0 ? (
+                              <div className="p-3 text-sm text-muted-foreground text-center">
+                                No other users found
+                              </div>
+                            ) : (
+                              unassignedUsersForDrawer.map((u) => (
+                                <button
+                                  key={u.user_id}
+                                  type="button"
+                                  onClick={() => handleAddUserAccess(u)}
+                                  disabled={savingUser}
+                                  className="w-full text-left px-3 py-2.5 hover:bg-muted transition-colors border-b border-border last:border-0"
+                                >
+                                  <div className="text-sm font-medium">{u.name || '—'}</div>
+                                  <div className="text-xs text-muted-foreground">{u.email}</div>
+                                </button>
+                              ))
+                            )}
                           </div>
-                        ) : (
-                          unassignedUsersForDrawer.map((u) => (
-                            <button
-                              key={u.user_id}
-                              type="button"
-                              onClick={() => handleAddUserAccess(u)}
-                              disabled={savingUser}
-                              className="w-full text-left px-3 py-2.5 hover:bg-muted transition-colors border-b border-border last:border-0"
-                            >
-                              <div className="text-sm font-medium">{u.name || '—'}</div>
-                              <div className="text-xs text-muted-foreground">{u.email}</div>
-                            </button>
-                          ))
                         )}
                       </div>
-                    )}
-                  </div>
+                    </>
+                  )}
                 </section>
 
                 {/* ── Sensors ── */}
                 <section className="space-y-3">
-                  <h3 className="text-sm font-semibold text-foreground uppercase tracking-wide">Sensors</h3>
+                  <button
+                    type="button"
+                    onClick={() => setSensorsOpen((o) => !o)}
+                    className="flex items-center justify-between w-full text-left group"
+                  >
+                    <h3 className="text-sm font-semibold text-foreground tracking-wide">
+                      Sensors
+                      {selected.sensors.length > 0 && (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground normal-case">
+                          ({selected.sensors.length})
+                        </span>
+                      )}
+                    </h3>
+                    <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${sensorsOpen ? 'rotate-180' : ''}`} />
+                  </button>
 
-                  {selected.sensors.length === 0 ? (
-                    <p className="text-sm text-muted-foreground italic">No sensors configured</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {selected.sensors.map((s) => (
-                        <div key={s.id} className="flex items-center justify-between px-3 py-2.5 bg-muted rounded-lg border border-border">
-                          <div className="flex items-center gap-2.5">
-                            <Badge variant="secondary" className="font-mono text-xs">{s.sensor_id}</Badge>
-                            <span className="text-sm text-muted-foreground">
-                              {SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
-                            </span>
-                          </div>
-                          <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400 hover:text-red-600 hover:bg-red-50"
-                            onClick={() => handleDeleteSensor(s)}>
-                            <Trash2 className="h-3.5 w-3.5" />
+                  {sensorsOpen && (
+                    <>
+                      {selected.sensors.length === 0 ? (
+                        <p className="text-sm text-muted-foreground italic">No sensors configured</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {selected.sensors.map((s) => (
+                            <div key={s.id} className="flex items-center justify-between px-3 py-2.5 bg-muted rounded-xl border border-border">
+                              <div className="flex items-center gap-2.5">
+                                <Badge variant="secondary"
+                                  className={`font-mono text-xs${s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''}`}>
+                                  {s.sensor_id}
+                                </Badge>
+                                <span className="text-sm text-muted-foreground">
+                                  {SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
+                                </span>
+                              </div>
+                              <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50"
+                                onClick={() => handleDeleteSensor(s)}>
+                                <X className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="pt-2 space-y-2">
+                        <Label className="text-xs text-muted-foreground">Add sensor</Label>
+                        {(() => {
+                          const typeDef = SENSOR_TYPES.find((t) => t.value === sensorType)!;
+                          const displayNum = typeDef.fixed ? String(typeDef.min) : sensorNum;
+                          const previewId = formatSensorId(sensorType, displayNum);
+                          return (
+                            <>
+                              <div className="flex gap-2">
+                                <Select value={sensorType} onValueChange={(v) => {
+                                  setSensorType(v);
+                                  setSensorNum('');
+                                }}>
+                                  <SelectTrigger className="w-48 h-9 text-sm border-slate-300"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    {SENSOR_TYPES.map((t) => (
+                                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <Input
+                                  type="number"
+                                  min={typeDef.min}
+                                  max={typeDef.max}
+                                  placeholder={typeDef.fixed ? String(typeDef.min) : `${typeDef.min}–${typeDef.max}`}
+                                  value={typeDef.fixed ? String(typeDef.min) : sensorNum}
+                                  onChange={(e) => !typeDef.fixed && setSensorNum(e.target.value)}
+                                  disabled={typeDef.fixed}
+                                  className="w-20 h-9 text-sm border-slate-300"
+                                  onKeyDown={(e) => e.key === 'Enter' && handleAddSensor()}
+                                />
+                                <Button size="sm" onClick={handleAddSensor} disabled={addingSensor || (!typeDef.fixed && !sensorNum)} className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white">
+                                  {addingSensor ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                                </Button>
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                {!typeDef.fixed && <span>Valid ID: {typeDef.min}–{typeDef.max} · </span>}
+                                {previewId && <span>Will create: <span className="font-mono font-medium">{previewId}</span></span>}
+                              </p>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                {/* ── LoRa Nodes ── */}
+                <section className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setLoraNodesOpen((o) => !o)}
+                    className="flex items-center justify-between w-full text-left group"
+                  >
+                    <h3 className="text-sm font-semibold text-foreground tracking-wide">
+                      LoRa Nodes
+                      {selected.loraNodes.length > 0 && (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground normal-case">
+                          ({selected.loraNodes.length})
+                        </span>
+                      )}
+                    </h3>
+                    <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${loraNodesOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {loraNodesOpen && (
+                    <>
+                      {selected.loraNodes.length === 0 ? null : (
+                        <div className="space-y-2">
+                          {selected.loraNodes.map((node) => {
+                            const nodeSensors = selected.sensors.filter((s) => s.lora_node_id === node.id);
+                            return (
+                              <div key={node.id} className="p-3 bg-muted rounded-xl border border-border space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <div>
+                                    <div className="font-medium text-sm">
+                                      {node.label || `Node Ch${node.channel} Addr${node.address}`}
+                                    </div>
+                                    <div className="text-xs text-muted-foreground">Ch {node.channel} · Addr {node.address}</div>
+                                  </div>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-red-400 hover:text-red-600 hover:bg-red-50"
+                                    onClick={() => handleRemoveLoraNode(node)}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                </div>
+                                {nodeSensors.length === 0 ? (
+                                  <p className="text-xs text-muted-foreground italic">No sensors detected yet — reboot device</p>
+                                ) : (
+                                  <div className="flex flex-wrap gap-1">
+                                    {nodeSensors.map((s) => (
+                                      <Badge key={s.id} variant="secondary"
+                                        className="font-mono text-xs bg-blue-50 border border-blue-200 text-blue-700">
+                                        {s.sensor_id}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="pt-2 space-y-2">
+                        <Label className="text-xs text-muted-foreground">Add LoRa Node</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            placeholder="Label (optional)"
+                            value={loraLabel}
+                            onChange={(e) => setLoraLabel(e.target.value)}
+                            className="flex-1 h-9 text-sm border-slate-300"
+                          />
+                          <Input
+                            type="number"
+                            placeholder="Ch"
+                            value={loraChannel}
+                            onChange={(e) => setLoraChannel(e.target.value)}
+                            className="w-16 h-9 text-sm border-slate-300"
+                          />
+                          <Input
+                            type="number"
+                            placeholder="Addr"
+                            value={loraAddress}
+                            onChange={(e) => setLoraAddress(e.target.value)}
+                            className="w-20 h-9 text-sm border-slate-300"
+                          />
+                          <Button
+                            size="sm"
+                            onClick={handleAddLoraNode}
+                            disabled={addingLoraNode || !loraChannel || !loraAddress}
+                            className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white"
+                          >
+                            {addingLoraNode ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                           </Button>
                         </div>
-                      ))}
-                    </div>
+                      </div>
+                    </>
                   )}
-
-                  <div className="pt-2 space-y-2">
-                    <Label className="text-xs text-muted-foreground">Add sensor</Label>
-                    {(() => {
-                      const typeDef = SENSOR_TYPES.find((t) => t.value === sensorType)!;
-                      const displayNum = typeDef.fixed ? String(typeDef.min) : sensorNum;
-                      const previewId = formatSensorId(sensorType, displayNum);
-                      return (
-                        <>
-                          <div className="flex gap-2">
-                            <Select value={sensorType} onValueChange={(v) => {
-                              setSensorType(v);
-                              setSensorNum('');
-                            }}>
-                              <SelectTrigger className="w-48 h-9 text-sm"><SelectValue /></SelectTrigger>
-                              <SelectContent>
-                                {SENSOR_TYPES.map((t) => (
-                                  <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <Input
-                              type="number"
-                              min={typeDef.min}
-                              max={typeDef.max}
-                              placeholder={typeDef.fixed ? String(typeDef.min) : `${typeDef.min}–${typeDef.max}`}
-                              value={typeDef.fixed ? String(typeDef.min) : sensorNum}
-                              onChange={(e) => !typeDef.fixed && setSensorNum(e.target.value)}
-                              disabled={typeDef.fixed}
-                              className="w-20 h-9 text-sm"
-                              onKeyDown={(e) => e.key === 'Enter' && handleAddSensor()}
-                            />
-                            <Button size="sm" onClick={handleAddSensor} disabled={addingSensor || (!typeDef.fixed && !sensorNum)} className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white">
-                              {addingSensor ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                            </Button>
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            {!typeDef.fixed && <span>Valid ID: {typeDef.min}–{typeDef.max} · </span>}
-                            {previewId && <span>Will create: <span className="font-mono font-medium">{previewId}</span></span>}
-                          </p>
-                        </>
-                      );
-                    })()}
-                  </div>
                 </section>
 
                 {/* ── Danger Zone ── */}
                 <section className="pt-4 border-t border-border">
-                  <Button variant="outline"
-                    className="w-full border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300"
+                  <Button
+                    className="w-full bg-red-600 hover:bg-red-700 text-white"
                     onClick={handleDeleteDevice} disabled={deletingDevice}>
-                    {deletingDevice ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Trash2 className="h-4 w-4 mr-2" />}
+                    {deletingDevice && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
                     Delete Device
                   </Button>
                   <p className="text-xs text-muted-foreground text-center mt-2">
