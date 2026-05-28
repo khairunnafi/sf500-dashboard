@@ -7,6 +7,7 @@ export const mqttPayloadSchema = z
     ec:   z.number().optional(),
     temp: z.number().optional(),
     wl:   z.number().optional(),
+    rain: z.number().optional(),
     wifi: z
       .object({
         ssid: z.string(),
@@ -23,7 +24,14 @@ export const mqttPayloadSchema = z
         last_dose:   z.string().optional(),
       })
       .optional(),
-    sensors: z.object({ ec: z.boolean(), wl: z.boolean() }).optional(),
+    amb: z
+      .object({
+        temp:  z.number().optional(),
+        humid: z.number().optional(),
+        lux:   z.number().optional(),
+      })
+      .optional(),
+    sensors: z.object({ ec: z.boolean(), wl: z.boolean(), amb: z.boolean().optional() }).optional(),
     fw: z.string().optional(),
   })
   .passthrough();

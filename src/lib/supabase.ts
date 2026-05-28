@@ -1010,34 +1010,32 @@ async function fetchECHistoryFallback(deviceName: string, sensorId: string, hour
   try {
     const cutoff = new Date()
     cutoff.setHours(cutoff.getHours() - hours)
-    
+
     const { data, error } = await supabase
-      .from('history_24h')
-      .select('device, sensor_id, value, linechart, updated_at')
+      .from('sensor_metrics')
+      .select('device, sensor_id, value, updated_at')
       .eq('device', deviceName)
-      .like('sensor_id', sensorId)
+      .eq('sensor_id', sensorId)
       .gte('updated_at', cutoff.toISOString())
       .order('updated_at', { ascending: true })
 
     if (error) {
-      console.error('❌ Error fetching EC history (fallback):', error)
+      console.error('❌ Error fetching EC history:', error)
       return { success: false, error: error.message }
     }
 
-    // Transform data to match expected format
     const transformedData: History24hData[] = (data || []).map(item => ({
       device: item.device,
       sensor_id: item.sensor_id,
       value: item.value,
-      linechart: item.linechart,
+      linechart: null,
       local_ts: item.updated_at
     }))
 
     return { success: true, data: transformedData }
   } catch (err: any) {
-    const errorMsg = `Exception: ${err?.message || String(err)}`
     console.error('❌ fetchECHistoryFallback exception:', err)
-    return { success: false, error: errorMsg }
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
   }
 }
 
@@ -1047,8 +1045,8 @@ export async function fetchWaterLevelHistory(deviceName: string, hours: number =
     cutoff.setHours(cutoff.getHours() - hours)
 
     const { data, error } = await supabase
-      .from('history_24h')
-      .select('device, sensor_id, value, linechart, updated_at')
+      .from('sensor_metrics')
+      .select('device, sensor_id, value, updated_at')
       .eq('device', deviceName)
       .like('sensor_id', 'wl_%')
       .gte('updated_at', cutoff.toISOString())
@@ -1083,13 +1081,50 @@ export async function fetchWaterLevelHistory(deviceName: string, hours: number =
         device: item.device,
         sensor_id: item.sensor_id,
         value: item.value,
-        linechart: item.linechart,
+        linechart: null,
         local_ts: item.updated_at,
       }))
 
     return { success: true, data: transformedData, sensorId: activeSensorId }
   } catch (err: any) {
     return { success: false, error: `Exception: ${err?.message || String(err)}` }
+  }
+}
+
+export async function fetchAmbientHistory(
+  deviceName: string,
+  sensorId: 'at_20' | 'ah_20' | 'al_20',
+  hours: number = 6
+): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
+  try {
+    const cutoff = new Date()
+    cutoff.setHours(cutoff.getHours() - hours)
+
+    const { data, error } = await supabase
+      .from('sensor_metrics')
+      .select('device, sensor_id, value, updated_at')
+      .eq('device', deviceName)
+      .eq('sensor_id', sensorId)
+      .gte('updated_at', cutoff.toISOString())
+      .order('updated_at', { ascending: true })
+
+    if (error) {
+      console.error('❌ fetchAmbientHistory error:', error)
+      return { success: false, error: error.message }
+    }
+
+    const transformed: History24hData[] = (data || []).map(item => ({
+      device: item.device,
+      sensor_id: item.sensor_id,
+      value: item.value,
+      linechart: null,
+      local_ts: item.updated_at,
+    }))
+
+    return { success: true, data: transformed }
+  } catch (err: any) {
+    console.error('❌ fetchAmbientHistory exception:', err)
+    return { success: false, error: err?.message || String(err) }
   }
 }
 
@@ -2203,4 +2238,86 @@ export async function deleteCalibrationSchedule(id: string): Promise<{ success: 
   const { error } = await supabase.from('calibration_schedule').delete().eq('id', id)
   if (error) { console.error('❌ deleteCalibrationSchedule:', error); return { success: false, error: error.message } }
   return { success: true }
+}
+
+// ── Rain ──────────────────────────────────────────────────────────────────────
+
+export async function fetchRainDailyTotals(
+  deviceName: string,
+): Promise<{ success: boolean; data?: { date: string; total_mm: number }[]; error?: string }> {
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - 6)
+  cutoff.setHours(0, 0, 0, 0)
+
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', deviceName)
+    .eq('sensor_id', 'rain_30')
+    .gte('updated_at', cutoff.toISOString())
+    .order('updated_at', { ascending: true })
+
+  if (error) return { success: false, error: error.message }
+
+  // Group by UTC+8 calendar day, take MAX(value) per day (cumulative counter resets daily)
+  const dayMap = new Map<string, number>()
+  ;(data ?? []).forEach((item) => {
+    const localMs = new Date(item.updated_at).getTime() + 8 * 3600 * 1000
+    const d = new Date(localMs)
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+    const val = typeof item.value === 'number' ? item.value : parseFloat(item.value as string)
+    if (!isNaN(val)) dayMap.set(dateStr, Math.max(dayMap.get(dateStr) ?? 0, val))
+  })
+
+  // Build 7-day array (oldest → today) in UTC+8
+  const result: { date: string; total_mm: number }[] = []
+  for (let i = 6; i >= 0; i--) {
+    const localMs = Date.now() + 8 * 3600 * 1000 - i * 86400 * 1000
+    const d = new Date(localMs)
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+    result.push({ date: dateStr, total_mm: dayMap.get(dateStr) ?? 0 })
+  }
+
+  return { success: true, data: result }
+}
+
+// ── Sensor presence ─────────────────────────────────────────────────────────
+// Reads device_management.sensor (the provisioned-at-boot JSON, source of truth)
+// and reports which optional sensors a device physically has. Used to decide
+// whether to render the Ambient / Rain cards on the dashboard.
+
+export interface SensorPresence {
+  ec: boolean
+  wl: boolean
+  ambient: boolean
+  rain: boolean
+}
+
+export async function getDeviceSensorPresence(deviceName: string): Promise<SensorPresence> {
+  const absent: SensorPresence = { ec: false, wl: false, ambient: false, rain: false }
+
+  const { data, error } = await supabase
+    .from('device_management')
+    .select('sensor')
+    .eq('device', deviceName)
+    .maybeSingle()
+
+  if (error || !data?.sensor) return absent
+
+  let sensorObj: unknown = data.sensor
+  if (typeof sensorObj === 'string') {
+    try { sensorObj = JSON.parse(sensorObj) } catch { return absent }
+  }
+  if (!sensorObj || typeof sensorObj !== 'object') return absent
+
+  const entries = Array.isArray(sensorObj) ? sensorObj : Object.values(sensorObj)
+  const presence = { ...absent }
+  for (const entry of entries) {
+    const type = String((entry as { type?: unknown })?.type ?? '').toLowerCase()
+    if (type.includes('ec'))      presence.ec = true
+    else if (type.includes('wl') || type.includes('water')) presence.wl = true
+    else if (type.includes('amb')) presence.ambient = true
+    else if (type.includes('rain')) presence.rain = true
+  }
+  return presence
 }

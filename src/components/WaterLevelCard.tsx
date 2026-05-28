@@ -16,9 +16,9 @@ import { STORAGE_KEYS } from '@/lib/storage-keys';
 type ChartRange = '6h' | '12h' | '24h';
 
 const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> = {
-  '6h':  { hours: 6,  slotMinutes: 30  },
-  '12h': { hours: 12, slotMinutes: 60  },
-  '24h': { hours: 24, slotMinutes: 120 },
+  '6h':  { hours: 6,  slotMinutes: 5  },
+  '12h': { hours: 12, slotMinutes: 15 },
+  '24h': { hours: 24, slotMinutes: 30 },
 };
 
 interface WLChartData {

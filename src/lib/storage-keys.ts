@@ -18,4 +18,6 @@ export const STORAGE_KEYS = {
   MIXING_PUMP_PREF_PREFIX: 'mixing_pump_pref_',
   ONBOARDING_SKIPPED_PREFIX: 'onboarding_skipped_',
   VERIFIED_PARAM: 'verified',
+  AMBIENT_CHART_RANGE: 'ambient_chart_range',
+  AMBIENT_SELECTED_METRIC: 'ambient_selected_metric',
 } as const;

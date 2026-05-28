@@ -8,6 +8,9 @@ export interface SensorDataHistory {
   ec_val: number;        // µS/cm
   watertemp: number;     // °C
   waterlevel: number;    // mmH2O
+  amb_temp?: number;     // °C
+  amb_humid?: number;    // %
+  amb_lux?: number;      // lux
   updated_at: string;    // ISO
 }
 
@@ -32,7 +35,7 @@ function getStorageKey(deviceName: string | null): string {
 }
 
 // Helper function to load last values from localStorage
-function loadLastValues(deviceName: string | null): { ec_val: number; watertemp: number; waterlevel: number } | null {
+function loadLastValues(deviceName: string | null): { ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number } | null {
   try {
     const key = getStorageKey(deviceName);
     const saved = localStorage.getItem(key);
@@ -46,6 +49,9 @@ function loadLastValues(deviceName: string | null): { ec_val: number; watertemp:
           ec_val: data.ec_val || 0,
           watertemp: data.watertemp || 0,
           waterlevel: data.waterlevel || 0,
+          amb_temp: data.amb_temp,
+          amb_humid: data.amb_humid,
+          amb_lux: data.amb_lux,
         };
       }
     }
@@ -56,7 +62,7 @@ function loadLastValues(deviceName: string | null): { ec_val: number; watertemp:
 }
 
 // Helper function to save last values to localStorage
-function saveLastValues(deviceName: string | null, values: { ec_val: number; watertemp: number; waterlevel: number }) {
+function saveLastValues(deviceName: string | null, values: { ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number }) {
   try {
     const key = getStorageKey(deviceName);
     localStorage.setItem(key, JSON.stringify({
@@ -93,14 +99,15 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   const [autoDosingInfo, setAutoDosingInfo] = useState<{
     state: string; samples: number; avg: number; doses_today: number; last_dose?: string;
   } | null>(null);
-  const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean } | null>(null);
+  const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean; amb?: boolean } | null>(null);
+  const [rainfall, setRainfall] = useState<number | null>(null);
   const [fwVersion, setFwVersion] = useState<string | null>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
   const counterRef = useRef(1);
   const clientRef = useRef<MqttClient | null>(null);
   const forgettingRef = useRef(false);
 
-  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number }>({
+  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number }>({
     ec_val: 0, watertemp: 0, waterlevel: 0,
   });
 
@@ -110,6 +117,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     setWifiInfo(null);
     setAutoDosingInfo(null);
     setSensorStatus(null);
+    setRainfall(null);
     setFwVersion(null);
     setLogLines([]);
     forgettingRef.current = false;
@@ -134,6 +142,9 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
         ec_val: lastValues.ec_val,
         watertemp: lastValues.watertemp,
         waterlevel: lastValues.waterlevel,
+        amb_temp: lastValues.amb_temp,
+        amb_humid: lastValues.amb_humid,
+        amb_lux: lastValues.amb_lux,
         updated_at: new Date().toISOString(),
       }]);
     } else {
@@ -241,10 +252,23 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             });
           }
 
+          if (jsonData.amb !== undefined && typeof jsonData.amb === 'object') {
+            if (jsonData.amb.temp !== undefined) latestDataRef.current.amb_temp = Number(jsonData.amb.temp);
+            if (jsonData.amb.humid !== undefined) latestDataRef.current.amb_humid = Number(jsonData.amb.humid);
+            if (jsonData.amb.lux !== undefined) latestDataRef.current.amb_lux = Number(jsonData.amb.lux);
+            updated = true;
+          }
+
+          if (jsonData.rain !== undefined) {
+            const rainValue = Number(jsonData.rain);
+            if (!Number.isNaN(rainValue)) setRainfall(rainValue);
+          }
+
           if (jsonData.sensors !== undefined && typeof jsonData.sensors === 'object') {
             setSensorStatus({
               ec: Boolean(jsonData.sensors.ec),
               wl: Boolean(jsonData.sensors.wl),
+              amb: Boolean(jsonData.sensors.amb),
             });
           }
 
@@ -262,6 +286,9 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             ec_val: latestDataRef.current.ec_val,
             watertemp: latestDataRef.current.watertemp,
             waterlevel: latestDataRef.current.waterlevel,
+            amb_temp: latestDataRef.current.amb_temp,
+            amb_humid: latestDataRef.current.amb_humid,
+            amb_lux: latestDataRef.current.amb_lux,
             updated_at: new Date().toISOString(),
           };
 
@@ -270,6 +297,9 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             ec_val: latestDataRef.current.ec_val,
             watertemp: latestDataRef.current.watertemp,
             waterlevel: latestDataRef.current.waterlevel,
+            amb_temp: latestDataRef.current.amb_temp,
+            amb_humid: latestDataRef.current.amb_humid,
+            amb_lux: latestDataRef.current.amb_lux,
           });
 
           setDataHistory((prev) => {
@@ -327,6 +357,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     wifiInfo,
     autoDosingInfo,
     sensorStatus,
+    rainfall,
     fwVersion,
     logLines,
     clearWifiInfo,

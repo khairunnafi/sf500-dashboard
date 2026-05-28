@@ -2,10 +2,12 @@ import { useState, useEffect, useCallback } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
+import AmbientCard from '@/components/AmbientCard';
+import RainCard from '@/components/RainCard';
 import { DatePicker } from '@/components/DatePicker';
 import LoadingAnimation from '@/components/LoadingAnimation';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -73,6 +75,7 @@ const Dashboard = () => {
     () => localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME),
   );
   const [deviceLoading, setDeviceLoading] = useState(true);
+  const [sensorPresence, setSensorPresence] = useState<SensorPresence | null>(null);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
@@ -83,7 +86,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -327,8 +330,11 @@ const Dashboard = () => {
       // Reset to defaults if no device selected
       setTankHeightMm(200);
       setECThreshold({ min: 1.2, max: 4.0 });
+      setSensorPresence(null);
       return;
     }
+
+    getDeviceSensorPresence(selectedDeviceName).then(setSensorPresence);
 
     const loadConfigs = async () => {
       const [ecResult, wlResult, deviceConfigResult, mixingPumpResult] = await Promise.all([
@@ -1251,6 +1257,28 @@ const Dashboard = () => {
             />
           </div>
         </div>
+
+        {/* Ambient + Rain cards — only rendered for devices that have these sensors */}
+        {(sensorPresence?.ambient || sensorPresence?.rain) && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8 auto-rows-fr">
+            {sensorPresence?.ambient && (
+              <div className="h-full">
+                <AmbientCard
+                  sensorData={displayData}
+                  deviceName={selectedDeviceName}
+                  loading={false}
+                  error={null}
+                  isConnected={!!(isConnected && selectedDeviceMAC)}
+                />
+              </div>
+            )}
+            {sensorPresence?.rain && (
+              <div className="h-full">
+                <RainCard deviceName={selectedDeviceName} liveRainfall={rainfall} />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Relay Control and Activity Cards - Side by side */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8" style={{ gridAutoRows: '1fr' }}>
