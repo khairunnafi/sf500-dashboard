@@ -1259,9 +1259,9 @@ const Dashboard = () => {
         </div>
 
         {/* Ambient + Rain cards — only rendered for devices that have these sensors */}
-        {(sensorPresence?.ambient || sensorPresence?.rain) && (
+        {((sensorPresence?.ambient?.length ?? 0) > 0 || (sensorPresence?.rain?.length ?? 0) > 0) && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8 auto-rows-fr">
-            {sensorPresence?.ambient && (
+            {(sensorPresence?.ambient?.length ?? 0) > 0 && (
               <div className="h-full">
                 <AmbientCard
                   sensorData={displayData}
@@ -1272,7 +1272,7 @@ const Dashboard = () => {
                 />
               </div>
             )}
-            {sensorPresence?.rain && (
+            {(sensorPresence?.rain?.length ?? 0) > 0 && (
               <div className="h-full">
                 <RainCard deviceName={selectedDeviceName} liveRainfall={rainfall} />
               </div>

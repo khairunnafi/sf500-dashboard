@@ -2286,38 +2286,80 @@ export async function fetchRainDailyTotals(
 // and reports which optional sensors a device physically has. Used to decide
 // whether to render the Ambient / Rain cards on the dashboard.
 
+export interface SensorEntry {
+  id: string    // e.g. 'ec_03', 'wl_13'
+  name: string  // from sensor_management.sensor_name, falls back to id
+}
+
 export interface SensorPresence {
-  ec: boolean
-  wl: boolean
-  ambient: boolean
-  rain: boolean
+  ec:      SensorEntry[]
+  wl:      SensorEntry[]
+  ambient: SensorEntry[]
+  rain:    SensorEntry[]
 }
 
 export async function getDeviceSensorPresence(deviceName: string): Promise<SensorPresence> {
-  const absent: SensorPresence = { ec: false, wl: false, ambient: false, rain: false }
+  const absent: SensorPresence = { ec: [], wl: [], ambient: [], rain: [] }
 
-  const { data, error } = await supabase
+  // 1. Get device sensor JSON + MAC for sensor_management lookup
+  const { data: devData, error: devError } = await supabase
     .from('device_management')
-    .select('sensor')
+    .select('sensor, mac')
     .eq('device', deviceName)
     .maybeSingle()
 
-  if (error || !data?.sensor) return absent
+  if (devError || !devData?.sensor) return absent
 
-  let sensorObj: unknown = data.sensor
+  // 2. Parse sensor JSON from device_management.sensor
+  let sensorObj: unknown = devData.sensor
   if (typeof sensorObj === 'string') {
     try { sensorObj = JSON.parse(sensorObj) } catch { return absent }
   }
   if (!sensorObj || typeof sensorObj !== 'object') return absent
 
   const entries = Array.isArray(sensorObj) ? sensorObj : Object.values(sensorObj)
-  const presence = { ...absent }
+
+  // 3. Build detected sensor list with sensor_ids
+  const detected: Array<{ sensor_id: string; type: string }> = []
   for (const entry of entries) {
-    const type = String((entry as { type?: unknown })?.type ?? '').toLowerCase()
-    if (type.includes('ec'))      presence.ec = true
-    else if (type.includes('wl') || type.includes('water')) presence.wl = true
-    else if (type.includes('amb')) presence.ambient = true
-    else if (type.includes('rain')) presence.rain = true
+    const e = entry as { type?: unknown; ID?: unknown; id?: unknown }
+    const rawType = String(e.type ?? '').toLowerCase()
+    const rawId   = String(e.ID ?? (typeof e.id === 'string' || typeof e.id === 'number' ? e.id : '') ?? '')
+    if (!rawId || !rawType) continue
+
+    const padded = rawId.padStart(2, '0')
+    if (rawType.includes('ec'))                                    detected.push({ sensor_id: `ec_${padded}`,   type: 'ec'      })
+    else if (rawType.includes('wl') || rawType.includes('water')) detected.push({ sensor_id: `wl_${padded}`,   type: 'wl'      })
+    else if (rawType.includes('amb'))                             detected.push({ sensor_id: `amb_${padded}`,  type: 'ambient' })
+    else if (rawType.includes('rain'))                            detected.push({ sensor_id: `rain_${padded}`, type: 'rain'    })
+  }
+
+  if (detected.length === 0) return absent
+
+  // 4. Fetch sensor names from sensor_management (keyed by device MAC)
+  const nameMap: Record<string, string> = {}
+  if (devData.mac) {
+    const { data: smData } = await supabase
+      .from('sensor_management')
+      .select('sensor_name, modbus_id, sensor_type')
+      .eq('device_mac', devData.mac)
+      .eq('status', 'active')
+
+    if (smData) {
+      for (const sm of smData) {
+        const prefix = getSensorTypePrefix(sm.sensor_type)
+        const sid = `${prefix}_${String(sm.modbus_id).padStart(2, '0')}`
+        if (sm.sensor_name) nameMap[sid] = sm.sensor_name
+      }
+    }
+  }
+
+  // 5. Assemble presence object
+  const presence: SensorPresence = { ec: [], wl: [], ambient: [], rain: [] }
+  for (const d of detected) {
+    const entry: SensorEntry = { id: d.sensor_id, name: nameMap[d.sensor_id] || d.sensor_id }
+    const key = d.type as keyof SensorPresence
+    if (key in presence) presence[key].push(entry)
   }
   return presence
 }
