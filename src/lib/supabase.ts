@@ -2321,3 +2321,35 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
   }
   return presence
 }
+
+// ─── Dashboard layout per-device ───────────────────────────────────────────
+
+export interface LayoutEntry {
+  id: string       // instanceId: 'ec_03', 'wl_13', 'relay_control', 'alarms', etc.
+  visible: boolean
+}
+
+export async function getDashboardLayout(deviceName: string): Promise<LayoutEntry[] | null> {
+  const { data, error } = await supabase
+    .from('device_management')
+    .select('dashboard_layout')
+    .eq('device', deviceName)
+    .maybeSingle()
+
+  if (error || !data) return null
+  if (!Array.isArray(data.dashboard_layout)) return null
+  return data.dashboard_layout as LayoutEntry[]
+}
+
+export async function saveDashboardLayout(
+  deviceName: string,
+  layout: LayoutEntry[]
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('device_management')
+    .update({ dashboard_layout: layout, updated_at: new Date().toISOString() })
+    .eq('device', deviceName)
+
+  if (error) return { success: false, error: error.message }
+  return { success: true }
+}
