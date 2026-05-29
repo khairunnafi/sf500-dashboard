@@ -40,20 +40,24 @@ interface ECMonitorCardProps {
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
+  sensorId?: string;
+  sensorName?: string;
 }
 
-const ECMonitorCard = ({ 
-  unit = 'mS/cm', 
-  optimalRange = { min: 1.2, max: 2.0 }, 
+const ECMonitorCard = ({
+  unit = 'mS/cm',
+  optimalRange = { min: 1.2, max: 2.0 },
   targetValue = 1.6,
-  onAlarmAcknowledge, 
+  onAlarmAcknowledge,
   onRangeUpdate,
   onTargetUpdate,
   sensorData,
   deviceName,
   loading = false,
   error = null,
-  isConnected = false
+  isConnected = false,
+  sensorId = 'ec_03',
+  sensorName,
 }: ECMonitorCardProps) => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [minValue, setMinValue] = useState(optimalRange.min.toString());
@@ -86,7 +90,7 @@ const ECMonitorCard = ({
 
     const loadHistory = async () => {
       try {
-        const result = await fetchECHistory(deviceName, 'ec_03', hours);
+        const result = await fetchECHistory(deviceName, sensorId, hours);
         if (result.success && result.data) {
           setHistoryData(result.data);
         } else {
@@ -108,7 +112,7 @@ const ECMonitorCard = ({
   const refetch = () => {
     if (deviceName) {
       const { hours } = RANGE_CONFIG[chartRange];
-      fetchECHistory(deviceName, 'ec_03', hours).then(result => {
+      fetchECHistory(deviceName, sensorId, hours).then(result => {
         if (result.success && result.data) {
           setHistoryData(result.data);
         }
@@ -275,7 +279,10 @@ const ECMonitorCard = ({
                <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                  <Activity className="h-6 w-6 text-primary" />
               </div>
-            <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
             <div className="flex items-center gap-2">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -302,7 +309,10 @@ const ECMonitorCard = ({
                <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                  <Activity className="h-6 w-6 text-primary" />
               </div>
-              <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
           </div>
         </CardHeader>
@@ -338,7 +348,10 @@ const ECMonitorCard = ({
                  <Activity className="h-6 w-6 text-primary" />
             </div>
              </DialogTrigger>
-             <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+             <div>
+               <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+               {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+             </div>
           </CardTitle>
           <Badge 
             variant={status.color === 'success' ? 'default' : 'destructive'}

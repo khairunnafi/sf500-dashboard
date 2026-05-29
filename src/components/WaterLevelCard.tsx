@@ -49,6 +49,8 @@ interface WaterLevelCardProps {
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
+  sensorId?: string;
+  sensorName?: string;
 }
 
 const WaterLevelCard = ({
@@ -60,7 +62,9 @@ const WaterLevelCard = ({
   deviceName,
   loading = false,
   error = null,
-  isConnected = false
+  isConnected = false,
+  sensorId,
+  sensorName,
 }: WaterLevelCardProps) => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [heightInput, setHeightInput] = useState(tankHeightMm.toString());
@@ -80,7 +84,7 @@ const WaterLevelCard = ({
     const load = async () => {
       setHistoryLoading(true);
       try {
-        const result = await fetchWaterLevelHistory(deviceName, hours);
+        const result = await fetchWaterLevelHistory(deviceName, hours, sensorId);
         setHistoryData(result.success && result.data ? result.data : null);
       } catch { setHistoryData(null); }
       finally { setHistoryLoading(false); }
@@ -191,7 +195,10 @@ const WaterLevelCard = ({
               <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                 <Waves className="h-6 w-6 text-primary" />
               </div>
-              <span className="text-lg font-semibold text-foreground">Water Level</span>
+              <div>
+                <span className="text-lg font-semibold text-foreground">Water Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
             <div className="flex items-center gap-2">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -217,7 +224,10 @@ const WaterLevelCard = ({
               <div className="p-3 bg-destructive/10 rounded-xl border border-destructive/20 shadow-lg">
                 <AlertTriangle className="h-6 w-6 text-destructive" />
               </div>
-              <span className="text-lg font-semibold text-foreground">Water Level</span>
+              <div>
+                <span className="text-lg font-semibold text-foreground">Water Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
           </div>
         </CardHeader>
@@ -250,7 +260,10 @@ const WaterLevelCard = ({
                   <Waves className="h-6 w-6 text-primary" />
                 </div>
               </DialogTrigger>
-              <span className="text-xl font-bold text-foreground tracking-tight">Water Level</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">Water Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
             <Badge
               variant={getStatusColor() === 'success' ? 'default' : getStatusColor() === 'warning' ? 'default' : 'destructive'}

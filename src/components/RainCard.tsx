@@ -41,9 +41,11 @@ function buildSkeleton(): DayRain[] {
 interface RainCardProps {
   deviceName?: string | null;
   liveRainfall?: number | null;
+  sensorId?: string;
+  sensorName?: string;
 }
 
-const RainCard = ({ deviceName, liveRainfall }: RainCardProps) => {
+const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
   const [chartData, setChartData] = useState<DayRain[]>(buildSkeleton);
   const [isFetching, setIsFetching] = useState(false);
 
@@ -91,7 +93,10 @@ const RainCard = ({ deviceName, liveRainfall }: RainCardProps) => {
             <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
               <Umbrella className="h-6 w-6 text-primary" />
             </div>
-            <span className="text-xl font-bold text-foreground tracking-tight">Rainfall</span>
+            <div>
+              <span className="text-xl font-bold text-foreground tracking-tight">Rainfall</span>
+              {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+            </div>
           </CardTitle>
           {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>

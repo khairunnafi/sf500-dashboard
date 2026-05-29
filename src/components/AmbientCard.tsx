@@ -37,6 +37,8 @@ interface AmbientCardProps {
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
+  sensorId?: string;
+  sensorName?: string;
 }
 
 const AmbientCard = ({
@@ -44,6 +46,7 @@ const AmbientCard = ({
   deviceName,
   loading = false,
   error = null,
+  sensorName,
 }: AmbientCardProps) => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [historyData, setHistoryData] = useState<History24hData[] | null>(null);
@@ -56,7 +59,7 @@ const AmbientCard = ({
     return (saved === 'temp' || saved === 'humid' || saved === 'lux') ? saved : 'temp';
   });
 
-  const { sensorId, unit } = METRIC_CONFIG[selectedMetric];
+  const { sensorId: metricSensorId, unit } = METRIC_CONFIG[selectedMetric];
   const metrics: AmbientMetric[] = ['temp', 'humid', 'lux'];
   const selectedIndex = metrics.indexOf(selectedMetric);
 
@@ -71,7 +74,7 @@ const AmbientCard = ({
 
     const loadHistory = async () => {
       try {
-        const result = await fetchAmbientHistory(deviceName, sensorId, hours);
+        const result = await fetchAmbientHistory(deviceName, metricSensorId, hours);
         if (result.success && result.data) {
           setHistoryData(result.data);
         } else {
@@ -85,12 +88,12 @@ const AmbientCard = ({
     loadHistory();
     const interval = setInterval(loadHistory, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [deviceName, chartRange, sensorId]);
+  }, [deviceName, chartRange, metricSensorId]);
 
   const refetch = () => {
     if (deviceName) {
       const { hours } = RANGE_CONFIG[chartRange];
-      fetchAmbientHistory(deviceName, sensorId, hours).then(result => {
+      fetchAmbientHistory(deviceName, metricSensorId, hours).then(result => {
         if (result.success && result.data) setHistoryData(result.data);
       });
     }
@@ -109,7 +112,7 @@ const AmbientCard = ({
 
     const dataSource = historyData || (sensorData ? sensorData.map(item => ({
       device: '',
-      sensor_id: sensorId,
+      sensor_id: metricSensorId,
       value: getRawValue(item),
       linechart: null,
       local_ts: item.updated_at,
@@ -188,7 +191,10 @@ const AmbientCard = ({
               <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                 <CloudSun className="h-6 w-6 text-primary" />
               </div>
-              <span className="text-xl font-bold text-foreground tracking-tight">Ambient</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">Ambient</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
           </div>
@@ -212,7 +218,10 @@ const AmbientCard = ({
               <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                 <CloudSun className="h-6 w-6 text-primary" />
               </div>
-              <span className="text-xl font-bold text-foreground tracking-tight">Ambient</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">Ambient</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
           </div>
         </CardHeader>
@@ -243,7 +252,10 @@ const AmbientCard = ({
                   <CloudSun className="h-6 w-6 text-primary" />
                 </div>
               </DialogTrigger>
-              <span className="text-xl font-bold text-foreground tracking-tight">Ambient</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">Ambient</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
 
             {/* Metric radio pills */}
