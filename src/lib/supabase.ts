@@ -1039,41 +1039,44 @@ async function fetchECHistoryFallback(deviceName: string, sensorId: string, hour
   }
 }
 
-export async function fetchWaterLevelHistory(deviceName: string, hours: number = 6): Promise<{ success: boolean; data?: History24hData[]; sensorId?: string; error?: string }> {
+export async function fetchWaterLevelHistory(
+  deviceName: string,
+  hours: number = 6,
+  sensorId?: string
+): Promise<{ success: boolean; data?: History24hData[]; sensorId?: string; error?: string }> {
   try {
     const cutoff = new Date()
     cutoff.setHours(cutoff.getHours() - hours)
 
-    const { data, error } = await supabase
+    let query = supabase
       .from('sensor_metrics')
       .select('device, sensor_id, value, updated_at')
       .eq('device', deviceName)
-      .like('sensor_id', 'wl_%')
       .gte('updated_at', cutoff.toISOString())
       .order('updated_at', { ascending: true })
 
-    if (error) {
-      return { success: false, error: error.message }
+    if (sensorId) {
+      query = query.eq('sensor_id', sensorId)
+    } else {
+      query = query.like('sensor_id', 'wl_%')
     }
 
-    if (!data || data.length === 0) {
-      return { success: true, data: [], sensorId: undefined }
+    const { data, error } = await query
+
+    if (error) return { success: false, error: error.message }
+    if (!data || data.length === 0) return { success: true, data: [], sensorId: undefined }
+
+    // If no sensorId provided, pick the one with the most recent reading (old behaviour)
+    let activeSensorId = sensorId ?? ''
+    if (!sensorId) {
+      const latestBySensor = new Map<string, string>()
+      data.forEach(item => {
+        const existing = latestBySensor.get(item.sensor_id)
+        if (!existing || item.updated_at > existing) latestBySensor.set(item.sensor_id, item.updated_at)
+      })
+      let latestTime = ''
+      latestBySensor.forEach((time, id) => { if (time > latestTime) { latestTime = time; activeSensorId = id } })
     }
-
-    // Pick the sensor_id with the most recent reading in the window
-    const latestBySensor = new Map<string, string>()
-    data.forEach(item => {
-      const existing = latestBySensor.get(item.sensor_id)
-      if (!existing || item.updated_at > existing) {
-        latestBySensor.set(item.sensor_id, item.updated_at)
-      }
-    })
-
-    let activeSensorId = ''
-    let latestTime = ''
-    latestBySensor.forEach((time, id) => {
-      if (time > latestTime) { latestTime = time; activeSensorId = id }
-    })
 
     const transformedData: History24hData[] = data
       .filter(item => item.sensor_id === activeSensorId)
