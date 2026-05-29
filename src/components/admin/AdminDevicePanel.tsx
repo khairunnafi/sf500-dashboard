@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { createDeviceSchema } from '@/lib/schemas';
-import { Plus, RefreshCw, Loader2, Search, X, Monitor, ChevronDown } from 'lucide-react';
+import { Plus, RefreshCw, Loader2, Search, X, Monitor, ChevronDown, Pencil, Check } from 'lucide-react';
 
 interface DeviceRow {
   id: number;
@@ -24,6 +24,7 @@ interface SensorRow {
   id: number;
   device: string;
   sensor_id: string;
+  sensor_name: string | null;
   lora_node_id: string | null;
   is_active: boolean;
 }
@@ -93,6 +94,9 @@ const AdminDevicePanel: React.FC = () => {
   const [sensorType, setSensorType] = useState('wl');
   const [sensorNum, setSensorNum] = useState('');
   const [addingSensor, setAddingSensor] = useState(false);
+  const [renamingSensorId, setRenamingSensorId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
   const [deletingDevice, setDeletingDevice] = useState(false);
   const [userAccessOpen, setUserAccessOpen] = useState(false);
   const [sensorsOpen, setSensorsOpen] = useState(true);
@@ -120,7 +124,7 @@ const AdminDevicePanel: React.FC = () => {
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
         supabase.from('device_management').select('id, device, mac, site_name, location, updated_at').order('device'),
-        supabase.from('sensor_config').select('id, device, sensor_id, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
+        supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
       ]);
@@ -328,6 +332,33 @@ const AdminDevicePanel: React.FC = () => {
       setSelected((prev) => prev ? { ...prev, sensors: prev.sensors.filter((s) => s.id !== sensor.id) } : null);
     } catch (err: any) {
       toast({ title: 'Delete sensor failed', description: err.message, variant: 'destructive' });
+    }
+  };
+
+  const handleRenameSensor = async (sensor: SensorRow) => {
+    setSavingRename(true);
+    try {
+      const { error } = await supabase
+        .from('sensor_config')
+        .update({ sensor_name: renameValue.trim() || null })
+        .eq('id', sensor.id);
+      if (error) throw error;
+      toast({ title: 'Name saved', description: renameValue.trim() || 'Name cleared' });
+      setRenamingSensorId(null);
+      setRenameValue('');
+      // Update local state immediately without full reload
+      setSelected((prev) =>
+        prev ? {
+          ...prev,
+          sensors: prev.sensors.map((s) =>
+            s.id === sensor.id ? { ...s, sensor_name: renameValue.trim() || null } : s
+          ),
+        } : null
+      );
+    } catch (err: any) {
+      toast({ title: 'Rename failed', description: err.message, variant: 'destructive' });
+    } finally {
+      setSavingRename(false);
     }
   };
 
@@ -671,20 +702,62 @@ const AdminDevicePanel: React.FC = () => {
                       ) : (
                         <div className="space-y-2">
                           {selected.sensors.map((s) => (
-                            <div key={s.id} className="flex items-center justify-between px-3 py-2.5 bg-muted rounded-xl border border-border">
-                              <div className="flex items-center gap-2.5">
-                                <Badge variant="secondary"
-                                  className={`font-mono text-xs${s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''}`}>
-                                  {s.sensor_id}
-                                </Badge>
-                                <span className="text-sm text-muted-foreground">
-                                  {SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
-                                </span>
+                            <div key={s.id} className="px-3 py-2.5 bg-muted rounded-xl border border-border space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2.5">
+                                  <Badge variant="secondary"
+                                    className={`font-mono text-xs${s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''}`}>
+                                    {s.sensor_id}
+                                  </Badge>
+                                  <span className="text-sm text-muted-foreground">
+                                    {SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground h-7 w-7 p-0"
+                                    title="Rename"
+                                    onClick={() => {
+                                      setRenamingSensorId(s.id);
+                                      setRenameValue(s.sensor_name ?? '');
+                                    }}>
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </Button>
+                                  <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50 h-7 w-7 p-0"
+                                    onClick={() => handleDeleteSensor(s)}>
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                </div>
                               </div>
-                              <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50"
-                                onClick={() => handleDeleteSensor(s)}>
-                                <X className="h-4 w-4" />
-                              </Button>
+
+                              {/* Inline rename input */}
+                              {renamingSensorId === s.id && (
+                                <div className="flex items-center gap-2 pt-0.5">
+                                  <Input
+                                    autoFocus
+                                    placeholder="e.g. Mixing Tank"
+                                    value={renameValue}
+                                    onChange={(e) => setRenameValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') handleRenameSensor(s);
+                                      if (e.key === 'Escape') { setRenamingSensorId(null); setRenameValue(''); }
+                                    }}
+                                    className="h-8 text-sm border-slate-300 flex-1"
+                                  />
+                                  <Button size="sm" onClick={() => handleRenameSensor(s)} disabled={savingRename}
+                                    className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white px-2">
+                                    {savingRename ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                                  </Button>
+                                  <Button size="sm" variant="ghost" onClick={() => { setRenamingSensorId(null); setRenameValue(''); }}
+                                    className="h-8 px-2">
+                                    <X className="h-3.5 w-3.5" />
+                                  </Button>
+                                </div>
+                              )}
+
+                              {/* Show saved name when not editing */}
+                              {renamingSensorId !== s.id && s.sensor_name && (
+                                <p className="text-xs text-primary font-medium pl-0.5">{s.sensor_name}</p>
+                              )}
                             </div>
                           ))}
                         </div>

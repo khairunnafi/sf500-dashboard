@@ -2291,7 +2291,7 @@ export async function fetchRainDailyTotals(
 
 export interface SensorEntry {
   id: string    // e.g. 'ec_03', 'wl_13'
-  name: string  // from sensor_management.sensor_name, falls back to id
+  name: string  // from sensor_config.sensor_name; empty string when not set
 }
 
 export interface SensorPresence {
@@ -2339,21 +2339,17 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
 
   if (detected.length === 0) return absent
 
-  // 4. Fetch sensor names from sensor_management (keyed by device MAC)
+  // 4. Fetch sensor names from sensor_config (keyed by device name + sensor_id)
   const nameMap: Record<string, string> = {}
-  if (devData.mac) {
-    const { data: smData } = await supabase
-      .from('sensor_management')
-      .select('sensor_name, modbus_id, sensor_type')
-      .eq('device_mac', devData.mac)
-      .eq('status', 'active')
+  const { data: scData } = await supabase
+    .from('sensor_config')
+    .select('sensor_id, sensor_name')
+    .eq('device', deviceName)
+    .eq('is_active', true)
 
-    if (smData) {
-      for (const sm of smData) {
-        const prefix = getSensorTypePrefix(sm.sensor_type)
-        const sid = `${prefix}_${String(sm.modbus_id).padStart(2, '0')}`
-        if (sm.sensor_name) nameMap[sid] = sm.sensor_name
-      }
+  if (scData) {
+    for (const sc of scData) {
+      if (sc.sensor_name) nameMap[sc.sensor_id] = sc.sensor_name
     }
   }
 
