@@ -703,34 +703,33 @@ const AdminDevicePanel: React.FC = () => {
                         <div className="space-y-2">
                           {selected.sensors.map((s) => (
                             <div key={s.id} className="px-3 py-2.5 bg-muted rounded-xl border border-border space-y-1.5">
-                              {/* Top row — click left side to rename, × to delete */}
-                              <div className="flex items-center justify-between">
-                                <button
-                                  type="button"
-                                  className="flex items-center gap-2.5 flex-1 text-left min-w-0 group"
-                                  title="Click to set a name"
-                                  onClick={() => {
+                              {/* Click row to open/close rename input */}
+                              <button
+                                type="button"
+                                className="flex items-center gap-2.5 w-full text-left min-w-0 group"
+                                title={renamingSensorId === s.id ? 'Click to cancel' : 'Click to set a name'}
+                                onClick={() => {
+                                  if (renamingSensorId === s.id) {
+                                    setRenamingSensorId(null);
+                                    setRenameValue('');
+                                  } else {
                                     setRenamingSensorId(s.id);
                                     setRenameValue(s.sensor_name ?? '');
-                                  }}
-                                >
-                                  <Badge variant="secondary"
-                                    className={`font-mono text-xs flex-shrink-0${s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''}`}>
-                                    {s.sensor_id}
-                                  </Badge>
-                                  <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors truncate">
-                                    {s.sensor_name
-                                      ? s.sensor_name
-                                      : SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
-                                  </span>
-                                </button>
-                                <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50 h-7 w-7 p-0 flex-shrink-0"
-                                  onClick={() => handleDeleteSensor(s)}>
-                                  <X className="h-4 w-4" />
-                                </Button>
-                              </div>
+                                  }
+                                }}
+                              >
+                                <Badge variant="secondary"
+                                  className={`font-mono text-xs flex-shrink-0${s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''}`}>
+                                  {s.sensor_id}
+                                </Badge>
+                                <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors truncate">
+                                  {s.sensor_name
+                                    ? s.sensor_name
+                                    : SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
+                                </span>
+                              </button>
 
-                              {/* Inline rename input — appears when row is clicked */}
+                              {/* Inline rename input — tick to save, click row again to cancel */}
                               {renamingSensorId === s.id && (
                                 <div className="flex items-center gap-2 pt-0.5">
                                   <Input
@@ -747,10 +746,6 @@ const AdminDevicePanel: React.FC = () => {
                                   <Button size="sm" onClick={() => handleRenameSensor(s)} disabled={savingRename}
                                     className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white px-2">
                                     {savingRename ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                                  </Button>
-                                  <Button size="sm" variant="ghost" onClick={() => { setRenamingSensorId(null); setRenameValue(''); }}
-                                    className="h-8 px-2">
-                                    <X className="h-3.5 w-3.5" />
                                   </Button>
                                 </div>
                               )}
