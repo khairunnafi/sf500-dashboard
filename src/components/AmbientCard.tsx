@@ -1,5 +1,4 @@
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
-import { renderMinMaxDots } from '@/lib/chart-utils';
 import { CloudSun, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -181,12 +180,6 @@ const AmbientCard = ({
     const r = v as ChartRange;
     setChartRange(r);
     localStorage.setItem(STORAGE_KEYS.AMBIENT_CHART_RANGE, r);
-  };
-
-  const formatAmbientValue = (v: number): string => {
-    if (selectedMetric === 'lux') return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`;
-    if (selectedMetric === 'humid') return `${Math.round(v)}`;
-    return v.toFixed(1);
   };
 
   if (loading) {
@@ -434,22 +427,6 @@ const AmbientCard = ({
                     }
                     return null;
                   }}
-                />
-                <Line
-                  key="minmax-dots"
-                  type="monotone"
-                  dataKey="value"
-                  stroke="transparent"
-                  strokeWidth={0}
-                  dot={(props: any) => renderMinMaxDots(
-                    props,
-                    chartData,
-                    formatAmbientValue,
-                    { top: 10, right: 30, bottom: 5, left: 5 },
-                    45,
-                  )}
-                  activeDot={false}
-                  isAnimationActive={false}
                 />
               </LineChart>
             </ResponsiveContainer>

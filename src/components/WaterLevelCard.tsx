@@ -9,7 +9,6 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
-import { renderMinMaxDots } from '@/lib/chart-utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { fetchWaterLevelHistory, History24hData, logActivity } from '@/lib/supabase';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
@@ -370,22 +369,6 @@ const WaterLevelCard = ({
                           dot={false}
                           activeDot={{ r: 4, fill: '#63C9E5', strokeWidth: 0 }}
                           connectNulls
-                        />
-                        <Line
-                          key="minmax-dots"
-                          type="monotone"
-                          dataKey="value"
-                          stroke="transparent"
-                          strokeWidth={0}
-                          dot={(props: any) => renderMinMaxDots(
-                            props,
-                            chartData,
-                            (v) => v >= 1000 ? `${+(v / 1000).toFixed(1)}k` : v < 10 ? v.toFixed(1) : String(Math.round(v)),
-                            { top: 8, right: 12, bottom: 4, left: 8 },
-                            42,
-                          )}
-                          activeDot={false}
-                          isAnimationActive={false}
                         />
                       </LineChart>
                     </ResponsiveContainer>

@@ -1,5 +1,4 @@
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceLine } from 'recharts';
-import { renderMinMaxDots } from '@/lib/chart-utils';
 import { Activity, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -502,22 +501,6 @@ const ECMonitorCard = ({
                   }
                   return null;
                 }}
-              />
-              <Line
-                key="minmax-dots"
-                type="monotone"
-                dataKey="value"
-                stroke="transparent"
-                strokeWidth={0}
-                dot={(props: any) => renderMinMaxDots(
-                  props,
-                  chartData,
-                  (v) => v.toFixed(2),
-                  { top: 10, right: 30, bottom: 5, left: 5 },
-                  45,
-                )}
-                activeDot={false}
-                isAnimationActive={false}
               />
             </LineChart>
           </ResponsiveContainer>
