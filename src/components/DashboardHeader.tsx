@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,7 @@ interface DashboardHeaderProps {
   onExportClick?: () => void;
   onDeviceManagementClick?: () => void;
   onActivityClick?: () => void;
+  onEditLayoutClick?: () => void;
   logLines?: string[];
 }
 
@@ -48,6 +49,7 @@ const DashboardHeader = ({
   onExportClick,
   onDeviceManagementClick,
   onActivityClick,
+  onEditLayoutClick,
   logLines = [],
 }: DashboardHeaderProps) => {
   const navigate = useNavigate();
@@ -289,6 +291,17 @@ const DashboardHeader = ({
                   >
                     <Shield className="h-5 w-5 mr-3 text-destructive" />
                     <span className="font-medium text-foreground">Admin</span>
+                  </DropdownMenuItem>
+                )}
+
+                {/* Edit Layout */}
+                {onEditLayoutClick && (
+                  <DropdownMenuItem
+                    onClick={onEditLayoutClick}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <LayoutGrid className="h-5 w-5 mr-3 text-muted-foreground" />
+                    <span className="font-medium text-foreground">Edit Layout</span>
                   </DropdownMenuItem>
                 )}
 
