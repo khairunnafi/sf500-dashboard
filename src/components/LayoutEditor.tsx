@@ -55,9 +55,6 @@ function SortableRow({ card, onHide }: SortableRowProps) {
         {card.sensorName && (
           <p className="text-xs text-slate-400 truncate">{card.sensorName}</p>
         )}
-        {!card.sensorName && card.sensorId && (
-          <p className="text-xs text-slate-400">{card.sensorId}</p>
-        )}
       </div>
 
       <button
@@ -140,12 +137,6 @@ export function LayoutEditor({
 
   return (
     <div className="max-w-lg mx-auto">
-      {/* Instruction hint */}
-      <div className="text-xs text-blue-600 font-semibold bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 mb-4 flex items-center gap-2">
-        <GripVertical className="h-3.5 w-3.5 flex-shrink-0" />
-        Drag to reorder · × to hide · + to restore
-      </div>
-
       {/* Sortable visible cards */}
       <DndContext
         sensors={sensors}
