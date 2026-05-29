@@ -301,7 +301,7 @@ const DashboardHeader = ({
                     className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
                   >
                     <LayoutGrid className="h-5 w-5 mr-3 text-muted-foreground" />
-                    <span className="font-medium text-foreground">Edit Layout</span>
+                    <span className="font-medium text-foreground">Layout</span>
                   </DropdownMenuItem>
                 )}
 

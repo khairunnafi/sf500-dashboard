@@ -2360,7 +2360,7 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
   // 5. Assemble presence object
   const presence: SensorPresence = { ec: [], wl: [], ambient: [], rain: [] }
   for (const d of detected) {
-    const entry: SensorEntry = { id: d.sensor_id, name: nameMap[d.sensor_id] || d.sensor_id }
+    const entry: SensorEntry = { id: d.sensor_id, name: nameMap[d.sensor_id] || '' }
     const key = d.type as keyof SensorPresence
     if (key in presence) presence[key].push(entry)
   }

@@ -66,17 +66,20 @@ export function buildCardInstances(presence: SensorPresence): CardInstance[] {
   const instances: CardInstance[] = []
 
   // Per-sensor cards — one instance per detected sensor
-  for (const { id: sensorId, name: sensorName } of [...presence.ec].sort((a, b) => a.id.localeCompare(b.id))) {
-    instances.push({ instanceId: sensorId, definitionId: 'ec', sensorId, title: 'EC Level', sensorName })
+  // sensorName is only set when a real name exists; empty string → undefined so subtitle never renders
+  const name = (n: string) => n || undefined
+
+  for (const { id: sensorId, name: n } of [...presence.ec].sort((a, b) => a.id.localeCompare(b.id))) {
+    instances.push({ instanceId: sensorId, definitionId: 'ec', sensorId, title: 'EC Level', sensorName: name(n) })
   }
-  for (const { id: sensorId, name: sensorName } of [...presence.wl].sort((a, b) => a.id.localeCompare(b.id))) {
-    instances.push({ instanceId: sensorId, definitionId: 'wl', sensorId, title: 'Water Level', sensorName })
+  for (const { id: sensorId, name: n } of [...presence.wl].sort((a, b) => a.id.localeCompare(b.id))) {
+    instances.push({ instanceId: sensorId, definitionId: 'wl', sensorId, title: 'Water Level', sensorName: name(n) })
   }
-  for (const { id: sensorId, name: sensorName } of [...presence.ambient].sort((a, b) => a.id.localeCompare(b.id))) {
-    instances.push({ instanceId: sensorId, definitionId: 'ambient', sensorId, title: 'Ambient', sensorName })
+  for (const { id: sensorId, name: n } of [...presence.ambient].sort((a, b) => a.id.localeCompare(b.id))) {
+    instances.push({ instanceId: sensorId, definitionId: 'ambient', sensorId, title: 'Ambient', sensorName: name(n) })
   }
-  for (const { id: sensorId, name: sensorName } of [...presence.rain].sort((a, b) => a.id.localeCompare(b.id))) {
-    instances.push({ instanceId: sensorId, definitionId: 'rain', sensorId, title: 'Rain', sensorName })
+  for (const { id: sensorId, name: n } of [...presence.rain].sort((a, b) => a.id.localeCompare(b.id))) {
+    instances.push({ instanceId: sensorId, definitionId: 'rain', sensorId, title: 'Rain', sensorName: name(n) })
   }
 
   // Fixed cards — always one
