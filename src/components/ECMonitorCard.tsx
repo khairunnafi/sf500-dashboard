@@ -513,7 +513,6 @@ const ECMonitorCard = ({
                   props,
                   chartData,
                   (v) => v.toFixed(2),
-                  'hsl(var(--primary))',
                   { top: 10, right: 30, bottom: 5, left: 5 },
                   45,
                 )}

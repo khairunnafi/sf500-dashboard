@@ -381,7 +381,6 @@ const WaterLevelCard = ({
                             props,
                             chartData,
                             (v) => v >= 1000 ? `${+(v / 1000).toFixed(1)}k` : v < 10 ? v.toFixed(1) : String(Math.round(v)),
-                            '#63C9E5',
                             { top: 8, right: 12, bottom: 4, left: 8 },
                             42,
                           )}
