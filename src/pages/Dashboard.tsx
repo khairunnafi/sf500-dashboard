@@ -16,6 +16,9 @@ import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
 import AlarmsCard from '@/components/alarms-card';
 import { useAlarms } from '@/hooks/use-alarms';
+import { useLayoutConfig } from '@/hooks/useLayoutConfig';
+import { LayoutEditor } from '@/components/LayoutEditor';
+import type { CardInstance } from '@/lib/card-registry';
 
 import { Button } from '@/components/ui/button';
 import { Download, Bell, BellOff, Settings, Smartphone, Calendar, Plus, Trash2, Circle } from 'lucide-react';
@@ -90,6 +93,18 @@ const Dashboard = () => {
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
+
+  const {
+    visibleCards,
+    hiddenCards,
+    isEditMode,
+    enterEditMode,
+    cancelEdit,
+    moveCard,
+    toggleVisibility,
+    saveLayout,
+    isSaving,
+  } = useLayoutConfig(selectedDeviceName, sensorPresence);
 
   const handleDeviceSelect = (deviceMac: string, deviceName?: string | null) => {
     setSelectedDeviceMAC(deviceMac);
@@ -723,6 +738,132 @@ const Dashboard = () => {
     currentUserName: currentProfile?.full_name ?? currentProfile?.name ?? null,
   });
 
+  // ─── Dynamic card renderer ────────────────────────────────────────────────────
+
+  const renderCard = (card: CardInstance) => {
+    const isConn = !!(isConnected && selectedDeviceMAC);
+
+    switch (card.definitionId) {
+      case 'ec':
+        return (
+          <ECMonitorCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            isConnected={isConn}
+            unit="mS/cm"
+            optimalRange={ecThreshold}
+            targetValue={ecTarget}
+            onRangeUpdate={handleThresholdUpdate}
+            onTargetUpdate={async (newTarget) => {
+              setECTarget(newTarget);
+              if (selectedDeviceName) {
+                const result = await saveDeviceAutoDosingConfig(selectedDeviceName, autoDosingEnabled, newTarget);
+                if (!result.success) {
+                  toast({ title: 'Update failed', description: result.error || 'Could not save EC target', variant: 'destructive' });
+                  const cfg = await getDeviceAutoDosingConfig(selectedDeviceName);
+                  if (cfg.success && cfg.ec_target !== undefined) setECTarget(cfg.ec_target);
+                }
+              }
+            }}
+            sensorData={displayData}
+            loading={false}
+            error={null}
+          />
+        );
+
+      case 'wl':
+        return (
+          <WaterLevelCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            isConnected={isConn}
+            tankHeightMm={tankHeightMm}
+            maxCapacityLitres={maxCapacityLitres}
+            lowThreshold={25}
+            onTankConfigChange={handleTankConfigChange}
+            sensorData={displayData}
+            loading={false}
+            error={null}
+          />
+        );
+
+      case 'ambient':
+        return (
+          <AmbientCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            isConnected={isConn}
+            sensorData={displayData}
+            loading={false}
+            error={null}
+          />
+        );
+
+      case 'rain':
+        return (
+          <RainCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            liveRainfall={rainfall}
+          />
+        );
+
+      case 'relay':
+        return (
+          <RelayControlCard
+            key="relay"
+            deviceMAC={selectedDeviceMAC}
+            deviceName={selectedDeviceName}
+            autoDosingEnabled={autoDosingEnabled}
+            autoDosingInfo={autoDosingInfo}
+            tankHeightMm={tankHeightMm}
+            currentWlMm={dataHistory.length > 0 ? dataHistory[0].waterlevel : null}
+            onAutoDosingChange={async (newValue) => {
+              setAutoDosingEnabled(newValue);
+              if (selectedDeviceName) {
+                const result = await saveDeviceAutoDosingConfig(selectedDeviceName, newValue, ecTarget);
+                if (!result.success) {
+                  toast({ title: 'Update failed', description: result.error || 'Could not save auto-dosing setting', variant: 'destructive' });
+                  const cfg = await getDeviceAutoDosingConfig(selectedDeviceName);
+                  if (cfg.success && cfg.auto_dosing !== undefined) setAutoDosingEnabled(cfg.auto_dosing);
+                }
+              }
+            }}
+          />
+        );
+
+      case 'alarms':
+        return (
+          <AlarmsCard
+            key="alarms"
+            alarmEvents={alarmEvents}
+            onAck={ackAlarm}
+            onResetAutoDosing={async () => {
+              if (!selectedDeviceName) return;
+              const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
+              if (result.success) {
+                setAutoDosingEnabled(false);
+                logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Auto-dosing reset after alarm. Re-enable manually when ready.', source: 'user' });
+              } else {
+                toast({ title: 'Reset failed', description: result.error || 'Could not turn off auto-dosing', variant: 'destructive' });
+              }
+            }}
+          />
+        );
+
+      default:
+        return null;
+    }
+  };
+
   // Handle schedule execution - sends MQTT commands for automated relay control
   const handleScheduleExecute = (relay: string, state: boolean, duration?: number) => {
     // Check if device is selected
@@ -1032,6 +1173,7 @@ const Dashboard = () => {
             onExportClick={() => setIsExportDialogOpen(true)}
             onDeviceManagementClick={() => setIsDeviceSettingsOpen(true)}
             onActivityClick={() => navigate('/activity')}
+            onEditLayoutClick={enterEditMode}
             logLines={logLines}
           />
 
@@ -1208,134 +1350,22 @@ const Dashboard = () => {
           </DialogContent>
         </Dialog>
 
-        {/* Main monitoring cards - always visible, show zeros/no data when no device */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
-          <div className="h-full">
-            <ECMonitorCard
-              unit="mS/cm"
-              optimalRange={ecThreshold}
-              targetValue={ecTarget}
-              onRangeUpdate={handleThresholdUpdate}
-              onTargetUpdate={async (newTarget) => {
-                setECTarget(newTarget);
-                if (selectedDeviceName) {
-                  const result = await saveDeviceAutoDosingConfig(selectedDeviceName, autoDosingEnabled, newTarget);
-                  if (!result.success) {
-                    toast({
-                      title: "Update failed",
-                      description: result.error || "Could not save EC target",
-                      variant: "destructive",
-                    });
-                    // Reload on error
-                    const deviceConfigResult = await getDeviceAutoDosingConfig(selectedDeviceName);
-                    if (deviceConfigResult.success && deviceConfigResult.ec_target !== undefined) {
-                      setECTarget(deviceConfigResult.ec_target);
-                    }
-                  }
-                }
-              }}
-              sensorData={displayData}
-              deviceName={selectedDeviceName}
-              loading={false}
-              error={null}
-              // Only treat as connected when MQTT is connected AND a device is selected
-              isConnected={!!(isConnected && selectedDeviceMAC)}
-            />
-          </div>
-          
-          <div className="h-full">
-            <WaterLevelCard
-              tankHeightMm={tankHeightMm}
-              maxCapacityLitres={maxCapacityLitres}
-              lowThreshold={25}
-              onTankConfigChange={handleTankConfigChange}
-              sensorData={displayData}
-              deviceName={selectedDeviceName}
-              loading={false}
-              error={null}
-              isConnected={!!(isConnected && selectedDeviceMAC)}
-            />
-          </div>
-        </div>
-
-        {/* Ambient + Rain cards — only rendered for devices that have these sensors */}
-        {((sensorPresence?.ambient?.length ?? 0) > 0 || (sensorPresence?.rain?.length ?? 0) > 0) && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8 auto-rows-fr">
-            {(sensorPresence?.ambient?.length ?? 0) > 0 && (
-              <div className="h-full">
-                <AmbientCard
-                  sensorData={displayData}
-                  deviceName={selectedDeviceName}
-                  loading={false}
-                  error={null}
-                  isConnected={!!(isConnected && selectedDeviceMAC)}
-                />
-              </div>
-            )}
-            {(sensorPresence?.rain?.length ?? 0) > 0 && (
-              <div className="h-full">
-                <RainCard deviceName={selectedDeviceName} liveRainfall={rainfall} />
-              </div>
-            )}
+        {/* Dynamic card grid — driven by useLayoutConfig */}
+        {isEditMode ? (
+          <LayoutEditor
+            visibleCards={visibleCards}
+            hiddenCards={hiddenCards}
+            onMove={moveCard}
+            onToggle={toggleVisibility}
+            onSave={saveLayout}
+            onCancel={cancelEdit}
+            isSaving={isSaving}
+          />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
+            {visibleCards.map(card => renderCard(card))}
           </div>
         )}
-
-        {/* Relay Control and Activity Cards - Side by side */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8" style={{ gridAutoRows: '1fr' }}>
-          <div className="h-full min-h-0">
-            <RelayControlCard
-              deviceMAC={selectedDeviceMAC}
-              deviceName={selectedDeviceName}
-              autoDosingEnabled={autoDosingEnabled}
-              autoDosingInfo={autoDosingInfo}
-              tankHeightMm={tankHeightMm}
-              currentWlMm={dataHistory.length > 0 ? dataHistory[0].waterlevel : null}
-              onAutoDosingChange={async (newValue) => {
-                setAutoDosingEnabled(newValue);
-                if (selectedDeviceName) {
-                  const result = await saveDeviceAutoDosingConfig(selectedDeviceName, newValue, ecTarget);
-                  if (!result.success) {
-                    toast({
-                      title: "Update failed",
-                      description: result.error || "Could not save auto-dosing setting",
-                      variant: "destructive",
-                    });
-                    // Reload on error
-                    const deviceConfigResult = await getDeviceAutoDosingConfig(selectedDeviceName);
-                    if (deviceConfigResult.success && deviceConfigResult.auto_dosing !== undefined) {
-                      setAutoDosingEnabled(deviceConfigResult.auto_dosing);
-                    }
-                  }
-                }
-              }}
-            />
-          </div>
-          <div className="h-full min-h-0">
-            <AlarmsCard
-              alarmEvents={alarmEvents}
-              onAck={ackAlarm}
-              onResetAutoDosing={async () => {
-                if (!selectedDeviceName) return;
-                const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
-                if (result.success) {
-                  setAutoDosingEnabled(false);
-                  logActivity({
-                    device: selectedDeviceName,
-                    category: 'dosing',
-                    action: 'Auto-dosing reset after alarm. Re-enable manually when ready.',
-                    source: 'user',
-                  });
-                } else {
-                  toast({
-                    title: 'Reset failed',
-                    description: result.error || 'Could not turn off auto-dosing',
-                    variant: 'destructive',
-                  });
-                }
-              }}
-            />
-          </div>
-        </div>
 
               {/* Footer - Teal theme */}
               <footer className="text-center pt-12 pb-6 border-t border-gray-100 mt-12">
