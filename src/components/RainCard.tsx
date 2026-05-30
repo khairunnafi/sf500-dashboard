@@ -1,17 +1,19 @@
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell, LabelList } from 'recharts';
 import { Umbrella, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import { useState, useEffect } from 'react';
-import { fetchRainDailyTotals } from '@/lib/supabase';
+import { fetchRainDailyTotals, fetchDrySpell, DrySpellResult } from '@/lib/supabase';
 
 interface DayRain {
   date: string;
   total_mm: number;
   dayLabel: string;
   isToday: boolean;
+  isFuture: boolean;
 }
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function barColor(mm: number): string {
   if (mm === 0)  return '#d1d5db';
@@ -28,13 +30,23 @@ function utc8DateStr(daysBack: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
-function buildSkeleton(): DayRain[] {
+function buildWeekSkeleton(): DayRain[] {
   const todayStr = utc8DateStr(0);
+  const utc8Now = new Date(Date.now() + 8 * 3600 * 1000);
+  const dow = utc8Now.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const daysFromMonday = dow === 0 ? 6 : dow - 1;
+
   return Array.from({ length: 7 }, (_, i) => {
-    const daysBack = 6 - i;
-    const date = utc8DateStr(daysBack);
-    const d = new Date(Date.now() + 8 * 3600 * 1000 - daysBack * 86400 * 1000);
-    return { date, total_mm: 0, dayLabel: date === todayStr ? 'Today' : DAY_NAMES[d.getUTCDay()], isToday: date === todayStr };
+    const offsetMs = (i - daysFromMonday) * 86400 * 1000;
+    const dayUtc8 = new Date(utc8Now.getTime() + offsetMs);
+    const dateStr = `${dayUtc8.getUTCFullYear()}-${String(dayUtc8.getUTCMonth() + 1).padStart(2, '0')}-${String(dayUtc8.getUTCDate()).padStart(2, '0')}`;
+    return {
+      date: dateStr,
+      total_mm: 0,
+      dayLabel: WEEK_DAYS[i],
+      isToday: dateStr === todayStr,
+      isFuture: dateStr > todayStr,
+    };
   });
 }
 
@@ -46,25 +58,34 @@ interface RainCardProps {
 }
 
 const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
-  const [chartData, setChartData] = useState<DayRain[]>(buildSkeleton);
+  const [chartData, setChartData] = useState<DayRain[]>(buildWeekSkeleton);
   const [isFetching, setIsFetching] = useState(false);
+  const [drySpell, setDrySpell] = useState<DrySpellResult | null>(null);
 
   useEffect(() => {
     if (!deviceName) {
-      setChartData(buildSkeleton());
+      setChartData(buildWeekSkeleton());
+      setDrySpell(null);
       return;
     }
 
     const load = async () => {
       setIsFetching(true);
-      const result = await fetchRainDailyTotals(deviceName);
+      const [chartResult, dryResult] = await Promise.all([
+        fetchRainDailyTotals(deviceName),
+        fetchDrySpell(deviceName),
+      ]);
       setIsFetching(false);
-      if (!result.success || !result.data) { setChartData(buildSkeleton()); return; }
-      const todayStr = utc8DateStr(0);
-      setChartData(result.data.map(({ date, total_mm }) => {
-        const d = new Date(date + 'T00:00:00Z');
-        return { date, total_mm, dayLabel: date === todayStr ? 'Today' : DAY_NAMES[d.getUTCDay()], isToday: date === todayStr };
-      }));
+
+      const skeleton = buildWeekSkeleton();
+      if (!chartResult.success || !chartResult.data) { setChartData(skeleton); }
+      else {
+        const dataMap = new Map<string, number>();
+        chartResult.data.forEach(({ date, total_mm }) => dataMap.set(date, total_mm));
+        setChartData(skeleton.map(day => ({ ...day, total_mm: dataMap.get(day.date) ?? 0 })));
+      }
+
+      if (dryResult.success) setDrySpell({ dryDays: dryResult.dryDays, lastRainDate: dryResult.lastRainDate, lastRainMm: dryResult.lastRainMm });
     };
 
     load();
@@ -72,16 +93,26 @@ const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
     return () => clearInterval(iv);
   }, [deviceName]);
 
-  // Live MQTT reading is the authoritative "today" value (rain is a cumulative daily
-  // counter that resets at midnight), so it updates instantly without waiting for the
-  // 5-min Supabase upload + 5-min card poll. Other days stay sourced from Supabase.
   const displayData = liveRainfall != null
     ? chartData.map(d => d.isToday ? { ...d, total_mm: Math.max(d.total_mm, liveRainfall) } : d)
     : chartData;
 
-  const todayTotal = displayData.find(d => d.isToday)?.total_mm ?? 0;
-  const weekTotal  = displayData.reduce((sum, d) => sum + d.total_mm, 0);
-  const weekMax    = displayData.reduce((max, d) => Math.max(max, d.total_mm), 0);
+  // Effective dry days — live MQTT overrides DB if it shows rain today
+  const effectiveDryDays = (liveRainfall != null && liveRainfall >= 1)
+    ? 0
+    : drySpell?.dryDays ?? null;
+
+  const dryBadgeLabel = effectiveDryDays === null
+    ? null
+    : effectiveDryDays === 0
+      ? 'Rain today'
+      : effectiveDryDays === 1
+        ? 'Dry: 1 day'
+        : `Dry: ${effectiveDryDays} days`;
+
+const todayTotal = displayData.find(d => d.isToday)?.total_mm ?? 0;
+  const weekTotal  = displayData.reduce((sum, d) => d.isFuture ? sum : sum + d.total_mm, 0);
+  const weekMax    = displayData.reduce((max, d) => d.isFuture ? max : Math.max(max, d.total_mm), 0);
 
   return (
     <Card className="shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm transition-all duration-300 ease-in-out transform hover:scale-[1.02] hover:-translate-y-1 rounded-2xl overflow-hidden relative group h-full flex flex-col">
@@ -98,7 +129,14 @@ const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
               {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
             </div>
           </CardTitle>
-          {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+          <div className="flex items-center gap-2">
+            {dryBadgeLabel && (
+              <Badge className="bg-primary text-primary-foreground font-semibold px-4 py-2 rounded-full text-sm border-0 cursor-default">
+                {dryBadgeLabel}
+              </Badge>
+            )}
+            {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+          </div>
         </div>
       </CardHeader>
 
@@ -115,7 +153,30 @@ const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
                 dataKey="dayLabel"
                 axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
                 tickLine={false}
-                tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
+                height={42}
+                tick={({ x, y, payload, index }: any) => {
+                  const entry = displayData[index];
+                  const isToday = entry?.isToday ?? false;
+                  const isFuture = entry?.isFuture ?? false;
+                  return (
+                    <g transform={`translate(${x},${y})`}>
+                      <text
+                        x={0} y={0} dy={14}
+                        textAnchor="middle"
+                        fontSize={11}
+                        fontWeight={isToday ? 700 : 400}
+                        fill={isFuture ? '#d1d5db' : 'hsl(var(--muted-foreground))'}
+                      >
+                        {payload.value}
+                      </text>
+                      {isToday && (
+                        <text x={0} y={0} dy={27} textAnchor="middle" fontSize={8} fill="#000" fontWeight={700}>
+                          ▲
+                        </text>
+                      )}
+                    </g>
+                  );
+                }}
               />
               <YAxis
                 axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
@@ -129,6 +190,7 @@ const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const d = payload[0].payload as DayRain;
+                  if (d.isFuture) return null;
                   return (
                     <div style={{ backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '12px', padding: '4px 10px', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}>
                       <div style={{ color: '#10B981', fontWeight: '600', fontSize: '12px' }}>{d.total_mm.toFixed(1)} mm</div>
@@ -141,7 +203,7 @@ const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
                 <LabelList
                   dataKey="total_mm"
                   position="top"
-                  content={({ x, y, width, value }) => {
+                  content={({ x, y, width, value }: any) => {
                     const v = Number(value);
                     if (v <= 0 || v !== weekMax) return null;
                     return (
@@ -161,9 +223,9 @@ const RainCard = ({ deviceName, liveRainfall, sensorName }: RainCardProps) => {
                 {displayData.map((d, i) => (
                   <Cell
                     key={i}
-                    fill={d.isToday ? 'hsl(var(--primary))' : barColor(d.total_mm)}
-                    stroke={d.isToday ? 'hsl(var(--primary))' : 'transparent'}
-                    strokeWidth={d.isToday ? 2 : 0}
+                    fill={d.isFuture ? '#e5e7eb' : d.isToday ? 'hsl(var(--primary))' : barColor(d.total_mm)}
+                    stroke="transparent"
+                    strokeWidth={0}
                   />
                 ))}
               </Bar>

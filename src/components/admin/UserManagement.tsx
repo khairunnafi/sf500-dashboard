@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Edit2, Trash2, MoreVertical, Search, Loader2 } from 'lucide-react';
+import { Plus, Edit2, Trash2, MoreVertical, Search, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import {
   getAllUserProfiles,
@@ -24,6 +24,8 @@ const UserManagement: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const PAGE_SIZE = 5;
+  const [userPage, setUserPage] = useState(1);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
@@ -45,6 +47,7 @@ const UserManagement: React.FC = () => {
   });
 
   useEffect(() => { loadUsers(); }, []);
+  useEffect(() => { setUserPage(1); }, [searchQuery, roleFilter]);
 
   const loadUsers = async () => {
     setLoading(true);
@@ -131,6 +134,9 @@ const UserManagement: React.FC = () => {
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
   };
 
+  const userTotalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const pagedUsers = filteredUsers.slice((userPage - 1) * PAGE_SIZE, userPage * PAGE_SIZE);
+
   const adminCount = users.filter((u) => u.role === 'admin').length;
   const technicalCount = users.filter((u) => u.role === 'technical').length;
   const userCount = users.filter((u) => u.role === 'user').length;
@@ -207,7 +213,7 @@ const UserManagement: React.FC = () => {
                 </TableCell>
               </TableRow>
             ) : (
-              filteredUsers.map((user) => (
+              pagedUsers.map((user) => (
                 <TableRow key={user.id} className="hover:bg-muted/40 transition-colors">
                   <TableCell className="font-medium">{user.full_name || user.name || '—'}</TableCell>
                   <TableCell className="text-muted-foreground">{user.email || '—'}</TableCell>
@@ -245,6 +251,21 @@ const UserManagement: React.FC = () => {
             )}
           </TableBody>
         </Table>
+        {!loading && filteredUsers.length > 0 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border text-sm text-muted-foreground">
+            <span>Page {userPage} of {userTotalPages} · {filteredUsers.length} records</span>
+            <div className="flex items-center gap-0.5">
+              <button type="button" onClick={() => setUserPage((p) => p - 1)} disabled={userPage === 1}
+                className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => setUserPage((p) => p + 1)} disabled={userPage >= userTotalPages}
+                className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Add User Dialog */}

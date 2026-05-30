@@ -20,4 +20,5 @@ export const STORAGE_KEYS = {
   VERIFIED_PARAM: 'verified',
   AMBIENT_CHART_RANGE: 'ambient_chart_range',
   AMBIENT_SELECTED_METRIC: 'ambient_selected_metric',
+  AMBIENT_DATA_FORMAT: 'ambient_data_format',
 } as const;

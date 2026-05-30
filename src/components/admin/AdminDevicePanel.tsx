@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { createDeviceSchema } from '@/lib/schemas';
-import { Plus, RefreshCw, Loader2, Search, X, Monitor, ChevronDown, Check } from 'lucide-react';
+import { Plus, RefreshCw, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import MalaysiaDeviceMap from './MalaysiaDeviceMap';
 
 interface DeviceRow {
   id: number;
@@ -106,6 +107,10 @@ const AdminDevicePanel: React.FC = () => {
   const [loraLabel, setLoraLabel] = useState('');
   const [addingLoraNode, setAddingLoraNode] = useState(false);
 
+  // Pagination
+  const PAGE_SIZE = 5;
+  const [devPage, setDevPage] = useState(1);
+
   // Create dialog
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState('');
@@ -180,6 +185,8 @@ const AdminDevicePanel: React.FC = () => {
     }
   };
 
+  useEffect(() => { setDevPage(1); }, [search]);
+
   const filteredDevices = useMemo(() => {
     if (!search.trim()) return devices;
     const q = search.toLowerCase();
@@ -207,6 +214,9 @@ const AdminDevicePanel: React.FC = () => {
     const q = createUserSearch.toLowerCase();
     return allUsers.filter((u) => u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q));
   }, [allUsers, createUserSearch]);
+
+  const devTotalPages = Math.max(1, Math.ceil(filteredDevices.length / PAGE_SIZE));
+  const pagedDevices = filteredDevices.slice((devPage - 1) * PAGE_SIZE, devPage * PAGE_SIZE);
 
   const onlineCount = devices.filter((d) => d.isOnline).length;
 
@@ -514,7 +524,7 @@ const AdminDevicePanel: React.FC = () => {
                 <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
               </TableRow>
             ) : (
-              filteredDevices.map((d) => (
+              pagedDevices.map((d) => (
                 <TableRow key={d.id} className="cursor-pointer hover:bg-muted/40 transition-colors" onClick={() => openDrawer(d)}>
                   <TableCell>
                     <div className="font-semibold text-foreground">{d.device.replace(/_/g, '-').toUpperCase()}</div>
@@ -565,7 +575,25 @@ const AdminDevicePanel: React.FC = () => {
             )}
           </TableBody>
         </Table>
+        {!loading && filteredDevices.length > 0 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border text-sm text-muted-foreground">
+            <span>Page {devPage} of {devTotalPages} · {filteredDevices.length} records</span>
+            <div className="flex items-center gap-0.5">
+              <button type="button" onClick={() => setDevPage((p) => p - 1)} disabled={devPage === 1}
+                className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => setDevPage((p) => p + 1)} disabled={devPage >= devTotalPages}
+                className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Map */}
+      <MalaysiaDeviceMap devices={devices} />
 
       {/* ── Device Drawer ─────────────────────────────────────────────────────── */}
       <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>

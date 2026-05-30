@@ -12,6 +12,7 @@ import { STORAGE_KEYS } from '@/lib/storage-keys';
 
 type ChartRange = '6h' | '12h' | '24h';
 type AmbientMetric = 'temp' | 'humid' | 'lux';
+type DataFormat = 'raw' | 'averaging';
 
 const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> = {
   '6h':  { hours: 6,  slotMinutes: 5  },
@@ -29,7 +30,10 @@ interface ChartPoint {
   timestamp: number;
   timeLabel: string;
   value: number | null;
+  trend: number | null;
 }
+
+const TREND_WINDOW = 5;
 
 interface AmbientCardProps {
   sensorData?: SensorDataHistory[] | null;
@@ -57,6 +61,10 @@ const AmbientCard = ({
   const [selectedMetric, setSelectedMetric] = useState<AmbientMetric>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.AMBIENT_SELECTED_METRIC);
     return (saved === 'temp' || saved === 'humid' || saved === 'lux') ? saved : 'temp';
+  });
+  const [dataFormat, setDataFormat] = useState<DataFormat>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.AMBIENT_DATA_FORMAT);
+    return (saved === 'raw' || saved === 'averaging') ? saved : 'averaging';
   });
 
   const { sensorId: metricSensorId, unit } = METRIC_CONFIG[selectedMetric];
@@ -135,7 +143,7 @@ const AmbientCard = ({
     const lastSlotMs = Math.floor(now.getTime() / slotDurationMs) * slotDurationMs;
     const startMs = lastSlotMs - totalHours * 60 * 60 * 1000;
 
-    const points: ChartPoint[] = [];
+    const points: Omit<ChartPoint, 'trend'>[] = [];
     for (let i = 0; i <= totalSlots; i++) {
       const slotMs = startMs + i * slotDurationMs;
       const slotTime = new Date(slotMs);
@@ -149,7 +157,16 @@ const AmbientCard = ({
       });
     }
 
-    return points;
+    // 5-point moving average — partial window at the start, null where value is null
+    return points.map((point, i, arr): ChartPoint => {
+      if (point.value === null) return { ...point, trend: null };
+      const vals: number[] = [];
+      for (let j = Math.max(0, i - TREND_WINDOW + 1); j <= i; j++) {
+        if (arr[j].value !== null) vals.push(arr[j].value as number);
+      }
+      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+      return { ...point, trend: Number(avg.toFixed(selectedMetric === 'lux' ? 0 : 1)) };
+    });
   })();
 
   const latest = sensorData && sensorData.length > 0 ? sensorData[0] : null;
@@ -180,6 +197,12 @@ const AmbientCard = ({
     const r = v as ChartRange;
     setChartRange(r);
     localStorage.setItem(STORAGE_KEYS.AMBIENT_CHART_RANGE, r);
+  };
+
+  const handleDataFormatChange = (v: string) => {
+    const f = v as DataFormat;
+    setDataFormat(f);
+    localStorage.setItem(STORAGE_KEYS.AMBIENT_DATA_FORMAT, f);
   };
 
   if (loading) {
@@ -273,7 +296,7 @@ const AmbientCard = ({
                 <button
                   key={metric}
                   onClick={() => handleMetricChange(metric)}
-                  className={`relative z-10 px-3 py-1 text-xs text-center transition-colors duration-300 ${
+                  className={`relative z-10 px-3 py-1.5 text-xs text-center transition-colors duration-300 ${
                     selectedMetric === metric
                       ? 'text-primary-foreground font-bold'
                       : 'text-muted-foreground font-medium'
@@ -395,14 +418,14 @@ const AmbientCard = ({
                 />
                 <Line
                   type="monotone"
-                  dataKey="value"
+                  dataKey={dataFormat === 'averaging' ? 'trend' : 'value'}
                   stroke="hsl(var(--primary))"
                   strokeWidth={3}
                   dot={false}
                   activeDot={{ r: 5, fill: 'hsl(var(--primary))', stroke: 'hsl(var(--primary))', strokeWidth: 2 }}
-                  connectNulls
+                  connectNulls={dataFormat === 'raw'}
                 />
-                {/* Pulse dot at the latest reading */}
+                {/* Pulse dot always anchored to the latest raw value */}
                 <Line
                   key="pulse-dot"
                   type="monotone"
@@ -459,6 +482,17 @@ const AmbientCard = ({
                 <SelectItem value="6h">6 hours</SelectItem>
                 <SelectItem value="12h">12 hours</SelectItem>
                 <SelectItem value="24h">24 hours</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">Data Format</Label>
+            <Select value={dataFormat} onValueChange={handleDataFormatChange}>
+              <SelectTrigger className="border-border"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="averaging">Averaging</SelectItem>
+                <SelectItem value="raw">Raw</SelectItem>
               </SelectContent>
             </Select>
           </div>

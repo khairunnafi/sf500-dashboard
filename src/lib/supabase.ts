@@ -2394,3 +2394,98 @@ export async function saveDashboardLayout(
   if (error) return { success: false, error: error.message }
   return { success: true }
 }
+
+// ── Dry Spell Analysis ───────────────────────────────────────────────────────
+// Returns the current consecutive dry-day streak (days with < 1mm rainfall)
+// ending today, plus the date and amount of the last rain event.
+//
+// Two-pass: primary window is 30 days. If all 30 are dry, a second lightweight
+// query finds the last-ever non-zero reading so the streak is never capped.
+
+export interface DrySpellResult {
+  dryDays: number;         // 0 = rained today
+  lastRainDate: string | null;   // "YYYY-MM-DD" UTC+8
+  lastRainMm: number | null;
+}
+
+export async function fetchDrySpell(
+  deviceName: string,
+): Promise<{ success: boolean } & DrySpellResult & { error?: string }> {
+  const WINDOW = 30;
+  const utc8NowMs = Date.now() + 8 * 3600 * 1000;
+
+  const cutoff = new Date(utc8NowMs - (WINDOW - 1) * 86400 * 1000);
+  cutoff.setUTCHours(0, 0, 0, 0);
+
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', deviceName)
+    .eq('sensor_id', 'rain_30')
+    .gte('updated_at', cutoff.toISOString())
+    .order('updated_at', { ascending: true });
+
+  if (error) return { success: false, dryDays: 0, lastRainDate: null, lastRainMm: null, error: error.message };
+
+  // Group by UTC+8 calendar day, take MAX per day
+  const dayMap = new Map<string, number>();
+  (data ?? []).forEach((item) => {
+    const localMs = new Date(item.updated_at).getTime() + 8 * 3600 * 1000;
+    const d = new Date(localMs);
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    const val = typeof item.value === 'number' ? item.value : parseFloat(item.value as string);
+    if (!isNaN(val)) dayMap.set(dateStr, Math.max(dayMap.get(dateStr) ?? 0, val));
+  });
+
+  // Today string in UTC+8
+  const todayD = new Date(utc8NowMs);
+  const todayStr = `${todayD.getUTCFullYear()}-${String(todayD.getUTCMonth() + 1).padStart(2, '0')}-${String(todayD.getUTCDate()).padStart(2, '0')}`;
+
+  let dryDays = 0;
+  let lastRainDate: string | null = null;
+  let lastRainMm: number | null = null;
+  let allDry = true;
+
+  for (let i = 0; i < WINDOW; i++) {
+    const d = new Date(utc8NowMs - i * 86400 * 1000);
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    const mm = dayMap.get(dateStr) ?? 0;
+
+    if (mm >= 1) {
+      lastRainDate = dateStr;
+      lastRainMm = mm;
+      allDry = false;
+      break;
+    }
+    dryDays++;
+  }
+
+  // All 30 days dry — find the last-ever rain reading before the window
+  if (allDry) {
+    const { data: prevData } = await supabase
+      .from('sensor_metrics')
+      .select('value, updated_at')
+      .eq('device', deviceName)
+      .eq('sensor_id', 'rain_30')
+      .lt('updated_at', cutoff.toISOString())
+      .gt('value', 0)
+      .order('updated_at', { ascending: false })
+      .limit(1);
+
+    if (prevData && prevData.length > 0) {
+      const localMs = new Date(prevData[0].updated_at).getTime() + 8 * 3600 * 1000;
+      const d = new Date(localMs);
+      lastRainDate = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      const val = typeof prevData[0].value === 'number' ? prevData[0].value : parseFloat(prevData[0].value as string);
+      lastRainMm = isNaN(val) ? null : val;
+
+      // Exact streak: days from last rain date to today
+      const lastRainDayMs = new Date(lastRainDate + 'T00:00:00Z').getTime();
+      const todayDayMs = new Date(todayStr + 'T00:00:00Z').getTime();
+      dryDays = Math.round((todayDayMs - lastRainDayMs) / 86400000);
+    }
+    // If still no prior rain found: dryDays stays at WINDOW, lastRainDate stays null
+  }
+
+  return { success: true, dryDays, lastRainDate, lastRainMm };
+}
