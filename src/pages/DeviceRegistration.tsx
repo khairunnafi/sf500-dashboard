@@ -192,7 +192,6 @@ const DeviceRegistration: React.FC = () => {
               toast({
                 title: 'Device Linked Locally',
                 description: 'Device saved locally, but failed to update your profile devices.',
-                variant: 'destructive'
               });
             }
           }

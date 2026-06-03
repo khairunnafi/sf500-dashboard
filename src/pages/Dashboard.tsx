@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, type SensorPresence } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, getTasmotaPlugConfig, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -80,6 +80,8 @@ const Dashboard = () => {
   const [deviceLoading, setDeviceLoading] = useState(true);
   const [sensorPresence, setSensorPresence] = useState<SensorPresence | null>(null);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
+  const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
+  const [tasmotaPlugTopic, setTasmotaPlugTopic] = useState<string | null>(null);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -352,11 +354,12 @@ const Dashboard = () => {
     getDeviceSensorPresence(selectedDeviceName).then(setSensorPresence);
 
     const loadConfigs = async () => {
-      const [ecResult, wlResult, deviceConfigResult, mixingPumpResult] = await Promise.all([
+      const [ecResult, wlResult, deviceConfigResult, mixingPumpResult, plugResult] = await Promise.all([
         getECConfig(selectedDeviceName),
         getWaterLevelConfig(selectedDeviceName),
         getDeviceAutoDosingConfig(selectedDeviceName),
         getDeviceMixingPump(selectedDeviceName),
+        getTasmotaPlugConfig(selectedDeviceName),
       ]);
 
       if (ecResult.success && ecResult.min !== undefined && ecResult.max !== undefined) {
@@ -372,6 +375,10 @@ const Dashboard = () => {
       if (deviceConfigResult.success) {
         if (deviceConfigResult.auto_dosing !== undefined) setAutoDosingEnabled(deviceConfigResult.auto_dosing);
         if (deviceConfigResult.ec_target !== undefined) setECTarget(deviceConfigResult.ec_target);
+      }
+      if (plugResult.success) {
+        setTasmotaPlugEnabled(plugResult.tasmota_plug_enabled ?? false);
+        setTasmotaPlugTopic(plugResult.tasmota_plug_topic ?? null);
       }
       if (mixingPumpResult.success && mixingPumpResult.mixing_pump !== undefined) {
         setMixingPumpEnabled(mixingPumpResult.mixing_pump);
@@ -454,7 +461,7 @@ const Dashboard = () => {
   }
 
   const handleDownload = async () => {
-    // Check if device is selected
+    // Guard: device selected
     if (!selectedDeviceName) {
       toast({
         title: "No device selected",
@@ -464,7 +471,7 @@ const Dashboard = () => {
       return;
     }
 
-    // Use selected date range
+    // Date range
     const startDate = new Date(exportStart);
     startDate.setHours(0, 0, 0, 0);
     const endDate = new Date(exportEnd);
@@ -472,39 +479,43 @@ const Dashboard = () => {
 
     const { supabase } = await import('@/lib/supabase');
 
-    // Get device sensor IDs to identify which sensor_ids to query
-    const { getDeviceSensorInfo } = await import('@/lib/supabase');
-    const sensors = await getDeviceSensorInfo(selectedDeviceName);
-    
-    if (!sensors || sensors.length === 0) {
-      toast({
-        title: "No sensors found",
-        description: `No sensors configured for device ${selectedDeviceName}.`,
-        variant: "destructive",
-      });
-      return;
+    // Detect all sensor categories present on this device
+    const presence = await getDeviceSensorPresence(selectedDeviceName);
+
+    // Build ordered column list: one entry per exportable sensor_id
+    type ExportColumn = { sensorId: string; label: string };
+    const columns: ExportColumn[] = [];
+
+    for (const entry of presence.ec) {
+      const readable = entry.name || 'EC';
+      columns.push({ sensorId: entry.id, label: `${readable} (${entry.id})` });
+    }
+    for (const entry of presence.wl) {
+      const readable = entry.name || 'Water Level';
+      columns.push({ sensorId: entry.id, label: `${readable} (${entry.id})` });
+    }
+    if (presence.ambient.length > 0) {
+      columns.push({ sensorId: 'at_20', label: 'Temperature (at_20)' });
+      columns.push({ sensorId: 'ah_20', label: 'Humidity (ah_20)'    });
+      columns.push({ sensorId: 'al_20', label: 'Light (al_20)'       });
+    }
+    for (const entry of presence.rain) {
+      columns.push({ sensorId: entry.id, label: `Rainfall (${entry.id})` });
     }
 
-    // Find sensor IDs for EC and Water Level (Temperature excluded)
-    const ecSensor = sensors.find(s => s.sensor_id.startsWith('ec_'));
-    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'));
-
-    if (!ecSensor && !wlSensor) {
+    if (columns.length === 0) {
       toast({
         title: "No exportable sensors",
-        description: "No EC or Water Level sensors found for this device.",
+        description: "No sensors found for this device.",
         variant: "destructive",
       });
       return;
     }
 
-    // Build list of sensor_ids to query (EC and Water Level only)
-    const sensorIds: string[] = [];
-    if (ecSensor) sensorIds.push(ecSensor.sensor_id);
-    if (wlSensor) sensorIds.push(wlSensor.sensor_id);
+    const sensorIds = columns.map(c => c.sensorId);
 
-    // Fetch all sensor readings for the device and date range
-    let allReadings: any[] = [];
+    // Fetch all readings in batches (handles > 1000 rows)
+    let allReadings: { sensor_id: string; value: number; updated_at: string }[] = [];
     const batchSize = 1000;
     let hasMore = true;
     let from = 0;
@@ -512,7 +523,7 @@ const Dashboard = () => {
     while (hasMore) {
       const { data, error } = await supabase
         .from('sensor_metrics')
-        .select('id, device, sensor_id, value, updated_at')
+        .select('sensor_id, value, updated_at')
         .eq('device', selectedDeviceName)
         .in('sensor_id', sensorIds)
         .gte('updated_at', startDate.toISOString())
@@ -547,48 +558,32 @@ const Dashboard = () => {
       return;
     }
 
-    // Group readings by timestamp and pivot into combined rows
-    const readingsByTime = new Map<string, { ec?: number; waterlevel?: number; timestamp: string }>();
-
-    allReadings.forEach((reading) => {
-      const timestamp = reading.updated_at;
-      const sensorId = reading.sensor_id;
-      const value = reading.value;
-
-      if (!readingsByTime.has(timestamp)) {
-        readingsByTime.set(timestamp, { timestamp });
+    // Pivot: group all values by timestamp
+    const readingsByTime = new Map<string, Record<string, number>>();
+    for (const reading of allReadings) {
+      if (!readingsByTime.has(reading.updated_at)) {
+        readingsByTime.set(reading.updated_at, {});
       }
+      readingsByTime.get(reading.updated_at)![reading.sensor_id] = reading.value;
+    }
 
-      const row = readingsByTime.get(timestamp)!;
-      
-      if (sensorId.startsWith('ec_')) {
-        // EC is stored in mS/cm
-        row.ec = value;
-      } else if (sensorId.startsWith('wl_')) {
-        // Water level in mmH2O
-        row.waterlevel = value;
-      }
-    });
+    // Build CSV with dynamic headers
+    const headers = ['Timestamp', ...columns.map(c => c.label)];
+    const rows = Array.from(readingsByTime.entries())
+      .sort(([a], [b]) => new Date(a).getTime() - new Date(b).getTime())
+      .map(([ts, values]) => [
+        formatTimestamp(ts),
+        ...columns.map(c => {
+          const v = values[c.sensorId];
+          return v !== undefined ? v.toFixed(2) : '';
+        })
+      ]);
 
-    // Convert map to array and sort by timestamp
-    const combinedData = Array.from(readingsByTime.values())
-      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
-    // Build CSV (without Water Temperature column)
-    const csvData = [
-      ['Timestamp', 'EC (mS/cm)', 'Water Level (mmH2O)'],
-      ...combinedData.map((reading) => [
-        formatTimestamp(reading.timestamp),
-        reading.ec !== undefined ? reading.ec.toFixed(2) : '',
-        reading.waterlevel !== undefined ? reading.waterlevel.toFixed(0) : ''
-      ])
-    ];
-    const csvContent = csvData.map(row => row.join(',')).join('\n');
+    const csvContent = [headers, ...rows].map(row => row.join(',')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    // Use just the device name as filename
     const sanitizedDeviceName = selectedDeviceName.replace(/[^a-zA-Z0-9_-]/g, '_');
     a.download = `${sanitizedDeviceName}.csv`;
     a.click();
@@ -596,7 +591,7 @@ const Dashboard = () => {
 
     toast({
       title: "Download complete",
-      description: `Exported ${combinedData.length} records for ${selectedDeviceName}.`,
+      description: `Exported ${readingsByTime.size} records for ${selectedDeviceName}.`,
     });
   };
 
@@ -822,6 +817,8 @@ const Dashboard = () => {
             key="relay"
             deviceMAC={selectedDeviceMAC}
             deviceName={selectedDeviceName}
+            tasmotaPlugEnabled={tasmotaPlugEnabled}
+            tasmotaPlugTopic={tasmotaPlugTopic}
             autoDosingEnabled={autoDosingEnabled}
             autoDosingInfo={autoDosingInfo}
             tankHeightMm={tankHeightMm}
@@ -920,7 +917,7 @@ const Dashboard = () => {
         } else {
           toast({
             title: "Schedule Executed",
-            description: `${command} sent successfully${duration ? ` (auto-off in ${duration}s)` : ''}`,
+            description: `${getRelayName(relayNum)} turned ${state ? 'on' : 'off'}${duration ? ` for ${duration}s` : ''}`,
           });
           
         }
@@ -1194,6 +1191,7 @@ const Dashboard = () => {
           deviceId={selectedDeviceName}
           autoDosingEnabled={autoDosingEnabled}
           mixingPumpEnabled={mixingPumpEnabled}
+          tasmotaPlugEnabled={tasmotaPlugEnabled}
         />
 
         {/* Export Data Dialog */}

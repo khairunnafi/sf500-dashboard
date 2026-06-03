@@ -423,7 +423,7 @@ const AmbientCard = ({
                   strokeWidth={3}
                   dot={false}
                   activeDot={{ r: 5, fill: 'hsl(var(--primary))', stroke: 'hsl(var(--primary))', strokeWidth: 2 }}
-                  connectNulls={dataFormat === 'raw'}
+                  connectNulls
                 />
                 {/* Pulse dot always anchored to the latest raw value */}
                 <Line

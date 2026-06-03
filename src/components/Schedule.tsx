@@ -32,6 +32,7 @@ interface ScheduleManagerProps {
   scheduleToEdit?: RelaySchedule | null;
   autoDosingEnabled?: boolean;
   mixingPumpEnabled?: boolean;
+  tasmotaPlugEnabled?: boolean;
 }
 
 const ScheduleManager: React.FC<ScheduleManagerProps> = ({
@@ -43,6 +44,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
   scheduleToEdit,
   autoDosingEnabled = false,
   mixingPumpEnabled = false,
+  tasmotaPlugEnabled = false,
 }) => {
   const normalizeRelayId = (relayId: string) => {
     const match = relayId?.match(/\d+/);
@@ -74,25 +76,14 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
 
   // Reset selectedRelay if it becomes unavailable
   useEffect(() => {
-    // If Relay 1 is selected but auto-dosing is enabled, switch to Relay 2 if available
     if (autoDosingEnabled && selectedRelay === 'relay1') {
-      if (!mixingPumpEnabled) {
-        setSelectedRelay('relay2');
-      } else {
-        // Both enabled, can't use either - but this shouldn't happen as dropdown should be disabled
-        setSelectedRelay('relay1'); // Keep current but it won't be selectable
-      }
+      if (!mixingPumpEnabled) setSelectedRelay('relay2');
+      else if (tasmotaPlugEnabled) setSelectedRelay('relay3');
+    } else if (mixingPumpEnabled && selectedRelay === 'relay2') {
+      if (!autoDosingEnabled) setSelectedRelay('relay1');
+      else if (tasmotaPlugEnabled) setSelectedRelay('relay3');
     }
-    // If Relay 2 is selected but mixing pump is enabled, switch to Relay 1 if available
-    else if (mixingPumpEnabled && selectedRelay === 'relay2') {
-      if (!autoDosingEnabled) {
-        setSelectedRelay('relay1');
-      } else {
-        // Both enabled, can't use either
-        setSelectedRelay('relay2'); // Keep current but it won't be selectable
-      }
-    }
-  }, [autoDosingEnabled, mixingPumpEnabled, selectedRelay]);
+  }, [autoDosingEnabled, mixingPumpEnabled, tasmotaPlugEnabled, selectedRelay]);
   const [duration, setDuration] = useState(20);
   const [day, setDay] = useState<'Daily' | 'Weekdays' | 'Weekends' | 'Custom'>('Daily');
   const [customDays, setCustomDays] = useState<string[]>([]); // Used when day === 'Custom'
@@ -106,12 +97,13 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
         return {
           '1': parsed['1'] || 'Dosing',
           '2': parsed['2'] || 'Mixing',
+          '3': parsed['3'] || 'Plug',
         };
       } catch {
-        return { '1': 'Dosing', '2': 'Mixing' };
+        return { '1': 'Dosing', '2': 'Mixing', '3': 'Plug' };
       }
     }
-    return { '1': 'Dosing', '2': 'Mixing' };
+    return { '1': 'Dosing', '2': 'Mixing', '3': 'Plug' };
   });
 
   // Update relay names when localStorage changes or dialog opens
@@ -124,6 +116,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
           setRelayNames({
             '1': parsed['1'] || 'Dosing',
             '2': parsed['2'] || 'Mixing',
+            '3': parsed['3'] || 'Plug',
           });
         } catch {
           // Ignore parse errors
@@ -144,33 +137,21 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     return () => window.removeEventListener('storage', updateRelayNames);
   }, [isOpen]);
 
-  // Compute available relays based on auto-dosing and mixing pump state
-  // We now only support two functional relays for scheduling:
-  // - Relay 1: Dosing
-  // - Relay 2: Mixing
-  // Any other relays (2, 4, etc.) are intentionally ignored here so
-  // names like "Fertigation" / "Irrigation" do not appear in the schedule UI.
   const availableRelays = useMemo(() => {
     const relays: { value: string; label: string }[] = [];
 
-    // Relay 1 (Dosing) - only include when auto-dosing is OFF
     if (!autoDosingEnabled) {
-      relays.push({
-        value: 'relay1',
-        label: relayNames['1'] || 'Relay 1',
-      });
+      relays.push({ value: 'relay1', label: relayNames['1'] || 'Relay 1' });
     }
-
-    // Relay 2 (Mixing) - only include when mixing pump is OFF
     if (!mixingPumpEnabled) {
-      relays.push({
-        value: 'relay2',
-        label: relayNames['2'] || 'Relay 2',
-      });
+      relays.push({ value: 'relay2', label: relayNames['2'] || 'Relay 2' });
+    }
+    if (tasmotaPlugEnabled) {
+      relays.push({ value: 'relay3', label: relayNames['3'] || 'Plug' });
     }
 
     return relays;
-  }, [relayNames, autoDosingEnabled, mixingPumpEnabled]);
+  }, [relayNames, autoDosingEnabled, mixingPumpEnabled, tasmotaPlugEnabled]);
 
   // Load schedules from Supabase
   const loadSchedules = useCallback(async (targetDevice?: string | null) => {
@@ -279,17 +260,15 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     });
 
     // Cross-tab deduplication: keyed by device + schedule id + hour + minute + date
-    // so only one tab logs per scheduled fire, even if multiple tabs are open.
+    // so only one tab triggers per scheduled fire, even if multiple tabs are open.
     try {
       const now = new Date();
       const marker = `${now.toDateString()}_${schedule.hour}_${schedule.minute}`;
       const key = `${STORAGE_KEYS.SCHEDULE_EXEC_PREFIX}${deviceId}_${schedule.id}_${marker}`;
-      if (!localStorage.getItem(key)) {
-        localStorage.setItem(key, String(Date.now()));
-        logActivity({ device: deviceId, category: 'schedule', action: `Schedule "${schedule.name}" executed — ${schedule.relay} ${schedule.state}`, detail: { relay: schedule.relay, state: schedule.state } });
-      }
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, String(Date.now()));
     } catch {
-      logActivity({ device: deviceId, category: 'schedule', action: `Schedule "${schedule.name}" executed — ${schedule.relay} ${schedule.state}`, detail: { relay: schedule.relay, state: schedule.state } });
+      // ignore storage errors
     }
 
     if (onScheduleExecute) {

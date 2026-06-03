@@ -19,12 +19,15 @@ interface RelayState {
   relay2_input: boolean;
   relay1_output: boolean;
   relay2_output: boolean;
+  relay3_output: boolean;
   synced: boolean;
 }
 
 interface RelayControlCardProps {
   deviceMAC: string | null;
   deviceName: string | null;
+  tasmotaPlugEnabled?: boolean;
+  tasmotaPlugTopic?: string | null;
   autoDosingEnabled?: boolean;
   onAutoDosingChange?: (enabled: boolean) => void;
   autoDosingInfo?: {
@@ -41,7 +44,7 @@ interface RelayControlCardProps {
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 
-const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
+const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, tasmotaPlugEnabled = false, tasmotaPlugTopic = null, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
   const [mqttClient, setMqttClient] = useState<any>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [relayState, setRelayState] = useState<RelayState>({
@@ -49,6 +52,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     relay2_input: false,
     relay1_output: false,
     relay2_output: false,
+    relay3_output: false,
     synced: true
   });
   
@@ -75,24 +79,31 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [minWlPercent, setMinWlPercent] = useState<number>(20); // Default to 20%
   const dialogOriginalValues = useRef<{ dosingTime: number; mixingPump: boolean; smartDosing: boolean; minWlPercent: number } | null>(null);
 
+  // Tasmota plug status: null = unknown, true = online, false = offline
+  const [plugOnline, setPlugOnline] = useState<boolean | null>(null);
+  const plugAvailable = tasmotaPlugEnabled && !!tasmotaPlugTopic;
+  const plugTopicRef = useRef<string | null>(null);
+  plugTopicRef.current = plugAvailable ? tasmotaPlugTopic : null;
+
   // Per-relay end timestamps for auto-dosing timer display
   const [r1EndMs, setR1EndMs] = useState<number | null>(null);
   const [r2EndMs, setR2EndMs] = useState<number | null>(null);
+  const [r3EndMs, setR3EndMs] = useState<number | null>(null);
   const [, setAutoTick] = useState(0);
 
   // 1-second tick while either auto relay is active; self-clears once both timestamps expire
   useEffect(() => {
-    if (!r1EndMs && !r2EndMs) return;
+    if (!r1EndMs && !r2EndMs && !r3EndMs) return;
     const id = setInterval(() => {
       const now = Date.now();
-      if ((!r1EndMs || r1EndMs - now <= 500) && (!r2EndMs || r2EndMs - now <= 500)) {
+      if ((!r1EndMs || r1EndMs - now <= 500) && (!r2EndMs || r2EndMs - now <= 500) && (!r3EndMs || r3EndMs - now <= 500)) {
         clearInterval(id);
         return;
       }
       setAutoTick(t => t + 1);
     }, 1000);
     return () => clearInterval(id);
-  }, [r1EndMs, r2EndMs]);
+  }, [r1EndMs, r2EndMs, r3EndMs]);
 
   // Refs to track timer state for MQTT message handler
   const timerStateRef = useRef({ isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer });
@@ -111,17 +122,16 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        // Only keep relays 1 and 2 for now
         return {
           '1': parsed['1'] || 'Dosing',
           '2': parsed['2'] || 'Mixing',
+          '3': parsed['3'] || 'Plug',
         };
       } catch {
-        return { '1': 'Dosing', '2': 'Mixing' };
+        return { '1': 'Dosing', '2': 'Mixing', '3': 'Plug' };
       }
     }
-    // Defaults for only the two supported relays
-    return { '1': 'Dosing', '2': 'Mixing' };
+    return { '1': 'Dosing', '2': 'Mixing', '3': 'Plug' };
   });
   
   // Get relay display name
@@ -142,15 +152,15 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
 
   // Reset selectedRelay if it becomes unavailable
   useEffect(() => {
-    // If Relay 1 is selected but auto-dosing is enabled, switch to Relay 2 if available
-    if (isAutoDosingEnabled && selectedRelay === '1' && !isMixingPumpEnabled) {
+    if (isAutoDosingEnabled && isMixingPumpEnabled && (selectedRelay === '1' || selectedRelay === '2')) {
+      // Both R1 and R2 taken — switch to plug if available, otherwise stay put
+      if (plugAvailable) setSelectedRelay('3');
+    } else if (isAutoDosingEnabled && selectedRelay === '1' && !isMixingPumpEnabled) {
       setSelectedRelay('2');
-    }
-    // If Relay 2 is selected but mixing pump is enabled, switch to Relay 1 if available
-    else if (isMixingPumpEnabled && selectedRelay === '2' && !isAutoDosingEnabled) {
+    } else if (isMixingPumpEnabled && selectedRelay === '2' && !isAutoDosingEnabled) {
       setSelectedRelay('1');
     }
-  }, [isAutoDosingEnabled, isMixingPumpEnabled, selectedRelay]);
+  }, [isAutoDosingEnabled, isMixingPumpEnabled, plugAvailable, selectedRelay]);
 
   // Handle schedule disabling when auto-dosing or mixing pump changes
   useEffect(() => {
@@ -292,6 +302,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       relay2_input: false,
       relay1_output: false,
       relay2_output: false,
+      relay3_output: false,
       synced: true
     });
     setIsManuallyOn(false);
@@ -299,6 +310,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     shouldMaintainManualStateRef.current = false;
     setR1EndMs(null);
     setR2EndMs(null);
+    setR3EndMs(null);
     setSelectedRelay('1');
   }, [deviceName]);
 
@@ -331,6 +343,20 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     });
 
     client.on('message', (topic, message) => {
+      // Tasmota plug LWT and power state
+      const currentPlugTopic = plugTopicRef.current;
+      if (currentPlugTopic) {
+        if (topic === `tele/${currentPlugTopic}/LWT`) {
+          setPlugOnline(message.toString().trim() === 'Online');
+          return;
+        }
+        if (topic === `stat/${currentPlugTopic}/POWER`) {
+          const isOn = message.toString().trim() === 'ON';
+          setRelayState(prev => ({ ...prev, relay3_output: isOn }));
+          return;
+        }
+      }
+
       if (topic === MQTT_TOPIC_RELAY_STATUS) {
         try {
           const data = JSON.parse(message.toString());
@@ -355,15 +381,19 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             const ms = new Date(data.et2).getTime();
             setR2EndMs(prev => prev === ms ? prev : ms);
           } else if (data.r2 === 0) setR2EndMs(null);
-          
-          // Parse relay status from JSON format: {"r1": 0, "r3": 1, ...}
-          // Only relays 1 and 2 are used now
+
+          if (data.et3) {
+            const ms = new Date(data.et3).getTime();
+            setR3EndMs(prev => prev === ms ? prev : ms);
+          } else if (data.r3 === 0) setR3EndMs(null);
+
           setRelayState((prevState) => {
             const newState = {
               relay1_input: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_input,
               relay2_input: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_input,
               relay1_output: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_output,
               relay2_output: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_output,
+              relay3_output: data.r3 !== undefined ? data.r3 === 1 : prevState.relay3_output,
               synced: true
             };
 
@@ -604,6 +634,22 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     };
   }, [deviceName]);
 
+  // Subscribe to Tasmota plug LWT + POWER topics when enabled
+  useEffect(() => {
+    if (!mqttClient || !isConnected || !tasmotaPlugEnabled || !tasmotaPlugTopic) {
+      setPlugOnline(null);
+      return;
+    }
+    const lwtTopic = `tele/${tasmotaPlugTopic}/LWT`;
+    const powerTopic = `stat/${tasmotaPlugTopic}/POWER`;
+    mqttClient.subscribe(lwtTopic);
+    mqttClient.subscribe(powerTopic);
+    return () => {
+      mqttClient.unsubscribe(lwtTopic);
+      mqttClient.unsubscribe(powerTopic);
+    };
+  }, [mqttClient, isConnected, tasmotaPlugEnabled, tasmotaPlugTopic]);
+
   // Poll relay status from database every 3 seconds to catch external changes
   // Single initial fetch from DB on device change — MQTT is the real-time source of truth
   // after that; continuous polling was redundant and caused race conditions.
@@ -628,7 +674,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           if (!relayMatch) return;
           const relayNum = relayMatch[1].replace(/^0+/, '') || relayMatch[1];
           const relayKey = `r${relayNum}`;
-          if ((relayNum === '1' || relayNum === '2') && !latestStatus.has(relayKey)) {
+          if ((relayNum === '1' || relayNum === '2' || relayNum === '3') && !latestStatus.has(relayKey)) {
             latestStatus.set(relayKey, row.status === 1);
           }
         });
@@ -636,8 +682,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         setRelayState((prevState) => {
           const r1Status = latestStatus.get('r1') ?? prevState.relay1_output;
           const r2Status = latestStatus.get('r2') ?? prevState.relay2_output;
-          if (r1Status === prevState.relay1_output && r2Status === prevState.relay2_output) return prevState;
-          return { relay1_input: r1Status, relay2_input: r2Status, relay1_output: r1Status, relay2_output: r2Status, synced: true };
+          const r3Status = latestStatus.get('r3') ?? prevState.relay3_output;
+          if (r1Status === prevState.relay1_output && r2Status === prevState.relay2_output && r3Status === prevState.relay3_output) return prevState;
+          return { relay1_input: r1Status, relay2_input: r2Status, relay1_output: r1Status, relay2_output: r2Status, relay3_output: r3Status, synced: true };
         });
       } catch (err) {
         console.error('❌ Error loading initial relay status:', err);
@@ -1079,7 +1126,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       
       logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned OFF (timer complete)`, detail: { relay: selectedRelay } });
       }, durationMs);
-      
+
+      clearTimeout(fertigationTimer ?? undefined);
       setFertigationTimer(timer);
   };
 
@@ -1163,7 +1211,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           description: `Timer cycle finished`,
         });
         }, remainingTime);
-        
+
+        clearTimeout(fertigationTimer ?? undefined);
         setFertigationTimer(timer);
         toast({
           title: "Timer Resumed",
@@ -1273,9 +1322,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
       
       toast({
-      title: "Timer Stopped",
-      description: "Timer stopped",
-        variant: "destructive"
+        title: "Timer Stopped",
+        description: "Timer stopped",
       });
     
     logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned OFF`, detail: { relay: selectedRelay } });
@@ -1331,9 +1379,10 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const relays = [
     { num: 1, name: relayNames['1'] || 'Relay 1', output: relayState.relay1_output },
     { num: 2, name: relayNames['2'] || 'Relay 2', output: relayState.relay2_output },
+    ...(plugAvailable ? [{ num: 3, name: relayNames['3'] || 'Plug', output: relayState.relay3_output }] : []),
   ];
 
-  const noRelayAvailable = isAutoDosingEnabled && isMixingPumpEnabled;
+  const noRelayAvailable = isAutoDosingEnabled && isMixingPumpEnabled && !plugAvailable;
 
   const handleDialogOpenChange = async (open: boolean) => {
     setIsDialogOpen(open);
@@ -1515,6 +1564,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   {!(isAutoDosingEnabled && isMixingPumpEnabled) && (
                     <SelectItem value="2">{relayNames['2'] || 'Relay 2'}</SelectItem>
                   )}
+                  {plugAvailable && (
+                    <SelectItem value="3">{relayNames['3'] || 'Plug'}</SelectItem>
+                  )}
                 </SelectContent>
               </Select>
             </div>
@@ -1602,16 +1654,24 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
               );
             }
 
+            const plugOffline = selectedRelay === '3' && plugAvailable && plugOnline === false;
+            const startDisabled = noRelayAvailable || plugOffline;
+            const startTooltip = noRelayAvailable
+              ? 'Managed by Auto-dosing'
+              : plugOffline
+                ? 'Plug is offline'
+                : null;
+
             return (
-              <div className={noRelayAvailable ? 'relative group/start' : undefined}>
-                {noRelayAvailable && (
+              <div className={startTooltip ? 'relative group/start' : undefined}>
+                {startTooltip && (
                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1.5 bg-popover border border-border text-xs text-foreground rounded-md shadow-lg whitespace-nowrap pointer-events-none opacity-0 group-hover/start:opacity-100 transition-opacity z-10">
-                    Managed by Auto-dosing
+                    {startTooltip}
                   </div>
                 )}
                 <Button
                   onClick={handleStart}
-                  disabled={noRelayAvailable}
+                  disabled={startDisabled}
                   className="w-full py-6 text-lg font-bold shadow-lg transition-all duration-300 bg-emerald-600 hover:bg-emerald-700 text-white active:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Play className="h-5 w-5 mr-2" />
@@ -1692,6 +1752,22 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 className="flex-1 text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
+
+            {plugAvailable && (
+              <div className="flex items-center gap-4">
+                <Label htmlFor="relay-3" className="text-sm font-medium text-foreground w-20">
+                  Relay 3
+                </Label>
+                <Input
+                  id="relay-3"
+                  type="text"
+                  value={editRelayNames['3'] || 'Plug'}
+                  onChange={(e) => setEditRelayNames({ ...editRelayNames, '3': e.target.value })}
+                  placeholder="Plug"
+                  className="flex-1 text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
+                />
+              </div>
+            )}
           </div>
 
           {/* Auto-Dosing Configuration Section */}

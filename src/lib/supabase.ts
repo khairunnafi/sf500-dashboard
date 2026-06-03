@@ -742,6 +742,36 @@ export async function getDeviceAutoDosingConfig(deviceName: string): Promise<{ s
   }
 }
 
+export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; error?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('tasmota_plug_enabled, tasmota_plug_topic')
+      .eq('device', deviceName)
+      .maybeSingle()
+
+    if (error) return { success: false, error: error.message }
+    if (data) return { success: true, tasmota_plug_enabled: data.tasmota_plug_enabled ?? false, tasmota_plug_topic: data.tasmota_plug_topic ?? null }
+    return { success: true, tasmota_plug_enabled: false }
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) }
+  }
+}
+
+export async function saveTasmotaPlugConfig(deviceName: string, enabled: boolean, topic: string | null): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { error } = await supabase
+      .from('device_management')
+      .update({ tasmota_plug_enabled: enabled, tasmota_plug_topic: topic })
+      .eq('device', deviceName)
+
+    if (error) return { success: false, error: error.message }
+    return { success: true }
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) }
+  }
+}
+
 // Shared helper: update a row in device_management by device name
 async function updateDeviceManagement(
   deviceName: string,
@@ -2248,28 +2278,23 @@ export async function deleteCalibrationSchedule(id: string): Promise<{ success: 
 export async function fetchRainDailyTotals(
   deviceName: string,
 ): Promise<{ success: boolean; data?: { date: string; total_mm: number }[]; error?: string }> {
-  const cutoff = new Date()
-  cutoff.setDate(cutoff.getDate() - 6)
-  cutoff.setHours(0, 0, 0, 0)
-
-  const { data, error } = await supabase
-    .from('sensor_metrics')
-    .select('value, updated_at')
-    .eq('device', deviceName)
-    .eq('sensor_id', 'rain_30')
-    .gte('updated_at', cutoff.toISOString())
-    .order('updated_at', { ascending: true })
+  // Daily MAX is computed server-side (get_rain_daily_totals RPC). This avoids the
+  // PostgREST 1000-row cap that previously dropped recent days: the rain sensor
+  // uploads ~287 rows/day, so a 7-day raw fetch (~2000 rows) was truncated to the
+  // oldest 1000 and the latest days silently fell off the chart.
+  // Window is 8 days to safely cover the 7 MYT calendar days the caller renders.
+  const { data, error } = await supabase.rpc('get_rain_daily_totals', {
+    p_device: deviceName,
+    p_days: 8,
+  })
 
   if (error) return { success: false, error: error.message }
 
-  // Group by UTC+8 calendar day, take MAX(value) per day (cumulative counter resets daily)
+  // Map RPC rows (date_myt → total_mm) for lookup
   const dayMap = new Map<string, number>()
-  ;(data ?? []).forEach((item) => {
-    const localMs = new Date(item.updated_at).getTime() + 8 * 3600 * 1000
-    const d = new Date(localMs)
-    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
-    const val = typeof item.value === 'number' ? item.value : parseFloat(item.value as string)
-    if (!isNaN(val)) dayMap.set(dateStr, Math.max(dayMap.get(dateStr) ?? 0, val))
+  ;(data ?? []).forEach((row: { date_myt: string; total_mm: number | string }) => {
+    const val = typeof row.total_mm === 'number' ? row.total_mm : parseFloat(row.total_mm as string)
+    if (!isNaN(val)) dayMap.set(row.date_myt, val)
   })
 
   // Build 7-day array (oldest → today) in UTC+8
@@ -2414,27 +2439,25 @@ export async function fetchDrySpell(
   const WINDOW = 30;
   const utc8NowMs = Date.now() + 8 * 3600 * 1000;
 
+  // Daily MAX via RPC (see fetchRainDailyTotals) — avoids the PostgREST 1000-row
+  // cap that previously truncated a 30-day raw fetch to the oldest ~3 days, making
+  // every recent day read as dry. Window is WINDOW+1 days to cover the calendar
+  // span the loop below iterates over.
   const cutoff = new Date(utc8NowMs - (WINDOW - 1) * 86400 * 1000);
   cutoff.setUTCHours(0, 0, 0, 0);
 
-  const { data, error } = await supabase
-    .from('sensor_metrics')
-    .select('value, updated_at')
-    .eq('device', deviceName)
-    .eq('sensor_id', 'rain_30')
-    .gte('updated_at', cutoff.toISOString())
-    .order('updated_at', { ascending: true });
+  const { data, error } = await supabase.rpc('get_rain_daily_totals', {
+    p_device: deviceName,
+    p_days: WINDOW + 1,
+  });
 
   if (error) return { success: false, dryDays: 0, lastRainDate: null, lastRainMm: null, error: error.message };
 
-  // Group by UTC+8 calendar day, take MAX per day
+  // Map RPC rows (date_myt → MAX value)
   const dayMap = new Map<string, number>();
-  (data ?? []).forEach((item) => {
-    const localMs = new Date(item.updated_at).getTime() + 8 * 3600 * 1000;
-    const d = new Date(localMs);
-    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-    const val = typeof item.value === 'number' ? item.value : parseFloat(item.value as string);
-    if (!isNaN(val)) dayMap.set(dateStr, Math.max(dayMap.get(dateStr) ?? 0, val));
+  (data ?? []).forEach((row: { date_myt: string; total_mm: number | string }) => {
+    const val = typeof row.total_mm === 'number' ? row.total_mm : parseFloat(row.total_mm as string);
+    if (!isNaN(val)) dayMap.set(row.date_myt, val);
   });
 
   // Today string in UTC+8

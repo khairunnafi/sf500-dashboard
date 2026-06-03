@@ -148,7 +148,7 @@ const todayTotal = displayData.find(d => d.isToday)?.total_mm ?? 0;
 
         <div className="h-48 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={displayData} margin={{ top: 10, right: 10, left: 5, bottom: 5 }} barCategoryGap="22%">
+            <BarChart data={displayData} margin={{ top: 24, right: 10, left: 5, bottom: 5 }} barCategoryGap="22%">
               <XAxis
                 dataKey="dayLabel"
                 axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}

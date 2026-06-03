@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useToast } from '@/hooks/use-toast';
 import { createDeviceSchema } from '@/lib/schemas';
 import { Plus, RefreshCw, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
 import MalaysiaDeviceMap from './MalaysiaDeviceMap';
 
 interface DeviceRow {
@@ -19,6 +20,8 @@ interface DeviceRow {
   mac: string;
   site_name: string | null;
   location: string | null;
+  tasmota_plug_enabled: boolean | null;
+  tasmota_plug_topic: string | null;
 }
 
 interface SensorRow {
@@ -106,6 +109,10 @@ const AdminDevicePanel: React.FC = () => {
   const [loraAddress, setLoraAddress] = useState('');
   const [loraLabel, setLoraLabel] = useState('');
   const [addingLoraNode, setAddingLoraNode] = useState(false);
+  const [plugOpen, setPlugOpen] = useState(false);
+  const [plugEnabled, setPlugEnabled] = useState(false);
+  const [plugTopic, setPlugTopic] = useState('');
+  const [savingPlug, setSavingPlug] = useState(false);
 
   // Pagination
   const PAGE_SIZE = 5;
@@ -128,7 +135,7 @@ const AdminDevicePanel: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at').order('device'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic').order('device'),
         supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
@@ -460,8 +467,12 @@ const AdminDevicePanel: React.FC = () => {
     setLoraChannel('');
     setLoraAddress('');
     setLoraLabel('');
+    setPlugOpen(false);
+    setPlugEnabled(device.tasmota_plug_enabled ?? false);
+    setPlugTopic(device.tasmota_plug_topic ?? `${device.device}_plug`);
     setDrawerOpen(true);
   };
+
 
   return (
     <div className="space-y-6">
@@ -923,6 +934,67 @@ const AdminDevicePanel: React.FC = () => {
                         </div>
                       </div>
                     </>
+                  )}
+                </section>
+
+                {/* ── Smart Plug ── */}
+                <section className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setPlugOpen((o) => !o)}
+                    className="flex items-center justify-between w-full text-left group"
+                  >
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold text-foreground tracking-wide">Smart Plug</h3>
+                      {plugEnabled && <span className="text-xs font-medium text-emerald-600">(Enabled)</span>}
+                    </div>
+                    <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${plugOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {plugOpen && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between rounded-xl border border-border p-4">
+                        <Label className="text-sm font-medium">Enable R3</Label>
+                        <Switch
+                          className="data-[state=unchecked]:bg-slate-300"
+                          checked={plugEnabled}
+                          onCheckedChange={async (val) => {
+                            setPlugEnabled(val);
+                            setSavingPlug(true);
+                            try {
+                              await supabase
+                                .from('device_management')
+                                .update({
+                                  tasmota_plug_enabled: val,
+                                  tasmota_plug_topic: val ? plugTopic.trim() || null : null,
+                                })
+                                .eq('device', selected.device);
+                            } finally {
+                              setSavingPlug(false);
+                            }
+                          }}
+                          disabled={savingPlug}
+                        />
+                      </div>
+
+                      {plugEnabled && (
+                        <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
+                          <Label className="text-sm font-medium shrink-0">MQTT Topic</Label>
+                          <Input
+                            value={plugTopic}
+                            onChange={(e) => setPlugTopic(e.target.value)}
+                            onBlur={async () => {
+                              if (!plugEnabled) return;
+                              await supabase
+                                .from('device_management')
+                                .update({ tasmota_plug_topic: plugTopic.trim() || null })
+                                .eq('device', selected.device);
+                            }}
+                            className="h-8 text-sm border-slate-300 font-mono"
+                          />
+                        </div>
+                      )}
+                    </div>
                   )}
                 </section>
 

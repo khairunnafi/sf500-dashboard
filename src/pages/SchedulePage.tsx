@@ -9,7 +9,7 @@ import { Loader2, PauseCircle, PlayCircle, Trash2, MoreVertical, Edit2 } from 'l
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
-import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump, logActivity } from '@/lib/supabase';
+import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump, getTasmotaPlugConfig, logActivity } from '@/lib/supabase';
 import ScheduleManager from '@/components/Schedule';
 
 interface ExtendedSchedule extends RelaySchedule {
@@ -79,6 +79,7 @@ const SchedulePage: React.FC = () => {
   // Auto-dosing and mixing pump state for the selected device
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
+  const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
 
   const [relayNames, setRelayNames] = useState<Record<string, string>>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
@@ -140,9 +141,10 @@ const SchedulePage: React.FC = () => {
     }
 
     try {
-      const [autoResult, mixingResult] = await Promise.all([
+      const [autoResult, mixingResult, plugResult] = await Promise.all([
         getDeviceAutoDosingConfig(deviceName),
         getDeviceMixingPump(deviceName),
+        getTasmotaPlugConfig(deviceName),
       ]);
 
       if (autoResult.success && autoResult.auto_dosing !== undefined) {
@@ -155,6 +157,10 @@ const SchedulePage: React.FC = () => {
         setMixingPumpEnabled(mixingResult.mixing_pump);
       } else {
         setMixingPumpEnabled(false);
+      }
+
+      if (plugResult.success) {
+        setTasmotaPlugEnabled(plugResult.tasmota_plug_enabled ?? false);
       }
     } catch (err) {
       console.error('Error loading device auto-dosing / mixing config:', err);
@@ -425,6 +431,7 @@ const SchedulePage: React.FC = () => {
         scheduleToEdit={scheduleToEdit}
         autoDosingEnabled={autoDosingEnabled}
         mixingPumpEnabled={mixingPumpEnabled}
+        tasmotaPlugEnabled={tasmotaPlugEnabled}
       />
     </div>
   );
