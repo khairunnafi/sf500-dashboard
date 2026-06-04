@@ -1069,6 +1069,303 @@ async function fetchECHistoryFallback(deviceName: string, sensorId: string, hour
   }
 }
 
+/**
+ * Per-day EC stability % for a calendar month.
+ * Stability = readings within [ecMin, ecMax] mS/cm / total readings × 100.
+ * Dates are KL local (UTC+8). Returns only days that have at least one reading.
+ */
+export async function fetchECStabilityHeatmap(
+  device: string,
+  year: number,
+  month: number,         // 1-indexed
+  ecSensorIds: string[],
+  ecMin: number,         // mS/cm
+  ecMax: number          // mS/cm
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device || ecSensorIds.length === 0) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: ecSensorIds,
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        ecMin,
+    p_max:        ecMax,
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/**
+ * Dosing frequency heatmap — count of relay01 ON events per day (KL UTC+8).
+ * Returns stability_pct = raw dose count (not normalised) so callers can
+ * choose their own colour scale.
+ */
+export async function fetchDosingFrequencyHeatmap(
+  device: string,
+  year:   number,
+  month:  number,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_dosing_heatmap', {
+    p_device:    device,
+    p_start_utc: startUTC.toISOString(),
+    p_end_utc:   endUTC.toISOString(),
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/**
+ * Water usage heatmap — litres consumed per day (KL UTC+8).
+ * Returns stability_pct = litres consumed (integer) so the Analytics card
+ * can colour and label cells directly without further conversion.
+ * Returns an empty array if the device has no WL sensor with tank config.
+ */
+export async function fetchWaterUsageHeatmap(
+  device: string,
+  year:   number,
+  month:  number,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_water_usage_heatmap', {
+    p_device:    device,
+    p_start_utc: startUTC.toISOString(),
+    p_end_utc:   endUTC.toISOString(),
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayECDetail(
+  device: string,
+  date: string,         // 'YYYY-MM-DD' KL local
+  ecSensorIds: string[],
+): Promise<{ time: number; value: number }[]> {
+  if (!device || ecSensorIds.length === 0) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .in('sensor_id', ecSensorIds)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: typeof row.value === 'number' ? row.value : parseFloat(row.value as string),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
+// ─── VPD heatmap + day detail ─────────────────────────────────────────────────
+
+const VPD_OPTIMAL_MIN = 0.8  // kPa
+const VPD_OPTIMAL_MAX = 1.2  // kPa
+
+function computeVPD(tempC: number, rhPct: number): number {
+  const svp = 0.6108 * Math.exp((17.27 * tempC) / (tempC + 237.3))
+  return svp * (1 - rhPct / 100)
+}
+
+function parseMetricVal(raw: unknown): number {
+  return typeof raw === 'number' ? raw : parseFloat(raw as string)
+}
+
+export async function fetchVPDHeatmap(
+  device:     string,
+  year:       number,
+  month:      number,
+  atSensorId: string,
+  ahSensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_vpd_heatmap', {
+    p_device:    device,
+    p_at_sensor: atSensorId,
+    p_ah_sensor: ahSensorId,
+    p_start_utc: startUTC.toISOString(),
+    p_end_utc:   endUTC.toISOString(),
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayVPDDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  atSensorId: string,
+  ahSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device) return []
+
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+
+  const [{ data: atData }, { data: ahData }] = await Promise.all([
+    supabase
+      .from('sensor_metrics')
+      .select('value, updated_at')
+      .eq('device', device)
+      .eq('sensor_id', atSensorId)
+      .gte('updated_at', startUTC.toISOString())
+      .lte('updated_at', endUTC.toISOString())
+      .order('updated_at', { ascending: true }),
+    supabase
+      .from('sensor_metrics')
+      .select('value, updated_at')
+      .eq('device', device)
+      .eq('sensor_id', ahSensorId)
+      .gte('updated_at', startUTC.toISOString())
+      .lte('updated_at', endUTC.toISOString())
+      .order('updated_at', { ascending: true }),
+  ])
+
+  if (!atData?.length || !ahData?.length) return []
+
+  const BUCKET_MS = 5 * 60 * 1000
+
+  const tempByBucket = new Map<number, number>()
+  for (const row of atData) {
+    const bkt = Math.floor(new Date(row.updated_at).getTime() / BUCKET_MS)
+    const val = parseMetricVal(row.value)
+    if (!isNaN(val)) tempByBucket.set(bkt, val)
+  }
+
+  const result: { time: number; value: number }[] = []
+  for (const row of ahData) {
+    const bkt   = Math.floor(new Date(row.updated_at).getTime() / BUCKET_MS)
+    const rh    = parseMetricVal(row.value)
+    const tempC = tempByBucket.get(bkt)
+    if (isNaN(rh) || tempC === undefined) continue
+    result.push({ time: bkt * BUCKET_MS, value: computeVPD(tempC, rh) })
+  }
+
+  return result.sort((a, b) => a.time - b.time)
+}
+
+// ─── Water Temperature heatmap + day detail ──────────────────────────────────
+
+const WATER_TEMP_OPT_MIN = 24  // °C — optimal hydroponic range
+const WATER_TEMP_OPT_MAX = 29  // °C
+
+export async function fetchWaterTempHeatmap(
+  device:     string,
+  year:       number,
+  month:      number,
+  wtSensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: [wtSensorId],
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        WATER_TEMP_OPT_MIN,
+    p_max:        WATER_TEMP_OPT_MAX,
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayWaterTempDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  wtSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !wtSensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', wtSensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
+// ─── Lux (light-hours) heatmap + day detail ──────────────────────────────────
+
+const LUX_THRESHOLD = 5000   // lux — readings ≥ this count as "adequate light"
+
+export async function fetchLuxHeatmap(
+  device:     string,
+  year:       number,
+  month:      number,
+  alSensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: [alSensorId],
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        LUX_THRESHOLD,
+    p_max:        1000000,   // no meaningful upper bound; well above sensor max (65535)
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayLuxDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  alSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !alSensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', alSensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
 export async function fetchWaterLevelHistory(
   deviceName: string,
   hours: number = 6,

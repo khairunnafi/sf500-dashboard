@@ -1,0 +1,863 @@
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { BarChart2, ChevronLeft, ChevronRight } from 'lucide-react'
+import {
+  LineChart, Line, XAxis, YAxis, ResponsiveContainer,
+  Tooltip as RechartsTooltip, ReferenceArea,
+} from 'recharts'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail } from '@/lib/supabase'
+import type { SensorPresence } from '@/lib/supabase'
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface AnalyticsCardProps {
+  deviceName:     string | null
+  sensorPresence: SensorPresence | null
+  ecThreshold:    { min: number; max: number }
+}
+
+interface HeatmapDay {
+  date:          string   // 'YYYY-MM-DD'
+  stability_pct: number   // 0–100
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const MAX_PANEL_W      = 260   // px — caps cell size to match original grid
+const SLIDE_PX         = 44    // px gap between carousel panels (visible space between months)
+const DAY_LABELS       = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+const MAX_DAILY_DOSES  = 10    // doses/day → 100 % colour intensity
+
+// ─── Metric config ────────────────────────────────────────────────────────────
+
+type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'nutrient_usage'
+
+interface DrillConfig {
+  fetchFn:  (device: string, date: string) => Promise<{ time: number; value: number }[]>
+  unit:     string
+  color:    string
+  refBand?: { min: number; max: number }
+}
+
+interface MetricConfig {
+  id:               MetricId
+  label:            string
+  colorFn:          (raw: number) => string
+  tooltipFn:        (raw: number, label: string) => string
+  heroFn:           (data: HeatmapDay[]) => { stat: string; sub: string }
+  legendStops:      number[]   // raw values passed to colorFn for the legend swatches
+  drillable:        boolean
+  isAvailable?:     (sp: SensorPresence | null) => boolean  // undefined = always available
+  buildDrillConfig?: (sp: SensorPresence, ecTh: { min: number; max: number }) => DrillConfig | null
+}
+
+const METRICS: MetricConfig[] = [
+  {
+    id:    'ec_stability',
+    label: 'EC Stability',
+    colorFn: (raw) => {
+      const l = Math.round(90 - (raw / 100) * 55)
+      return `hsl(142, 60%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw}%`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct >= 80).length),
+      sub:  `/ ${data.length} days ≥ 80% in range`,
+    }),
+    legendStops: [0, 25, 50, 75, 100],
+    drillable: true,
+    buildDrillConfig: (sp, ecTh) => {
+      if (sp.ec.length === 0) return null
+      const ecSensorIds = sp.ec.map(e => e.id)
+      return {
+        fetchFn: (device, date) => fetchDayECDetail(device, date, ecSensorIds),
+        unit:    'mS/cm',
+        color:   'hsl(142, 60%, 40%)',
+        refBand: { min: ecTh.min, max: ecTh.max },
+      }
+    },
+  },
+  {
+    id:    'dosing_freq',
+    label: 'Dosing',
+    colorFn: (raw) => {
+      const pct = Math.min(raw / MAX_DAILY_DOSES, 1) * 100
+      const l   = Math.round(90 - (pct / 100) * 55)
+      return `hsl(271, 65%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw} dose${raw === 1 ? '' : 's'}`,
+    heroFn: (data) => {
+      const total = data.reduce((s, d) => s + d.stability_pct, 0)
+      return { stat: String(total), sub: 'total doses this month' }
+    },
+    legendStops: [0, 2, 4, 7, 10],
+    drillable: false,
+  },
+  {
+    id:    'nutrient_usage',
+    label: 'Nutrient Usage',
+    colorFn: (raw) => {
+      // Scale 0–8 L/day to burgundy
+      const pct = Math.min(raw / 8, 1) * 100
+      const l   = Math.round(90 - (pct / 100) * 58)
+      return `hsl(345, 65%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw.toFixed(1)} L`,
+    heroFn: (data) => {
+      const total = data.reduce((s, d) => s + d.stability_pct, 0)
+      return { stat: `${total.toFixed(1)} L`, sub: 'nutrient dispensed this month' }
+    },
+    legendStops: [0, 2, 4, 6, 8],
+    drillable: false,
+  },
+  {
+    id:    'water_usage',
+    label: 'Water Usage',
+    colorFn: (raw) => {
+      // Scale 0–3000 L/day to blue
+      const pct = Math.min(raw / 3000, 1) * 100
+      const l   = Math.round(90 - (pct / 100) * 55)
+      return `hsl(210, 70%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw.toLocaleString()} L`,
+    heroFn: (data) => {
+      const total = data.reduce((s, d) => s + d.stability_pct, 0)
+      return { stat: `${Math.round(total).toLocaleString()} L`, sub: 'water consumed this month' }
+    },
+    legendStops: [0, 750, 1500, 2250, 3000],
+    drillable: false,
+    isAvailable: (sp) => (sp?.wl.length ?? 0) > 0,
+  },
+  {
+    id:    'water_temp',
+    label: 'Water Temp',
+    colorFn: (raw) => {
+      const l = Math.round(90 - (raw / 100) * 55)
+      return `hsl(192, 70%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw}%`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct >= 70).length),
+      sub:  `/ ${data.length} days ≥ 70% in range`,
+    }),
+    legendStops: [0, 25, 50, 75, 100],
+    drillable: true,
+    isAvailable: (sp) => (sp?.ec.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.ec.length === 0) return null
+      const wtSensorId = `wt_${sp.ec[0].id.split('_')[1]}`
+      return {
+        fetchFn: (device, date) => fetchDayWaterTempDetail(device, date, wtSensorId),
+        unit:    '°C',
+        color:   'hsl(192, 70%, 40%)',
+        refBand: { min: 24, max: 29 },
+      }
+    },
+  },
+  {
+    id:    'vpd',
+    label: 'VPD',
+    colorFn: (raw) => {
+      const l = Math.round(90 - (raw / 100) * 55)
+      return `hsl(38, 92%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw}%`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct >= 70).length),
+      sub:  `/ ${data.length} days ≥ 70% in range`,
+    }),
+    legendStops: [0, 25, 50, 75, 100],
+    drillable: true,
+    isAvailable: (sp) => (sp?.ambient.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.ambient.length === 0) return null
+      const numPart = sp.ambient[0].id.split('_')[1]
+      return {
+        fetchFn: (device, date) => fetchDayVPDDetail(device, date, `at_${numPart}`, `ah_${numPart}`),
+        unit:    'kPa',
+        color:   'hsl(38, 92%, 35%)',
+        refBand: { min: 0.8, max: 1.2 },
+      }
+    },
+  },
+  {
+    id:    'lux',
+    label: 'Light',
+    colorFn: (raw) => {
+      const l = Math.round(90 - (raw / 100) * 55)
+      return `hsl(52, 90%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw}%`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct >= 50).length),
+      sub:  `/ ${data.length} days ≥ 50% above 5k lux`,
+    }),
+    legendStops: [0, 25, 50, 75, 100],
+    drillable: true,
+    isAvailable: (sp) => (sp?.ambient.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.ambient.length === 0) return null
+      const numPart = sp.ambient[0].id.split('_')[1]
+      return {
+        fetchFn: (device, date) => fetchDayLuxDetail(device, date, `al_${numPart}`),
+        unit:    'lux',
+        color:   'hsl(52, 90%, 35%)',
+        refBand: { min: 5000, max: 70000 },
+      }
+    },
+  },
+]
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function formatMonthLabel(year: number, month: number): string {
+  const d = new Date(year, month - 1, 1)
+  const mmm = d.toLocaleString('default', { month: 'short' })
+  const yy  = String(year).slice(-2)
+  return `${mmm} '${yy}`
+}
+
+function offsetMonth(year: number, month: number, delta: number): { year: number; month: number } {
+  const d = new Date(year, month - 1 + delta, 1)
+  return { year: d.getFullYear(), month: d.getMonth() + 1 }
+}
+
+function buildCalendarGrid(year: number, month: number): (number | null)[] {
+  const firstDay    = new Date(year, month - 1, 1).getDay()
+  const daysInMonth = new Date(year, month, 0).getDate()
+  const startOffset = (firstDay + 6) % 7
+  const grid: (number | null)[] = []
+  for (let i = 0; i < startOffset; i++) grid.push(null)
+  for (let d = 1; d <= daysInMonth; d++) grid.push(d)
+  while (grid.length % 7 !== 0) grid.push(null)
+  return grid
+}
+
+// ─── HeatmapGrid ─────────────────────────────────────────────────────────────
+
+interface HeatmapGridProps {
+  year:         number
+  month:        number
+  data:         HeatmapDay[]
+  loading:      boolean
+  selectedDate: string | null
+  onSelectDate: (date: string | null) => void
+  colorFn:      (raw: number) => string
+  tooltipFn:    (raw: number, label: string) => string
+  drillable:    boolean
+}
+
+function HeatmapGrid({ year, month, data, loading, selectedDate, onSelectDate, colorFn, tooltipFn, drillable }: HeatmapGridProps) {
+  const grid    = buildCalendarGrid(year, month)
+  const dataMap = new Map(data.map(d => [d.date, d.stability_pct]))
+
+  const today    = new Date()
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+
+  if (loading) {
+    return (
+      <div className="grid grid-cols-7 gap-1.5">
+        {DAY_LABELS.map((l, i) => (
+          <div key={i} className="text-center text-xs text-muted-foreground font-medium py-1">{l}</div>
+        ))}
+        {Array.from({ length: 35 }).map((_, i) => (
+          <div key={i} className="aspect-square rounded-sm bg-muted animate-pulse" />
+        ))}
+      </div>
+    )
+  }
+
+  return (
+    <TooltipProvider delayDuration={100}>
+      <div className="space-y-3">
+        <div className="grid grid-cols-7 gap-1.5">
+          {DAY_LABELS.map((l, i) => (
+            <div key={i} className="text-center text-xs text-muted-foreground font-medium py-1">{l}</div>
+          ))}
+          {grid.map((day, i) => {
+            if (day === null) return <div key={`empty-${i}`} />
+
+            const dateStr  = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+            const pct      = dataMap.get(dateStr)
+            const isFuture = dateStr > todayStr
+            const isToday  = dateStr === todayStr
+
+            const cellDate    = new Date(year, month - 1, day)
+            const mmm         = cellDate.toLocaleString('default', { month: 'short' })
+            const dd          = String(day).padStart(2, '0')
+            const cellLabel   = `${mmm} ${dd}`
+            const isSelected  = dateStr === selectedDate
+            const isClickable = !isFuture && drillable
+
+            return (
+              <Tooltip key={dateStr}>
+                <TooltipTrigger asChild>
+                  <div
+                    className={`aspect-square rounded-sm select-none transition-opacity ${
+                      isClickable ? 'cursor-pointer' : 'cursor-default'
+                    } ${isFuture ? 'opacity-25' : ''} ${
+                      isSelected
+                        ? 'ring-2 ring-slate-600 ring-offset-1'
+                        : isToday
+                          ? 'ring-2 ring-primary ring-offset-1'
+                          : ''
+                    }`}
+                    style={{
+                      backgroundColor: isFuture || pct === undefined
+                        ? 'hsl(0,0%,88%)'
+                        : colorFn(pct),
+                    }}
+                    onClick={isClickable ? () => onSelectDate(isSelected ? null : dateStr) : undefined}
+                  />
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">
+                  {pct !== undefined && !isFuture
+                    ? tooltipFn(pct, cellLabel)
+                    : cellLabel}
+                </TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </div>
+
+      </div>
+    </TooltipProvider>
+  )
+}
+
+// ─── DayDrillDown ────────────────────────────────────────────────────────────
+
+interface DayDrillDownProps {
+  device: string
+  date:   string   // 'YYYY-MM-DD' KL local
+  config: DrillConfig
+}
+
+function DayDrillDown({ device, date, config }: DayDrillDownProps) {
+  const [rows,    setRows]    = useState<{ time: number; value: number }[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    setLoading(true)
+    setRows([])
+    config.fetchFn(device, date)
+      .then(setRows)
+      .catch(() => setRows([]))
+      .finally(() => setLoading(false))
+  // config is recreated each render; config.unit is a stable primitive that changes with metric
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [device, date, config.unit])
+
+  // Date label: "Jun 04"
+  const [yr, mo, da] = date.split('-').map(Number)
+  const mmm       = new Date(yr, mo - 1, da).toLocaleString('default', { month: 'short' })
+  const dateLabel = `${mmm} ${String(da).padStart(2, '0')}`
+
+  // KL hour h on `date` as UTC ms
+  const klHourMs = (h: number) => Date.UTC(yr, mo - 1, da, h, 0, 0) - 8 * 3600 * 1000
+  const ticks4h  = [0, 4, 8, 12, 16, 20].map(klHourMs)
+
+  // Summary stats
+  const vals    = rows.map(r => r.value)
+  const inRange = config.refBand
+    ? rows.filter(r => r.value >= config.refBand!.min && r.value <= config.refBand!.max).length
+    : 0
+  const pct     = vals.length > 0 && config.refBand ? Math.round((inRange / vals.length) * 100) : 0
+  const avg     = vals.length > 0 ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2) : '—'
+  const minVal  = vals.length > 0 ? Math.min(...vals).toFixed(2) : '—'
+  const maxVal  = vals.length > 0 ? Math.max(...vals).toFixed(2) : '—'
+  const statsText = vals.length > 0
+    ? config.refBand
+      ? `In range: ${pct}% · Avg: ${avg} · Min: ${minVal} · Max: ${maxVal} ${config.unit}`
+      : `Avg: ${avg} · Min: ${minVal} · Max: ${maxVal} ${config.unit}`
+    : ''
+
+  // Y-axis domain: include reference band + data
+  const yDomain: [number, number] = (() => {
+    const refVals = config.refBand ? [config.refBand.min, config.refBand.max] : []
+    const all = [...vals, ...refVals]
+    if (all.length === 0) return [0, 1]
+    const lo  = Math.min(...all)
+    const hi  = Math.max(...all)
+    const pad = Math.max(0.05, (hi - lo) * 0.15)
+    return [Math.max(0, lo - pad), hi + pad]
+  })()
+
+  return (
+    <div className="border border-border rounded-xl p-3 bg-muted/30 space-y-2">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold text-foreground">{dateLabel}</span>
+        {!loading && statsText && (
+          <span className="text-xs text-muted-foreground">{statsText}</span>
+        )}
+      </div>
+
+      {/* Chart */}
+      {loading ? (
+        <div className="h-36 rounded-lg bg-muted animate-pulse" />
+      ) : vals.length === 0 ? (
+        <div className="h-36 flex items-center justify-center text-xs text-muted-foreground">
+          No readings for this day
+        </div>
+      ) : (
+        <div className="h-36">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={rows} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+              {config.refBand && (
+                <ReferenceArea
+                  y1={config.refBand.min} y2={config.refBand.max}
+                  fill={config.color} fillOpacity={0.15}
+                />
+              )}
+              <XAxis
+                dataKey="time"
+                type="number"
+                domain={['dataMin', 'dataMax']}
+                ticks={ticks4h}
+                axisLine={{ stroke: 'hsl(var(--border))' }}
+                tickLine={false}
+                tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
+                tickFormatter={(ts: number) => {
+                  const klMs = ts + 8 * 3600 * 1000
+                  const d = new Date(klMs)
+                  return `${String(d.getUTCHours()).padStart(2, '0')}:00`
+                }}
+              />
+              <YAxis
+                domain={yDomain}
+                axisLine={false}
+                tickLine={false}
+                tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
+                tickFormatter={(v: number) => v.toFixed(1)}
+                width={34}
+              />
+              <RechartsTooltip
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null
+                  const { time, value } = payload[0].payload as { time: number; value: number }
+                  const klMs = time + 8 * 3600 * 1000
+                  const d    = new Date(klMs)
+                  const hhmm = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+                  return (
+                    <div style={{ backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '10px', padding: '4px 10px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
+                      <div style={{ color: config.color, fontWeight: 600, fontSize: '11px' }}>
+                        {(value as number).toFixed(2)} {config.unit}
+                      </div>
+                      <div style={{ color: '#6b7280', fontSize: '11px' }}>{hhmm}</div>
+                    </div>
+                  )
+                }}
+              />
+              <Line
+                type="monotone"
+                dataKey="value"
+                stroke={config.color}
+                strokeWidth={2}
+                dot={false}
+                activeDot={{ r: 4, fill: config.color, strokeWidth: 0 }}
+                connectNulls
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── AnalyticsCard ────────────────────────────────────────────────────────────
+
+const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCardProps) => {
+  const now = new Date()
+  const [navYear,  setNavYear]  = useState(now.getFullYear())
+  const [navMonth, setNavMonth] = useState(now.getMonth() + 1)
+
+  // 3-month data — rotated on navigation, never triggers a loading skeleton
+  const [prevData, setPrevData] = useState<HeatmapDay[]>([])
+  const [currData, setCurrData] = useState<HeatmapDay[]>([])
+  const [nextData, setNextData] = useState<HeatmapDay[]>([])
+  const [loading,  setLoading]  = useState(false)
+
+  // Carousel geometry
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [containerW, setContainerW] = useState(0)
+
+  // Drill-down
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [isExiting,    setIsExiting]    = useState(false)
+  const drillDownRef  = useRef<HTMLDivElement>(null)
+  const exitTimerRef  = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Trigger exit animation then unmount after it completes
+  const dismissDrillDown = () => {
+    if (isExiting) return
+    setIsExiting(true)
+    exitTimerRef.current = setTimeout(() => {
+      setSelectedDate(null)
+      setIsExiting(false)
+    }, 220)  // 20 ms buffer over the 200 ms animation
+  }
+
+  // Immediate dismiss (month nav / device change) — cancel any pending exit timer
+  const hardDismiss = () => {
+    if (exitTimerRef.current) clearTimeout(exitTimerRef.current)
+    setSelectedDate(null)
+    setIsExiting(false)
+  }
+
+  // Click-outside: any mousedown outside the drill-down panel dismisses it
+  useEffect(() => {
+    if (!selectedDate || isExiting) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (drillDownRef.current && !drillDownRef.current.contains(e.target as Node)) {
+        setIsExiting(true)
+        exitTimerRef.current = setTimeout(() => {
+          setSelectedDate(null)
+          setIsExiting(false)
+        }, 220)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
+  }, [selectedDate, isExiting])
+
+  // Auto-switch away from an unavailable metric when device / sensor presence changes
+  useEffect(() => {
+    setSelectedMetric(prev => {
+      const available = METRICS.filter(m => !m.isAvailable || m.isAvailable(sensorPresence))
+      if (available.find(m => m.id === prev)) return prev
+      return available[0]?.id ?? 'dosing_freq'
+    })
+  }, [sensorPresence])
+
+  // Animation state
+  const [slideX,    setSlideX]    = useState<number | null>(null)
+  const [animating, setAnimating] = useState(false)
+  const pendingDirRef = useRef<'prev' | 'next' | null>(null)
+
+  // Always-current nav values accessible inside effects without stale closures
+  const navRef = useRef({ year: navYear, month: navMonth })
+  navRef.current = { year: navYear, month: navMonth }
+
+  const [selectedMetric, setSelectedMetric] = useState<MetricId>('ec_stability')
+  const metric = METRICS.find(m => m.id === selectedMetric)!
+
+  const drillConfig: DrillConfig | null = (metric.drillable && metric.buildDrillConfig && sensorPresence)
+    ? metric.buildDrillConfig(sensorPresence, ecThreshold)
+    : null
+
+  const isCurrentMonth = navYear === now.getFullYear() && navMonth === now.getMonth() + 1
+
+  // Measure carousel container (responsive)
+  useLayoutEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const ro = new ResizeObserver(entries => setContainerW(entries[0].contentRect.width))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  // Carousel geometry — cap panel width so cells stay the original size
+  const panelW = Math.min(Math.max(containerW - 0, 0), MAX_PANEL_W)
+  const peekW  = containerW > 0 ? (containerW - panelW) / 2 : 0
+  const normalX = peekW - panelW - SLIDE_PX
+
+  // ── Per-metric fetch helper ───────────────────────────────────────────────
+  const fetchMonth = (y: number, m: number, metricId: MetricId): Promise<HeatmapDay[]> => {
+    if (!deviceName) return Promise.resolve([])
+    if (metricId === 'dosing_freq') return fetchDosingFrequencyHeatmap(deviceName, y, m)
+    if (metricId === 'vpd') {
+      if (!sensorPresence || sensorPresence.ambient.length === 0) return Promise.resolve([])
+      const numPart = sensorPresence.ambient[0].id.split('_')[1]
+      return fetchVPDHeatmap(deviceName, y, m, `at_${numPart}`, `ah_${numPart}`)
+    }
+    if (metricId === 'water_temp') {
+      if (!sensorPresence || sensorPresence.ec.length === 0) return Promise.resolve([])
+      const wtSensorId = `wt_${sensorPresence.ec[0].id.split('_')[1]}`
+      return fetchWaterTempHeatmap(deviceName, y, m, wtSensorId)
+    }
+    if (metricId === 'lux') {
+      if (!sensorPresence || sensorPresence.ambient.length === 0) return Promise.resolve([])
+      const numPart = sensorPresence.ambient[0].id.split('_')[1]
+      return fetchLuxHeatmap(deviceName, y, m, `al_${numPart}`)
+    }
+    if (metricId === 'water_usage') {
+      if (!sensorPresence || sensorPresence.wl.length === 0) return Promise.resolve([])
+      return fetchWaterUsageHeatmap(deviceName, y, m)
+    }
+    if (metricId === 'nutrient_usage') {
+      return fetchDosingFrequencyHeatmap(deviceName, y, m).then(rows =>
+        rows.map(d => ({ ...d, stability_pct: Math.round(d.stability_pct * 0.75 * 10) / 10 }))
+      )
+    }
+    // ec_stability (default)
+    if (!sensorPresence || sensorPresence.ec.length === 0) return Promise.resolve([])
+    const ecIds = sensorPresence.ec.map(e => e.id)
+    return fetchECStabilityHeatmap(deviceName, y, m, ecIds, ecThreshold.min, ecThreshold.max)
+  }
+
+  // ── Full 3-month fetch (device / sensor / threshold / metric change, NOT nav) ──
+  useEffect(() => {
+    const { year, month } = navRef.current
+    hardDismiss()
+    if (!deviceName) {
+      setPrevData([]); setCurrData([]); setNextData([])
+      return
+    }
+    if ((selectedMetric === 'ec_stability' || selectedMetric === 'water_temp') &&
+        (!sensorPresence || sensorPresence.ec.length === 0)) {
+      setPrevData([]); setCurrData([]); setNextData([])
+      return
+    }
+    if ((selectedMetric === 'vpd' || selectedMetric === 'lux') &&
+        (!sensorPresence || sensorPresence.ambient.length === 0)) {
+      setPrevData([]); setCurrData([]); setNextData([])
+      return
+    }
+    if (selectedMetric === 'water_usage' &&
+        (!sensorPresence || sensorPresence.wl.length === 0)) {
+      setPrevData([]); setCurrData([]); setNextData([])
+      return
+    }
+    const prev = offsetMonth(year, month, -1)
+    const next = offsetMonth(year, month, +1)
+    setLoading(true)
+    Promise.all([
+      fetchMonth(prev.year, prev.month, selectedMetric),
+      fetchMonth(year,      month,      selectedMetric),
+      fetchMonth(next.year, next.month, selectedMetric),
+    ])
+      .then(([p, c, n]) => { setPrevData(p); setCurrData(c); setNextData(n) })
+      .catch(() => { setPrevData([]); setCurrData([]); setNextData([]) })
+      .finally(() => setLoading(false))
+  // navYear / navMonth intentionally omitted — navigation handled by handleTransitionEnd
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deviceName, sensorPresence, ecThreshold.min, ecThreshold.max, selectedMetric])
+
+  // ── Background fetch of ONE adjacent month after navigation ──
+  const fetchAdjacent = (year: number, month: number, setFn: (d: HeatmapDay[]) => void) => {
+    fetchMonth(year, month, selectedMetric)
+      .then(data => setFn(data))
+      .catch(() => setFn([]))
+  }
+
+  // ── Navigation ────────────────────────────────────────────────────────────
+
+  const handlePrevClick = () => {
+    if (animating || containerW === 0) return
+    pendingDirRef.current = 'prev'
+    setAnimating(true)
+    setSlideX(peekW)   // slide right → prev month enters from left
+  }
+
+  const handleNextClick = () => {
+    if (animating || isCurrentMonth || containerW === 0) return
+    pendingDirRef.current = 'next'
+    setAnimating(true)
+    setSlideX(peekW - 2 * (panelW + SLIDE_PX))   // slide left → next month enters from right
+  }
+
+  const handleTransitionEnd = () => {
+    const dir = pendingDirRef.current
+    if (!dir) return
+    pendingDirRef.current = null
+
+    if (dir === 'prev') {
+      const newMonth = offsetMonth(navYear, navMonth, -1)
+      const newPrev  = offsetMonth(navYear, navMonth, -2)
+      // Rotate: old prev → curr, old curr → next; fetch new prev silently
+      setCurrData(prevData)
+      setNextData(currData)
+      setNavYear(newMonth.year)
+      setNavMonth(newMonth.month)
+      fetchAdjacent(newPrev.year, newPrev.month, setPrevData)
+    } else {
+      const newMonth = offsetMonth(navYear, navMonth, +1)
+      const newNext  = offsetMonth(navYear, navMonth, +2)
+      // Rotate: old next → curr, old curr → prev; fetch new next silently
+      setCurrData(nextData)
+      setPrevData(currData)
+      setNavYear(newMonth.year)
+      setNavMonth(newMonth.month)
+      fetchAdjacent(newNext.year, newNext.month, setNextData)
+    }
+
+    setAnimating(false)
+    setSlideX(null)
+    hardDismiss()
+  }
+
+  const hero   = metric.heroFn(loading ? [] : currData)
+  const noData =
+    ((selectedMetric === 'ec_stability' || selectedMetric === 'water_temp') &&
+      (!sensorPresence || sensorPresence.ec.length === 0)) ||
+    ((selectedMetric === 'vpd' || selectedMetric === 'lux') &&
+      (!sensorPresence || sensorPresence.ambient.length === 0)) ||
+    (selectedMetric === 'water_usage' &&
+      (!sensorPresence || sensorPresence.wl.length === 0))
+
+  const panels = [
+    { ym: offsetMonth(navYear, navMonth, -1), data: prevData },
+    { ym: { year: navYear, month: navMonth }, data: currData },
+    { ym: offsetMonth(navYear, navMonth, +1), data: nextData },
+  ]
+
+  return (
+    <Card className="shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm rounded-2xl overflow-hidden h-full flex flex-col">
+      <CardHeader className="pb-6 bg-muted/50">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
+              <BarChart2 className="h-6 w-6 text-primary" />
+            </div>
+            <div>
+              <span className="text-xl font-bold text-foreground tracking-tight">Analytics</span>
+              <p className="text-xs text-muted-foreground mt-0.5">{metric.label}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost" size="icon" className="h-8 w-8"
+              onClick={handlePrevClick}
+              disabled={animating}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="text-sm font-medium text-muted-foreground whitespace-nowrap select-none">
+              {formatMonthLabel(navYear, navMonth)}
+            </span>
+            <Button
+              variant="ghost" size="icon" className="h-8 w-8"
+              onClick={handleNextClick}
+              disabled={isCurrentMonth || animating}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      </CardHeader>
+
+      <CardContent className="px-6 py-5 flex-1 flex flex-col gap-4">
+        {/* Summary stat + metric dropdown — same row */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <span className="text-2xl font-bold text-foreground shrink-0">
+              {loading ? '—' : hero.stat}
+            </span>
+            <span className="text-sm text-muted-foreground truncate">
+              {loading ? '—' : hero.sub}
+            </span>
+          </div>
+          <Select
+            value={selectedMetric}
+            onValueChange={(next) => {
+              if (next !== selectedMetric) { hardDismiss(); setSelectedMetric(next as MetricId) }
+            }}
+          >
+            <SelectTrigger className="h-8 w-[130px] text-xs bg-white border-slate-300 shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {METRICS
+                .filter(m => !m.isAvailable || m.isAvailable(sensorPresence))
+                .map(m => (
+                  <SelectItem key={m.id} value={m.id} className="text-xs">
+                    {m.label}
+                  </SelectItem>
+                ))
+              }
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Swap area — heatmap stays in flow to hold card height; drill-down overlays absolutely */}
+        <div className="relative">
+          {/* Heatmap layer — fades out but stays in DOM */}
+          <div
+            style={{
+              opacity:       selectedDate ? 0 : 1,
+              transition:    'opacity 0.2s ease',
+              pointerEvents: selectedDate ? 'none' : 'auto',
+            }}
+          >
+            <div ref={containerRef} className="overflow-hidden">
+              {!deviceName ? (
+                <p className="text-sm text-muted-foreground text-center py-8">No device selected.</p>
+              ) : noData ? (
+                <p className="text-sm text-muted-foreground text-center py-8">
+                  {selectedMetric === 'vpd' || selectedMetric === 'lux'
+                    ? 'No ambient sensor detected.'
+                    : selectedMetric === 'water_usage'
+                      ? 'No water level sensor detected.'
+                      : 'No EC sensor detected.'}
+                </p>
+              ) : containerW > 0 ? (
+                <div
+                  className="flex"
+                  style={{
+                    gap:        `${SLIDE_PX}px`,
+                    transform:  `translateX(${slideX ?? normalX}px)`,
+                    transition: animating ? 'transform 0.35s ease' : 'none',
+                  }}
+                  onTransitionEnd={handleTransitionEnd}
+                >
+                  {panels.map(({ ym, data }, panelIdx) => {
+                    const isCurrPanel = panelIdx === 1
+                    return (
+                      <div key={`${ym.year}-${ym.month}`} style={{ width: panelW, flexShrink: 0 }}>
+                        <HeatmapGrid
+                          year={ym.year} month={ym.month} data={data} loading={loading}
+                          selectedDate={isCurrPanel ? selectedDate : null}
+                          onSelectDate={isCurrPanel ? setSelectedDate : () => {}}
+                          colorFn={metric.colorFn}
+                          tooltipFn={metric.tooltipFn}
+                          drillable={metric.drillable}
+                        />
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Drill-down overlay — document mousedown outside dismisses */}
+          {selectedDate && drillConfig && deviceName && (
+            <div
+              ref={drillDownRef}
+              className={`absolute inset-0 ${
+                isExiting
+                  ? 'animate-out zoom-out-90 fade-out duration-200'
+                  : 'animate-in zoom-in-90 fade-in duration-200'
+              }`}
+            >
+              <DayDrillDown
+                device={deviceName}
+                date={selectedDate}
+                config={drillConfig}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Legend — single instance, bottom-right */}
+        <div className="flex items-center gap-2 justify-end mt-auto">
+          <span className="text-xs text-muted-foreground">Less</span>
+          <div className="flex gap-1">
+            {metric.legendStops.map(v => (
+              <div key={v} className="w-3 h-3 rounded" style={{ backgroundColor: metric.colorFn(v) }} />
+            ))}
+          </div>
+          <span className="text-xs text-muted-foreground">More</span>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+export default AnalyticsCard

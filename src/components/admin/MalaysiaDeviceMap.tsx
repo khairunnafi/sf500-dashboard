@@ -262,6 +262,7 @@ const MalaysiaDeviceMap: React.FC<{ devices: DeviceInfo[] }> = ({ devices }) => 
         </div>
       </div>
 
+
       {/* Selected-state device panel */}
       {selectedState && selectedDevices.length > 0 && (
         <div className="px-4 py-3 border-t border-border bg-muted/20">

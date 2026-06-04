@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { MQTT_BROKER } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -15,6 +15,7 @@ import InstallPrompt from '@/components/InstallPrompt';
 import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
 import AlarmsCard from '@/components/alarms-card';
+import AnalyticsCard from '@/components/AnalyticsCard';
 import { useAlarms } from '@/hooks/use-alarms';
 import { useLayoutConfig } from '@/hooks/useLayoutConfig';
 import { LayoutEditor } from '@/components/LayoutEditor';
@@ -31,9 +32,6 @@ import { useNotifications } from '@/hooks/useNotifications';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useQueryClient } from '@tanstack/react-query';
 import mqtt from 'mqtt';
-
-// Persists across navigation so the skeleton only shows on true first load per session
-let dashboardHasBeenShown = false;
 
 function timeAgo(isoString: string): string {
   const diff = Date.now() - new Date(isoString).getTime();
@@ -90,6 +88,7 @@ const Dashboard = () => {
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const hasInitiallyLoaded = useRef(false);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { data: currentProfile, isLoading: profileLoading } = useCurrentUserProfile();
@@ -228,41 +227,37 @@ const Dashboard = () => {
     return () => window.removeEventListener('storage', handleStorage);
   }, [loadUserDevices, profileLoading]);
 
-  // Show the full-page skeleton only on the very first load.
-  // Once the dashboard has been revealed, all subsequent device switches,
-  // dialog open/close, and reloads happen silently — no more skeleton flashes.
   useEffect(() => {
-    if (dashboardHasBeenShown) {
-      setIsInitialLoading(false);
-      return;
-    }
+    // Don't let a dialog-triggered device list refresh flash the skeleton.
+    if (isDeviceSettingsOpen) return;
 
-    // Still on initial load — wait for device list to finish fetching
     if (deviceLoading) {
       setIsInitialLoading(true);
       return;
     }
 
-    // No device selected — show dashboard immediately (cards show "no data")
     if (!selectedDeviceMAC) {
       setIsInitialLoading(false);
-      dashboardHasBeenShown = true;
       return;
     }
 
-    // Device selected — wait for first MQTT reading, max 3s
     if (dataHistory.length === 0) {
+      // After first successful load, device switches should never show the
+      // skeleton — the cards just update as MQTT data arrives.
+      if (hasInitiallyLoaded.current) {
+        setIsInitialLoading(false);
+        return;
+      }
       setIsInitialLoading(true);
       const timeout = setTimeout(() => {
         setIsInitialLoading(false);
-        dashboardHasBeenShown = true;
       }, 1000);
       return () => clearTimeout(timeout);
     }
 
+    hasInitiallyLoaded.current = true;
     setIsInitialLoading(false);
-    dashboardHasBeenShown = true;
-  }, [deviceLoading, selectedDeviceMAC, dataHistory.length]);
+  }, [deviceLoading, selectedDeviceMAC, dataHistory.length, isDeviceSettingsOpen]);
 
   useEffect(() => {
     if (isDeviceSettingsOpen) {
@@ -846,6 +841,16 @@ const Dashboard = () => {
                 toast({ title: 'Reset failed', description: result.error || 'Could not turn off auto-dosing', variant: 'destructive' });
               }
             }}
+          />
+        );
+
+      case 'analytics':
+        return (
+          <AnalyticsCard
+            key="analytics"
+            deviceName={selectedDeviceName}
+            sensorPresence={sensorPresence}
+            ecThreshold={ecThreshold}
           />
         );
 

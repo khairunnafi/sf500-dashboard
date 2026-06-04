@@ -73,6 +73,12 @@ function formatSensorId(type: string, num: string): string {
   return `${type}_${String(n).padStart(2, '0')}`;
 }
 
+function extractStateLabel(location: string | null): string {
+  if (!location) return '—';
+  const parts = location.split(',').map((p) => p.trim());
+  return parts[1] || '—';
+}
+
 function timeAgo(isoString: string): string {
   const diff = Date.now() - new Date(isoString).getTime();
   const mins = Math.floor(diff / 60000);
@@ -518,6 +524,7 @@ const AdminDevicePanel: React.FC = () => {
               <TableHead className="font-semibold">Device</TableHead>
               <TableHead className="font-semibold">Users</TableHead>
               <TableHead className="font-semibold">Sensors</TableHead>
+              <TableHead className="font-semibold">State</TableHead>
               <TableHead className="font-semibold">Status</TableHead>
               <TableHead className="font-semibold">Last Seen</TableHead>
             </TableRow>
@@ -525,14 +532,14 @@ const AdminDevicePanel: React.FC = () => {
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
+                <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
                   <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
                   Loading devices…
                 </TableCell>
               </TableRow>
             ) : filteredDevices.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
+                <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
               </TableRow>
             ) : (
               pagedDevices.map((d) => (
@@ -569,6 +576,9 @@ const AdminDevicePanel: React.FC = () => {
                         )
                       )}
                     </div>
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {extractStateLabel(d.location)}
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">

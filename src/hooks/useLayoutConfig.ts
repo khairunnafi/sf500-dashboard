@@ -36,10 +36,10 @@ function applyLayoutConfig(instances: CardInstance[], saved: LayoutEntry[]): Lay
   // Start from saved order, drop any that no longer exist
   const merged: LayoutEntry[] = saved.filter(e => instanceIds.has(e.id))
 
-  // Append new instances not yet in saved config (visible by default)
+  // Append new instances not yet in saved config
   for (const inst of instances) {
     if (!savedIds.has(inst.instanceId)) {
-      merged.push({ id: inst.instanceId, visible: true })
+      merged.push({ id: inst.instanceId, visible: inst.defaultVisible ?? true })
     }
   }
 

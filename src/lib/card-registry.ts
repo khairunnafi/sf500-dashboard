@@ -8,12 +8,14 @@ import type { SensorPresence } from '@/lib/supabase'
  * perSensor=false → always exactly one instance (Relay Control, Alarms)
  */
 export interface CardDefinition {
-  /** Short stable key: 'ec' | 'wl' | 'ambient' | 'rain' | 'relay' | 'alarms' */
+  /** Short stable key: 'ec' | 'wl' | 'ambient' | 'rain' | 'relay' | 'alarms' | 'analytics' */
   id: string
   /** Human-readable type label shown as card title, e.g. 'Water Level' */
   title: string
   /** True = one card per detected sensor; false = always one card */
   perSensor: boolean
+  /** When true (default), card starts visible on first load. Set false to start hidden. */
+  defaultVisible?: boolean
 }
 
 /**
@@ -37,6 +39,8 @@ export interface CardInstance {
    * Only set for perSensor=true cards. Shown as subtitle when provided.
    */
   sensorName?: string
+  /** Mirrors CardDefinition.defaultVisible — carried here so applyLayoutConfig can read it without the registry. */
+  defaultVisible?: boolean
 }
 
 // ─── Registry ─────────────────────────────────────────────────────────────────
@@ -47,12 +51,13 @@ export interface CardInstance {
  * to avoid circular imports.
  */
 export const CARD_REGISTRY: CardDefinition[] = [
-  { id: 'ec',      title: 'EC Level',       perSensor: true  },
-  { id: 'wl',      title: 'Water Level',    perSensor: true  },
-  { id: 'ambient', title: 'Ambient',        perSensor: true  },
-  { id: 'rain',    title: 'Rain',           perSensor: true  },
-  { id: 'relay',   title: 'Manual Control', perSensor: false },
-  { id: 'alarms',  title: 'Alarms',         perSensor: false },
+  { id: 'ec',        title: 'EC Level',       perSensor: true  },
+  { id: 'wl',        title: 'Water Level',    perSensor: true  },
+  { id: 'ambient',   title: 'Ambient',        perSensor: true  },
+  { id: 'rain',      title: 'Rain',           perSensor: true  },
+  { id: 'relay',     title: 'Manual Control', perSensor: false },
+  { id: 'alarms',    title: 'Alarms',         perSensor: false },
+  { id: 'analytics', title: 'Analytics',      perSensor: false, defaultVisible: false },
 ]
 
 // ─── Builder ──────────────────────────────────────────────────────────────────
@@ -83,8 +88,9 @@ export function buildCardInstances(presence: SensorPresence): CardInstance[] {
   }
 
   // Fixed cards — always one
-  instances.push({ instanceId: 'relay',  definitionId: 'relay',  title: 'Manual Control' })
-  instances.push({ instanceId: 'alarms', definitionId: 'alarms', title: 'Alarms'         })
+  instances.push({ instanceId: 'relay',     definitionId: 'relay',     title: 'Manual Control' })
+  instances.push({ instanceId: 'alarms',    definitionId: 'alarms',    title: 'Alarms'         })
+  instances.push({ instanceId: 'analytics', definitionId: 'analytics', title: 'Analytics', defaultVisible: false })
 
   return instances
 }
