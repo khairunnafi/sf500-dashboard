@@ -537,14 +537,14 @@ const Helpdesk = () => {
       const upd = (arr: Case[]) => arr.map(c => c.id === selectedCase.id ? updated : c);
       setCases(upd);
       setAllCases(upd);
-      toast({ title: userId ? 'Case assigned' : 'Assignment removed' });
+      toast({ title: userId ? 'Case assigned' : 'Assignment removed', description: userId ? 'Case has been assigned.' : 'Assignment has been cleared.' });
       if (userId) {
         supabase.functions.invoke('notify-case', {
           body: { case_id: selectedCase.id, event: 'assigned' },
         }).catch(() => {});
       }
-    } catch (err) {
-      toast({ title: 'Error', description: String(err), variant: 'destructive' });
+    } catch {
+      toast({ title: 'Error', description: 'Failed to update assignment.', variant: 'destructive' });
     }
   };
 
@@ -620,8 +620,8 @@ const Helpdesk = () => {
       setOpenCaseDialog(false);
       await loadMyCases();
       if (isStaff) await loadAllCases();
-    } catch (err) {
-      toast({ title: 'Error', description: String(err), variant: 'destructive' });
+    } catch {
+      toast({ title: 'Error', description: 'Failed to submit case.', variant: 'destructive' });
     } finally {
       setSubmitting(false);
     }
@@ -659,9 +659,9 @@ const Helpdesk = () => {
       const upd = (arr: Case[]) => arr.map(c => c.id === selectedCase.id ? updated : c);
       setCases(upd);
       setAllCases(upd);
-      toast({ title: newStatus === 'resolved' ? 'Case resolved' : 'Solution updated' });
-    } catch (err) {
-      toast({ title: 'Error', description: String(err), variant: 'destructive' });
+      toast({ title: newStatus === 'resolved' ? 'Case resolved' : 'Solution updated', description: newStatus === 'resolved' ? 'Case marked as resolved.' : 'Solution has been saved.' });
+    } catch {
+      toast({ title: 'Error', description: 'Failed to update solution.', variant: 'destructive' });
     } finally {
       setSubmittingSolution(false);
     }
@@ -682,8 +682,8 @@ const Helpdesk = () => {
       setCases(upd);
       setAllCases(upd);
       toast({ title: 'Case closed', description: 'Thank you for your feedback' });
-    } catch (err) {
-      toast({ title: 'Error', description: String(err), variant: 'destructive' });
+    } catch {
+      toast({ title: 'Error', description: 'Failed to close case.', variant: 'destructive' });
     }
   };
 

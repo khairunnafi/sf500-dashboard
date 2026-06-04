@@ -9,7 +9,8 @@ import { Loader2, PauseCircle, PlayCircle, Trash2, MoreVertical, Edit2 } from 'l
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
-import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump, getTasmotaPlugConfig, logActivity } from '@/lib/supabase';
+import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, createSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump, getTasmotaPlugConfig, logActivity } from '@/lib/supabase';
+import { ToastAction } from '@/components/ui/toast';
 import ScheduleManager from '@/components/Schedule';
 
 interface ExtendedSchedule extends RelaySchedule {
@@ -225,14 +226,56 @@ const SchedulePage: React.FC = () => {
     const confirmDelete = window.confirm(`Delete ${schedule.name}?`);
     if (!confirmDelete) return;
 
+    // Capture full schedule data before deletion for undo
+    const snapshot: RelaySchedule = {
+      id: schedule.id,
+      schedule_name: schedule.schedule_name,
+      device: schedule.device,
+      relay_id: schedule.relay_id,
+      hour: schedule.hour,
+      minute: schedule.minute,
+      duration: schedule.duration,
+      interval: schedule.interval,
+      repeat: schedule.repeat,
+      day: schedule.day,
+      status: schedule.status,
+    };
+
     const success = await deleteSchedule(schedule.id);
     if (success) {
+      logActivity({ device: selectedDeviceId, category: 'schedule', action: `Schedule "${schedule.name}" deleted`, detail: { id: schedule.id } });
+      await loadSchedules(selectedDeviceId);
       toast({
         title: 'Schedule deleted',
         description: `${schedule.name} has been removed.`,
+        action: (
+          <ToastAction
+            altText="Undo delete"
+            onClick={async () => {
+              const restored = await createSchedule({
+                schedule_name: snapshot.schedule_name,
+                device: snapshot.device,
+                relay_id: snapshot.relay_id,
+                hour: snapshot.hour,
+                minute: snapshot.minute,
+                duration: snapshot.duration,
+                interval: snapshot.interval ?? undefined,
+                repeat: snapshot.repeat ?? undefined,
+                day: snapshot.day ?? undefined,
+                status: snapshot.status,
+              });
+              if (restored) {
+                await loadSchedules(selectedDeviceId);
+                toast({ title: 'Schedule restored', description: `${snapshot.schedule_name} has been restored.` });
+              } else {
+                toast({ title: 'Restore failed', description: 'Could not restore the schedule.', variant: 'destructive' });
+              }
+            }}
+          >
+            Undo
+          </ToastAction>
+        ),
       });
-      logActivity({ device: selectedDeviceId, category: 'schedule', action: `Schedule "${schedule.name}" deleted`, detail: { id: schedule.id } });
-      await loadSchedules(selectedDeviceId);
     } else {
       toast({
         title: 'Delete failed',

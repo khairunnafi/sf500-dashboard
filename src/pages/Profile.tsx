@@ -447,14 +447,9 @@ const Profile: React.FC = () => {
                 {/* Camera Button Overlay - bottom right */}
                 <button
                   type="button"
-                  className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-slate-300 hover:bg-slate-400 border-2 border-white flex items-center justify-center transition-colors shadow-sm"
-                  aria-label="Change profile picture"
-                  onClick={() => {
-                    toast({
-                      title: 'Coming Soon',
-                      description: 'Profile picture upload will be available soon.',
-                    });
-                  }}
+                  disabled
+                  className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-slate-300 border-2 border-white flex items-center justify-center shadow-sm opacity-50 cursor-not-allowed"
+                  aria-label="Profile picture upload coming soon"
                 >
                   <Camera className="h-4 w-4 text-slate-700" />
                 </button>

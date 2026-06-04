@@ -65,7 +65,7 @@ const ForgotPassword: React.FC = () => {
       logError('ForgotPassword', error);
       toast({
         title: "Error",
-        description: "An unexpected error occurred.",
+        description: "Something went wrong. Please try again.",
         variant: "destructive",
       });
     } finally {

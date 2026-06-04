@@ -417,7 +417,7 @@ const AdminDevicePanel: React.FC = () => {
       await supabase.from('sensor_config').update({ is_active: false }).eq('lora_node_id', node.id);
       const { error } = await supabase.from('lora_nodes').update({ is_active: false }).eq('id', node.id);
       if (error) throw error;
-      toast({ title: 'LoRa node removed' });
+      toast({ title: 'LoRa node removed', description: 'Node removed from device configuration.' });
       const updated = await load();
       setSelected(updated.find((d) => d.device === sel.device) ?? null);
     } catch (err: any) {

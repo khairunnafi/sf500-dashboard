@@ -181,6 +181,16 @@ const ECMonitorCard = ({
   const status = getStatus();
 
   // Threshold dialog functions
+  const hasChanges = (() => {
+    const newMin = parseFloat(minValue);
+    const newMax = parseFloat(maxValue);
+    const newTarget = parseFloat(targetValueState);
+    if (isNaN(newMin) || isNaN(newMax) || isNaN(newTarget)) return false;
+    const rangeChanged = Math.abs(newMin - optimalRange.min) > 0.0001 || Math.abs(newMax - optimalRange.max) > 0.0001;
+    const targetChanged = Math.abs(newTarget - currentTarget) > 0.0001;
+    return rangeChanged || targetChanged;
+  })();
+
   const handleSave = () => {
     const newMin = parseFloat(minValue);
     const newMax = parseFloat(maxValue);
@@ -237,10 +247,6 @@ const ECMonitorCard = ({
     }
 
     if (!rangeChanged && !targetChanged) {
-      toast({
-        title: "No changes detected",
-        description: "Update a value before saving.",
-      });
       return;
     }
     
@@ -473,34 +479,8 @@ const ECMonitorCard = ({
                 stroke="hsl(var(--primary))"
                 strokeWidth={3}
                 dot={false}
-                activeDot={{ r: 5, fill: 'hsl(var(--primary))', stroke: 'hsl(var(--primary))', strokeWidth: 2 }}
+                activeDot={{ r: 4, fill: 'hsl(var(--primary))', strokeWidth: 0 }}
                 connectNulls
-              />
-              {/* Subtle pulsing dot at the end */}
-              <Line 
-                key="pulse-dot"
-                type="monotone" 
-                dataKey="value" 
-                stroke="transparent"
-                strokeWidth={0}
-                dot={(props: any) => {
-                  const { cx, cy, index } = props;
-                  if (index === chartData.length - 1) {
-                    return (
-                      <circle 
-                        key={`pulse-${index}`}
-                        cx={cx} 
-                        cy={cy} 
-                        r={4} 
-                        fill="hsl(var(--primary))" 
-                        stroke="hsl(var(--primary))" 
-                        strokeWidth={1}
-                        className="animate-pulse opacity-80"
-                      />
-                    );
-                  }
-                  return null;
-                }}
               />
             </LineChart>
           </ResponsiveContainer>
@@ -618,7 +598,8 @@ const ECMonitorCard = ({
             </Button>
             <Button
               onClick={handleSave}
-              className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg hover:shadow-xl transition-all duration-200"
+              disabled={!hasChanges}
+              className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg hover:shadow-xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Save Changes
             </Button>

@@ -285,7 +285,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       console.error('Error saving dosing time:', error);
       toast({
         title: "Error",
-        description: "An unexpected error occurred",
+        description: "Failed to save dosing time. Please try again.",
         variant: "destructive"
       });
     } finally {
@@ -1214,11 +1214,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
 
         clearTimeout(fertigationTimer ?? undefined);
         setFertigationTimer(timer);
-        toast({
-          title: "Timer Resumed",
-          description: "Timer continues",
-        });
-        
         logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} resumed`, detail: { relay: selectedRelay } });
       }
     } else {
@@ -1276,11 +1271,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           remainingTime: pausedRemainingTime
         }));
       }
-      toast({
-        title: "Timer Paused",
-        description: "Timer paused",
-      });
-      
       logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} paused`, detail: { relay: selectedRelay } });
     }
   };
@@ -1321,11 +1311,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
     }
       
-      toast({
-        title: "Timer Stopped",
-        description: "Timer stopped",
-      });
-    
     logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned OFF`, detail: { relay: selectedRelay } });
   };
 

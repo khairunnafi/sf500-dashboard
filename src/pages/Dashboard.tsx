@@ -46,6 +46,11 @@ function timeAgo(isoString: string): string {
   return `${days} days ago`;
 }
 
+const NO_DEVICE_TOAST = {
+  title: "No device selected",
+  variant: "destructive" as const,
+};
+
 const Dashboard = () => {
   const [tankHeightMm, setTankHeightMm] = useState(200);
   const [maxCapacityLitres, setMaxCapacityLitres] = useState(() => {
@@ -464,9 +469,8 @@ const Dashboard = () => {
     // Guard: device selected
     if (!selectedDeviceName) {
       toast({
-        title: "No device selected",
+        ...NO_DEVICE_TOAST,
         description: "Please select a device before exporting data.",
-        variant: "destructive",
       });
       return;
     }
@@ -621,9 +625,8 @@ const Dashboard = () => {
       }
     } else {
       toast({
-        title: "No device selected",
+        ...NO_DEVICE_TOAST,
         description: "Please select a device before updating thresholds.",
-        variant: "destructive",
       });
     }
   };
@@ -654,9 +657,8 @@ const Dashboard = () => {
       }
     } else {
       toast({
-        title: "No device selected",
+        ...NO_DEVICE_TOAST,
         description: "Please select a device before updating tank settings.",
-        variant: "destructive",
       });
     }
   };
@@ -675,11 +677,6 @@ const Dashboard = () => {
       const result = await requestPermission();
       if (result === 'granted') {
         setNotificationsEnabled(true);
-        toast({
-          title: "Notifications Enabled",
-          description: "Receive real-time alerts when sensor values exceed thresholds",
-        });
-        
         // Send welcome notification
         await sendNotification({
           title: '🌱 Notifications Enabled!',
@@ -696,10 +693,6 @@ const Dashboard = () => {
     } else {
       // Turning OFF
       setNotificationsEnabled(false);
-      toast({
-        title: "Notifications Disabled",
-        description: "Real-time alerts have been disabled",
-      });
     }
   };
 
@@ -866,9 +859,8 @@ const Dashboard = () => {
     // Check if device is selected
     if (!selectedDeviceMAC) {
       toast({
-        title: "No Device Selected",
+        ...NO_DEVICE_TOAST,
         description: "Please select a device to execute schedule commands",
-        variant: "destructive"
       });
       return;
     }

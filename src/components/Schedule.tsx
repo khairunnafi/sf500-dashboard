@@ -85,6 +85,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     }
   }, [autoDosingEnabled, mixingPumpEnabled, tasmotaPlugEnabled, selectedRelay]);
   const [duration, setDuration] = useState(20);
+  const [durationStr, setDurationStr] = useState('20');
   const [day, setDay] = useState<'Daily' | 'Weekdays' | 'Weekends' | 'Custom'>('Daily');
   const [customDays, setCustomDays] = useState<string[]>([]); // Used when day === 'Custom'
 
@@ -182,6 +183,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       setMinute(scheduleToEdit.minute?.toString().padStart(2, '0') || '00');
       setSelectedRelay(normalizeRelayId(scheduleToEdit.relay_id || 'relay1'));
       setDuration(scheduleToEdit.duration || 20);
+      setDurationStr(String(scheduleToEdit.duration || 20));
       
       // Determine day selection from day array
       const dayArray = scheduleToEdit.day || [];
@@ -217,6 +219,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
         setSelectedRelay('relay1');
       }
       setDuration(20);
+      setDurationStr('20');
       setDay('Daily');
       setCustomDays([]);
     }
@@ -386,6 +389,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       setMinute('00');
       setSelectedRelay('relay1');
       setDuration(20);
+      setDurationStr('20');
       setDay('Daily');
       setCustomDays([]);
 
@@ -394,7 +398,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     } else {
       toast({
         title: "Error",
-        description: `Failed to ${scheduleToEdit ? 'update' : 'create'} schedule. Check browser console for details.`,
+        description: `Failed to ${scheduleToEdit ? 'update' : 'create'} schedule. Please try again.`,
         variant: "destructive"
       });
     }
@@ -431,7 +435,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
               type="text"
               value={scheduleName}
               onChange={(e) => setScheduleName(e.target.value)}
-              className="mt-1 bg-white"
+              className="mt-1 bg-white border-slate-300"
               placeholder="Schedule_01"
             />
           </div>
@@ -439,33 +443,47 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
           {/* Time Selection */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label htmlFor="hour">Hour *</Label>
-              <Select value={hour} onValueChange={setHour}>
-                <SelectTrigger id="hour" className="mt-1 bg-white">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Array.from({ length: 24 }, (_, i) => {
-                    const h = i.toString().padStart(2, '0');
-                    return <SelectItem key={h} value={h}>{h}</SelectItem>;
-                  })}
-                </SelectContent>
-              </Select>
+              <Label htmlFor="hour">Hour * <span className="text-xs text-muted-foreground font-normal">(0–23)</span></Label>
+              <Input
+                id="hour"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                placeholder="08"
+                value={hour}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/[^0-9]/g, '').slice(0, 2);
+                  setHour(val);
+                }}
+                onBlur={() => {
+                  const num = parseInt(hour, 10);
+                  const clamped = Number.isNaN(num) ? 8 : Math.min(23, Math.max(0, num));
+                  setHour(clamped.toString().padStart(2, '0'));
+                }}
+                className="mt-1 bg-white border-slate-300"
+              />
             </div>
 
             <div>
-              <Label htmlFor="minute">Minute *</Label>
-              <Select value={minute} onValueChange={setMinute}>
-                <SelectTrigger id="minute" className="mt-1 bg-white">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Array.from({ length: 60 }, (_, i) => {
-                    const m = i.toString().padStart(2, '0');
-                    return <SelectItem key={m} value={m}>{m}</SelectItem>;
-                  })}
-                </SelectContent>
-              </Select>
+              <Label htmlFor="minute">Minute * <span className="text-xs text-muted-foreground font-normal">(0–59)</span></Label>
+              <Input
+                id="minute"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                placeholder="00"
+                value={minute}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/[^0-9]/g, '').slice(0, 2);
+                  setMinute(val);
+                }}
+                onBlur={() => {
+                  const num = parseInt(minute, 10);
+                  const clamped = Number.isNaN(num) ? 0 : Math.min(59, Math.max(0, num));
+                  setMinute(clamped.toString().padStart(2, '0'));
+                }}
+                className="mt-1 bg-white border-slate-300"
+              />
             </div>
           </div>
 
@@ -478,7 +496,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
                 value={selectedRelay}
                 onValueChange={setSelectedRelay}
               >
-                <SelectTrigger id="relay" className="mt-1 bg-white">
+                <SelectTrigger id="relay" className="mt-1 bg-white border-slate-300">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -495,21 +513,25 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
               <Label htmlFor="duration">Duration (seconds) *</Label>
               <Input
                 id="duration"
-                type="number"
-                min="1"
-                max="900"
-                value={duration}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={durationStr}
                 onChange={(e) => {
-                  const raw = parseInt(e.target.value, 10);
-                  if (Number.isNaN(raw)) {
-                    setDuration(0);
-                    return;
+                  const val = e.target.value.replace(/[^0-9]/g, '');
+                  setDurationStr(val);
+                  const num = parseInt(val, 10);
+                  if (!Number.isNaN(num)) {
+                    setDuration(Math.min(900, Math.max(1, num)));
                   }
-                  // Clamp between 1 and 900 seconds (15 minutes)
-                  const clamped = Math.min(900, Math.max(1, raw));
+                }}
+                onBlur={() => {
+                  const num = parseInt(durationStr, 10);
+                  const clamped = Number.isNaN(num) || num < 1 ? 1 : Math.min(900, num);
+                  setDurationStr(String(clamped));
                   setDuration(clamped);
                 }}
-                className="mt-1 bg-white"
+                className="mt-1 bg-white border-slate-300"
                 required
               />
             </div>
@@ -579,11 +601,41 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
             )}
           </div>
 
+          {/* Live schedule summary */}
+          {(() => {
+            const displayName = scheduleName.trim() || (scheduleToEdit?.schedule_name ?? 'This schedule');
+            const relayLabel = relayNames[selectedRelay.replace(/\D/g, '')] ?? selectedRelay;
+            const h = Math.min(23, Math.max(0, parseInt(hour, 10) || 0));
+            const timeStr = `${h % 12 || 12}:${minute.padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+            const dur = parseInt(durationStr, 10) || duration;
+            const durDisplay = dur < 60
+              ? `${dur}s`
+              : dur % 60 === 0
+                ? `${dur / 60}m`
+                : `${Math.floor(dur / 60)}m ${dur % 60}s`;
+            const DAY_LABELS: Record<string, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+            const dayText = day === 'Daily' ? 'every day'
+              : day === 'Weekdays' ? 'on weekdays'
+              : day === 'Weekends' ? 'on weekends'
+              : customDays.length > 0 ? `on ${customDays.map(d => DAY_LABELS[d] ?? d).join(', ')}`
+              : 'on selected days';
+            return (
+              <p className="text-sm text-slate-500 leading-relaxed text-center italic">
+                "<span className="font-semibold text-slate-700 not-italic">{displayName}</span>{' '}
+                will run{' '}
+                <span className="font-semibold text-slate-700 not-italic">{relayLabel}</span>{' '}
+                for <span className="font-semibold text-slate-700 not-italic">{durDisplay}</span>{' '}
+                at <span className="font-semibold text-slate-700 not-italic">{timeStr}</span>{' '}
+                {dayText}"
+              </p>
+            );
+          })()}
+
           <div className="grid grid-cols-2 gap-3 pt-2">
             <Button
               variant="outline"
               onClick={() => setIsOpen(false)}
-              className="w-full border-slate-300"
+              className="w-full border-slate-300 bg-white"
             >
               Cancel
             </Button>

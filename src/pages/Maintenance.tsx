@@ -122,7 +122,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
     const res = await saveDeviceWarranty(device, startInput, endDate)
     setSaving(false)
     if (res.success) {
-      toast({ title: 'Warranty saved' })
+      toast({ title: 'Warranty saved', description: 'Warranty information has been updated.' })
       reload()
       setDialogOpen(false)
     } else {
@@ -135,7 +135,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
     const res = await extendDeviceWarranty(device, m)
     setExtending(null)
     if (res.success) {
-      toast({ title: `Warranty extended by ${m} month${m > 1 ? 's' : ''}` })
+      toast({ title: `Warranty extended by ${m} month${m > 1 ? 's' : ''}`, description: 'New expiry date saved.' })
       reload()
       setDialogOpen(false)
     } else {
@@ -419,7 +419,7 @@ function CalibrationCard({
     const res = await updateCalibrationInterval(editTarget.id, weeks, editMaintenanceType)
     setEditSaving(false)
     if (res.success) {
-      toast({ title: 'Interval updated' })
+      toast({ title: 'Interval updated', description: 'Maintenance schedule has been updated.' })
       setEditOpen(false)
       reload()
     } else {
@@ -432,7 +432,7 @@ function CalibrationCard({
     const res = await markCalibrationDone(schedule, currentUserName, currentUserId)
     setMarking(null)
     if (res.success) {
-      toast({ title: `${schedule.sensor_label} marked as done` })
+      toast({ title: `${schedule.sensor_label} marked as done`, description: 'Next service date has been reset.' })
       reload()
     } else {
       toast({ title: 'Failed to mark as done', variant: 'destructive' })
@@ -454,7 +454,7 @@ function CalibrationCard({
     })
     setAddSaving(false)
     if (res.success) {
-      toast({ title: `${sensorTypeToLabel(sensor.type)} added` })
+      toast({ title: `${sensorTypeToLabel(sensor.type)} added`, description: 'Added to maintenance schedule.' })
       setAddOpen(false)
       reload()
     } else {
@@ -467,7 +467,7 @@ function CalibrationCard({
     const res = await deleteCalibrationSchedule(schedule.id)
     setDeleting(null)
     if (res.success) {
-      toast({ title: `${schedule.sensor_label} removed` })
+      toast({ title: `${schedule.sensor_label} removed`, description: 'Removed from maintenance schedule.' })
       reload()
     } else {
       toast({ title: 'Failed to remove sensor', variant: 'destructive' })

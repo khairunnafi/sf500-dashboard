@@ -422,34 +422,8 @@ const AmbientCard = ({
                   stroke="hsl(var(--primary))"
                   strokeWidth={3}
                   dot={false}
-                  activeDot={{ r: 5, fill: 'hsl(var(--primary))', stroke: 'hsl(var(--primary))', strokeWidth: 2 }}
+                  activeDot={{ r: 4, fill: 'hsl(var(--primary))', strokeWidth: 0 }}
                   connectNulls
-                />
-                {/* Pulse dot always anchored to the latest raw value */}
-                <Line
-                  key="pulse-dot"
-                  type="monotone"
-                  dataKey="value"
-                  stroke="transparent"
-                  strokeWidth={0}
-                  dot={(props: any) => {
-                    const { cx, cy, index } = props;
-                    if (index === chartData.length - 1) {
-                      return (
-                        <circle
-                          key={`pulse-${index}`}
-                          cx={cx}
-                          cy={cy}
-                          r={4}
-                          fill="hsl(var(--primary))"
-                          stroke="hsl(var(--primary))"
-                          strokeWidth={1}
-                          className="animate-pulse opacity-80"
-                        />
-                      );
-                    }
-                    return null;
-                  }}
                 />
               </LineChart>
             </ResponsiveContainer>
