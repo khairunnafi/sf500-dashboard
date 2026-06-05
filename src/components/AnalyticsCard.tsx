@@ -180,8 +180,8 @@ const METRICS: MetricConfig[] = [
     },
     tooltipFn: (raw, label) => `${label}: ${raw}%`,
     heroFn: (data) => ({
-      stat: String(data.filter(d => d.stability_pct >= 70).length),
-      sub:  `/ ${data.length} days ≥ 70% in range`,
+      stat: String(data.filter(d => d.stability_pct >= 50).length),
+      sub:  `/ ${data.length} days ≥ 50% in range`,
     }),
     legendStops: [0, 25, 50, 75, 100],
     drillable: true,

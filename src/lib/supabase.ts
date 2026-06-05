@@ -1227,6 +1227,8 @@ export async function fetchVPDHeatmap(
     p_ah_sensor: ahSensorId,
     p_start_utc: startUTC.toISOString(),
     p_end_utc:   endUTC.toISOString(),
+    p_vpd_min:   VPD_OPTIMAL_MIN,
+    p_vpd_max:   VPD_OPTIMAL_MAX,
   })
   if (error || !data) return []
   return (data as { date: string; stability_pct: number }[])
