@@ -3,12 +3,12 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { BarChart2, ChevronLeft, ChevronRight } from 'lucide-react'
+import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
   Tooltip as RechartsTooltip, ReferenceArea,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -128,8 +128,18 @@ const METRICS: MetricConfig[] = [
       return { stat: `${Math.round(total).toLocaleString()} L`, sub: 'water consumed this month' }
     },
     legendStops: [0, 750, 1500, 2250, 3000],
-    drillable: false,
+    drillable: true,
     isAvailable: (sp) => (sp?.wl.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.wl.length === 0) return null
+      const wlSensorId = sp.wl[0].id
+      return {
+        fetchFn: (device, date) => fetchDayWLDetail(device, date, wlSensorId),
+        unit:    'mm',
+        color:   'hsl(210, 70%, 40%)',
+        // no refBand — WL level varies by tank installation
+      }
+    },
   },
   {
     id:    'water_temp',
@@ -366,9 +376,13 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
     ? rows.filter(r => r.value >= config.refBand!.min && r.value <= config.refBand!.max).length
     : 0
   const pct     = vals.length > 0 && config.refBand ? Math.round((inRange / vals.length) * 100) : 0
-  const avg     = vals.length > 0 ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2) : '—'
-  const minVal  = vals.length > 0 ? Math.min(...vals).toFixed(2) : '—'
-  const maxVal  = vals.length > 0 ? Math.max(...vals).toFixed(2) : '—'
+  const isLux = config.unit === 'lux'
+  const fmtStat = (n: number) => isLux
+    ? n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(Math.round(n))
+    : String(Math.round(n))
+  const avg     = vals.length > 0 ? fmtStat(vals.reduce((a, b) => a + b, 0) / vals.length) : '—'
+  const minVal  = vals.length > 0 ? fmtStat(Math.min(...vals)) : '—'
+  const maxVal  = vals.length > 0 ? fmtStat(Math.max(...vals)) : '—'
   const statsText = vals.length > 0
     ? config.refBand
       ? `In range: ${pct}% · Avg: ${avg} · Min: ${minVal} · Max: ${maxVal} ${config.unit}`
@@ -432,7 +446,9 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
                 axisLine={false}
                 tickLine={false}
                 tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
-                tickFormatter={(v: number) => v.toFixed(1)}
+                tickFormatter={(v: number) => isLux
+                  ? v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(Math.round(v))
+                  : v.toFixed(1)}
                 width={34}
               />
               <RechartsTooltip
@@ -712,7 +728,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
-              <BarChart2 className="h-6 w-6 text-primary" />
+              <BarChart3 className="h-6 w-6 text-primary" />
             </div>
             <div>
               <span className="text-xl font-bold text-foreground tracking-tight">Analytics</span>
