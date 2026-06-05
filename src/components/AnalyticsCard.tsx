@@ -10,6 +10,7 @@ import {
 } from 'recharts'
 import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
+import { STORAGE_KEYS } from '@/lib/storage-keys'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -541,14 +542,17 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
     return () => document.removeEventListener('mousedown', onMouseDown)
   }, [selectedDate, isExiting])
 
-  // Auto-switch away from an unavailable metric when device / sensor presence changes
+  // Auto-switch away from an unavailable or hidden metric when sensor presence / visibility changes
   useEffect(() => {
     setSelectedMetric(prev => {
-      const available = METRICS.filter(m => !m.isAvailable || m.isAvailable(sensorPresence))
+      const available = METRICS.filter(m =>
+        visibleMetrics.has(m.id) &&
+        (!m.isAvailable || m.isAvailable(sensorPresence))
+      )
       if (available.find(m => m.id === prev)) return prev
       return available[0]?.id ?? 'dosing_freq'
     })
-  }, [sensorPresence])
+  }, [sensorPresence, visibleMetrics])
 
   // Animation state
   const [slideX,    setSlideX]    = useState<number | null>(null)
@@ -560,6 +564,36 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
   navRef.current = { year: navYear, month: navMonth }
 
   const [selectedMetric, setSelectedMetric] = useState<MetricId>('ec_stability')
+
+  // Config dialog
+  const [isDialogOpen, setIsDialogOpen] = useState(false)
+
+  // Visible metrics — persisted to localStorage, defaults to all enabled
+  const [visibleMetrics, setVisibleMetrics] = useState<Set<MetricId>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.ANALYTICS_VISIBLE_METRICS)
+      if (raw) {
+        const parsed = JSON.parse(raw) as MetricId[]
+        if (Array.isArray(parsed) && parsed.length > 0) return new Set(parsed)
+      }
+    } catch { /* ignore corrupt storage */ }
+    return new Set(METRICS.map(m => m.id))
+  })
+
+  const toggleMetric = (id: MetricId) => {
+    setVisibleMetrics(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        if (next.size === 1) return prev  // can't hide the last visible metric
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      localStorage.setItem(STORAGE_KEYS.ANALYTICS_VISIBLE_METRICS, JSON.stringify([...next]))
+      return next
+    })
+  }
+
   const metric = METRICS.find(m => m.id === selectedMetric)!
 
   const drillConfig: DrillConfig | null = (metric.drillable && metric.buildDrillConfig && sensorPresence)
@@ -780,7 +814,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
             </SelectTrigger>
             <SelectContent>
               {METRICS
-                .filter(m => !m.isAvailable || m.isAvailable(sensorPresence))
+                .filter(m => visibleMetrics.has(m.id) && (!m.isAvailable || m.isAvailable(sensorPresence)))
                 .map(m => (
                   <SelectItem key={m.id} value={m.id} className="text-xs">
                     {m.label}

@@ -21,4 +21,5 @@ export const STORAGE_KEYS = {
   AMBIENT_CHART_RANGE: 'ambient_chart_range',
   AMBIENT_SELECTED_METRIC: 'ambient_selected_metric',
   AMBIENT_DATA_FORMAT: 'ambient_data_format',
+  ANALYTICS_VISIBLE_METRICS: 'analytics_visible_metrics',
 } as const;
