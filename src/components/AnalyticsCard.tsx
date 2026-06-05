@@ -3,6 +3,9 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
+import { Badge } from '@/components/ui/badge'
 import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
@@ -221,6 +224,41 @@ const METRICS: MetricConfig[] = [
     },
   },
 ]
+
+// ─── Metric metadata (dialog display) ────────────────────────────────────────
+
+const METRIC_META: Record<MetricId, { fullName: string; subtitle: string; estimation?: true }> = {
+  ec_stability: {
+    fullName: 'EC Stability',
+    subtitle: 'Percentage of time EC stayed within your target range, calculated from live sensor readings.',
+  },
+  dosing_freq: {
+    fullName: 'Dosing Frequency',
+    subtitle: 'Number of times the auto-dosing pump was triggered per day.',
+  },
+  nutrient_usage: {
+    fullName: 'Nutrient Usage',
+    subtitle: 'Estimated nutrient solution volume dispensed, based on dose count × duration.',
+    estimation: true,
+  },
+  water_usage: {
+    fullName: 'Water Usage',
+    subtitle: 'Estimated daily water consumed by your system, derived from water level sensor drops.',
+    estimation: true,
+  },
+  water_temp: {
+    fullName: 'Water Temperature',
+    subtitle: 'Percentage of time water temperature stayed within the optimal 24–29°C range, read from the EC sensor module.',
+  },
+  vpd: {
+    fullName: 'VPD (Vapour Pressure Deficit)',
+    subtitle: 'Ambient balance score for plant transpiration, calculated from temp + humidity sensors. Optimal range: 0.8–1.2 kPa.',
+  },
+  lux: {
+    fullName: 'Light Intensity',
+    subtitle: 'Percentage of daytime hours with sufficient light intensity (≥5,000 lux), read from the ambient light sensor.',
+  },
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -757,13 +795,16 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
   ]
 
   return (
+    <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
     <Card className="shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm rounded-2xl overflow-hidden h-full flex flex-col">
       <CardHeader className="pb-6 bg-muted/50">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
-              <BarChart3 className="h-6 w-6 text-primary" />
-            </div>
+            <DialogTrigger asChild>
+              <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg cursor-pointer hover:bg-primary/20 transition-colors">
+                <BarChart3 className="h-6 w-6 text-primary" />
+              </div>
+            </DialogTrigger>
             <div>
               <span className="text-xl font-bold text-foreground tracking-tight">Analytics</span>
               <p className="text-xs text-muted-foreground mt-0.5">{metric.label}</p>
@@ -907,6 +948,59 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
         </div>
       </CardContent>
     </Card>
+
+    <DialogContent className="sm:max-w-sm shadow-2xl border-border bg-card rounded-2xl">
+      <DialogHeader className="pb-2">
+        <DialogTitle className="text-lg font-semibold text-foreground">
+          Analytics Settings
+        </DialogTitle>
+        <p className="text-xs text-muted-foreground">Configure visible metrics</p>
+      </DialogHeader>
+
+      <div className="flex flex-col gap-3">
+        {METRICS
+          .filter(m => !m.isAvailable || m.isAvailable(sensorPresence))
+          .map(m => {
+            const meta    = METRIC_META[m.id]
+            const enabled = visibleMetrics.has(m.id)
+            const isLast  = visibleMetrics.size === 1 && enabled
+
+            return (
+              <div
+                key={m.id}
+                className="flex items-start gap-3 rounded-xl border border-border bg-muted/30 p-3"
+              >
+                <Switch
+                  checked={enabled}
+                  disabled={isLast}
+                  onCheckedChange={() => toggleMetric(m.id)}
+                  className="mt-0.5 shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold text-foreground">
+                      {meta.fullName}
+                    </span>
+                    {meta.estimation && (
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] px-1.5 py-0 border-amber-400 text-amber-600 bg-amber-50"
+                      >
+                        Estimation
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                    {meta.subtitle}
+                  </p>
+                </div>
+              </div>
+            )
+          })
+        }
+      </div>
+    </DialogContent>
+    </Dialog>
   )
 }
 
