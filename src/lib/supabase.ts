@@ -1145,6 +1145,32 @@ export async function fetchWaterUsageHeatmap(
     .sort((a, b) => a.date.localeCompare(b.date))
 }
 
+export async function fetchDayWLDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  wlSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !wlSensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', wlSensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
 export async function fetchDayECDetail(
   device: string,
   date: string,         // 'YYYY-MM-DD' KL local
@@ -1173,8 +1199,8 @@ export async function fetchDayECDetail(
 
 // ─── VPD heatmap + day detail ─────────────────────────────────────────────────
 
-const VPD_OPTIMAL_MIN = 0.8  // kPa
-const VPD_OPTIMAL_MAX = 1.2  // kPa
+const VPD_OPTIMAL_MIN = 0.4  // kPa
+const VPD_OPTIMAL_MAX = 1.6  // kPa
 
 function computeVPD(tempC: number, rhPct: number): number {
   const svp = 0.6108 * Math.exp((17.27 * tempC) / (tempC + 237.3))
