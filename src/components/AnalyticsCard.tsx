@@ -580,27 +580,6 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
     return () => document.removeEventListener('mousedown', onMouseDown)
   }, [selectedDate, isExiting])
 
-  // Auto-switch away from an unavailable or hidden metric when sensor presence / visibility changes
-  useEffect(() => {
-    setSelectedMetric(prev => {
-      const available = METRICS.filter(m =>
-        visibleMetrics.has(m.id) &&
-        (!m.isAvailable || m.isAvailable(sensorPresence))
-      )
-      if (available.find(m => m.id === prev)) return prev
-      return available[0]?.id ?? 'dosing_freq'
-    })
-  }, [sensorPresence, visibleMetrics])
-
-  // Animation state
-  const [slideX,    setSlideX]    = useState<number | null>(null)
-  const [animating, setAnimating] = useState(false)
-  const pendingDirRef = useRef<'prev' | 'next' | null>(null)
-
-  // Always-current nav values accessible inside effects without stale closures
-  const navRef = useRef({ year: navYear, month: navMonth })
-  navRef.current = { year: navYear, month: navMonth }
-
   const [selectedMetric, setSelectedMetric] = useState<MetricId>('ec_stability')
 
   // Config dialog
@@ -631,6 +610,27 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
       return next
     })
   }
+
+  // Auto-switch away from an unavailable or hidden metric when sensor presence / visibility changes
+  useEffect(() => {
+    setSelectedMetric(prev => {
+      const available = METRICS.filter(m =>
+        visibleMetrics.has(m.id) &&
+        (!m.isAvailable || m.isAvailable(sensorPresence))
+      )
+      if (available.find(m => m.id === prev)) return prev
+      return available[0]?.id ?? 'dosing_freq'
+    })
+  }, [sensorPresence, visibleMetrics])
+
+  // Animation state
+  const [slideX,    setSlideX]    = useState<number | null>(null)
+  const [animating, setAnimating] = useState(false)
+  const pendingDirRef = useRef<'prev' | 'next' | null>(null)
+
+  // Always-current nav values accessible inside effects without stale closures
+  const navRef = useRef({ year: navYear, month: navMonth })
+  navRef.current = { year: navYear, month: navMonth }
 
   const metric = METRICS.find(m => m.id === selectedMetric)!
 
