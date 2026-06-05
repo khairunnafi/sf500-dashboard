@@ -193,7 +193,7 @@ const METRICS: MetricConfig[] = [
         fetchFn: (device, date) => fetchDayVPDDetail(device, date, `at_${numPart}`, `ah_${numPart}`),
         unit:    'kPa',
         color:   'hsl(38, 92%, 35%)',
-        refBand: { min: 0.8, max: 1.2 },
+        refBand: { min: 0.4, max: 1.6 },
       }
     },
   },
@@ -252,7 +252,7 @@ const METRIC_META: Record<MetricId, { fullName: string; subtitle: string; estima
   },
   vpd: {
     fullName: 'VPD (Vapour Pressure Deficit)',
-    subtitle: 'Ambient balance score for plant transpiration, calculated from temp + humidity sensors. Optimal range: 0.8–1.2 kPa.',
+    subtitle: 'Ambient balance score for plant transpiration, calculated from temp + humidity sensors. Optimal range: 0.4–1.6 kPa.',
   },
   lux: {
     fullName: 'Light Intensity',
@@ -968,31 +968,33 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
             return (
               <div
                 key={m.id}
-                className="flex items-start gap-3 rounded-xl border border-border bg-muted/30 p-3"
+                className="rounded-xl border border-border bg-muted/30 p-3"
               >
-                <Switch
-                  checked={enabled}
-                  disabled={isLast}
-                  onCheckedChange={() => toggleMetric(m.id)}
-                  className="mt-0.5 shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-foreground">
-                      {meta.fullName}
-                    </span>
-                    {meta.estimation && (
-                      <Badge
-                        variant="outline"
-                        className="text-[10px] px-1.5 py-0 border-amber-400 text-amber-600 bg-amber-50"
-                      >
-                        Estimation
-                      </Badge>
-                    )}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-foreground">
+                        {meta.fullName}
+                      </span>
+                      {meta.estimation && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] px-1.5 py-0 border-amber-400 text-amber-600 bg-amber-50"
+                        >
+                          Estimation
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
+                      {meta.subtitle}
+                    </p>
                   </div>
-                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                    {meta.subtitle}
-                  </p>
+                  <Switch
+                    checked={enabled}
+                    disabled={isLast}
+                    onCheckedChange={() => toggleMetric(m.id)}
+                    className="shrink-0 data-[state=unchecked]:bg-slate-300"
+                  />
                 </div>
               </div>
             )
