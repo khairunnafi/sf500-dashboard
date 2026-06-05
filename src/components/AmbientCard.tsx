@@ -471,15 +471,6 @@ const AmbientCard = ({
             </Select>
           </div>
 
-          <div className="flex gap-3">
-            <Button
-              variant="outline"
-              onClick={() => setIsDialogOpen(false)}
-              className="flex-1 border-slate-300"
-            >
-              Close
-            </Button>
-          </div>
         </div>
       </DialogContent>
     </Dialog>
