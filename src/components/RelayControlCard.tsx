@@ -405,12 +405,20 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
               const now = Date.now();
               const remainingFromEt = expectedEndTimeMs - now;
               
-              // Determine which relay has the timer (r1 or r2 that is ON)
+              // Determine which relay has the timer (r1, r2, or r3 that is ON)
               let relayWithTimer: string | null = null;
               if (newState.relay1_output && data.r1 === 1) {
                 relayWithTimer = '1';
               } else if (newState.relay2_output && data.r2 === 1) {
                 relayWithTimer = '2';
+              } else if (newState.relay3_output && data.r3 === 1 && data.et3) {
+                relayWithTimer = '3';
+                // Use et3 directly so the plug timer syncs even when r1/r2 aren't running
+                try {
+                  const et3Ms = new Date(data.et3).getTime();
+                  expectedEndTimeMs = et3Ms;
+                  expectedEndTimeRef.current = et3Ms;
+                } catch (e) { /* keep expectedEndTimeMs from data.et */ }
               }
               
               if (relayWithTimer) {
@@ -843,7 +851,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       return;
     }
     
-    // Check both relays - switch to the one that's ON and maintain state
+    // Check all relays - switch to the one that's ON and maintain state
     if (relayState.relay1_output) {
       manuallyOnRelayRef.current = '1';
       setSelectedRelay((current) => current !== '1' ? '1' : current);
@@ -854,8 +862,13 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       setSelectedRelay((current) => current !== '2' ? '2' : current);
       shouldMaintainManualStateRef.current = true;
       setIsManuallyOn(true);
+    } else if (relayState.relay3_output && plugAvailable) {
+      manuallyOnRelayRef.current = '3';
+      setSelectedRelay((current) => current !== '3' ? '3' : current);
+      shouldMaintainManualStateRef.current = true;
+      setIsManuallyOn(true);
     } else {
-      // Both relays are OFF - only clear if tracked relay is now OFF
+      // All relays are OFF - only clear if tracked relay is now OFF
       const relayThatWasOn = manuallyOnRelayRef.current;
       if (relayThatWasOn) {
         const relayKey = `relay${relayThatWasOn}_output` as keyof RelayState;
@@ -870,7 +883,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         }
       }
     }
-  }, [deviceName, relayState.relay1_output, relayState.relay2_output, isFertigating, startTime]);
+  }, [deviceName, relayState.relay1_output, relayState.relay2_output, relayState.relay3_output, plugAvailable, isFertigating, startTime]);
 
   // Countdown timer effect
   useEffect(() => {
@@ -1505,6 +1518,24 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     {minutes}:{seconds.toString().padStart(2, '0')}
                   </div>
                 );
+              }
+
+              // Plug timer running via schedule or external trigger (no manual timer active)
+              if (plugAvailable && r3EndMs) {
+                const r3ms = msRemaining(r3EndMs);
+                if (r3ms) {
+                  return (
+                    <div className="text-right leading-none">
+                      <div className="flex items-center justify-end gap-1.5 mb-0.5">
+                        <span className="text-[11px] font-medium text-muted-foreground">Plug</span>
+                        <div className="auto-dosing-loader"><div /><div /><div /><div /></div>
+                      </div>
+                      <div className="text-xl font-bold tabular-nums text-primary">
+                        {fmt(r3ms)}
+                      </div>
+                    </div>
+                  );
+                }
               }
 
               return null;
