@@ -174,7 +174,7 @@ const App = () => {
           <Toaster />
           <Sonner />
           <InstallPrompt />
-          <BrowserRouter basename={APP_BASE_PATH ? APP_BASE_PATH + '/' : '/'}>
+          <BrowserRouter basename={APP_BASE_PATH ? APP_BASE_PATH + '/' : '/'} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <Routes>
               {/* Public routes */}
               <Route

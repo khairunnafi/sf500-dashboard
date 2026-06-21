@@ -205,6 +205,11 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
         if (!parseResult.success) return;
         const jsonData = parseResult.data;
 
+        // Any valid payload on the data topic is proof the device is alive —
+        // mark it online even on cycles where the Modbus sensors failed to read
+        // and only wifi/fw/auto/sensors fields are present (no ec/wl/temp).
+        setLastMessageTimestamp(Date.now());
+
         if (jsonData.ec !== undefined) {
             const ecValue = Number(jsonData.ec);
             if (!Number.isNaN(ecValue)) {
