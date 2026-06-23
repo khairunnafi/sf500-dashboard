@@ -41,7 +41,7 @@ interface RelayControlCardProps {
   currentWlMm?: number | null;
 }
 
-import { MQTT_BROKER } from '@/lib/mqtt-config';
+import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 
 const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, tasmotaPlugEnabled = false, tasmotaPlugTopic = null, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
@@ -329,6 +329,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       clientId: `relay_control_${Math.random().toString(16).slice(2, 8)}`,
       clean: true,
       reconnectPeriod: 5000,
+      ...MQTT_CREDENTIALS,
     });
 
     client.on('connect', () => {

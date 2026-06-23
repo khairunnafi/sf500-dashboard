@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { MQTT_BROKER } from '@/lib/mqtt-config';
+import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, getTasmotaPlugConfig, type SensorPresence } from '@/lib/supabase';
@@ -699,6 +699,7 @@ const Dashboard = () => {
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: 'dash_wifi_' + Math.random().toString(16).slice(2, 8),
       clean: true,
+      ...MQTT_CREDENTIALS,
     });
     client.once('connect', () => {
       client.publish(topic, JSON.stringify({ cmd }), { qos: 0 }, () => {
@@ -899,7 +900,8 @@ const Dashboard = () => {
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: `dashboard_schedule_${Math.random().toString(16).slice(2, 10)}`,
       clean: true,
-      reconnectPeriod: 0, // Don't reconnect, one-shot command
+      reconnectPeriod: 0,
+      ...MQTT_CREDENTIALS,
     });
     
     client.on('connect', () => {

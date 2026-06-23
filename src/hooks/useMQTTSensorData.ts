@@ -16,7 +16,7 @@ export interface SensorDataHistory {
 
 const MAX_HISTORY = 50;
 const MAX_LOG_LINES = 300;
-import { MQTT_BROKER } from '@/lib/mqtt-config';
+import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 import { logError } from '@/lib/errors';
 import { mqttPayloadSchema } from '@/lib/schemas';
@@ -167,6 +167,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
       clientId: 'dashboard_' + Math.random().toString(16).slice(2, 8),
       clean: true,
       reconnectPeriod: 4000,
+      ...MQTT_CREDENTIALS,
     });
     clientRef.current = client;
 
