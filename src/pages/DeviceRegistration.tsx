@@ -7,9 +7,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { QrCode, Radio, FileEdit, ChevronRight, Loader2, Camera, X, Wifi, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
+import { QrCode, Radio, FileEdit, ChevronRight, Loader2, Camera, X, Wifi, CheckCircle2, XCircle, AlertCircle, MailWarning } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { supabase } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
+import { queryClient } from '@/App';
 
 const DeviceRegistration: React.FC = () => {
   const navigate = useNavigate();
@@ -18,6 +20,7 @@ const DeviceRegistration: React.FC = () => {
   const [selectedMethod, setSelectedMethod] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+  const [deviceNotFound, setDeviceNotFound] = useState(false);
   const qrCodeRef = useRef<Html5Qrcode | null>(null);
   const scannerContainerRef = useRef<HTMLDivElement>(null);
   
@@ -45,6 +48,7 @@ const DeviceRegistration: React.FC = () => {
 
   const handleInputChange = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
+    setDeviceNotFound(false);
   };
 
   const validateMacAddress = (mac: string): boolean => {
@@ -148,23 +152,12 @@ const DeviceRegistration: React.FC = () => {
       }
 
       if (deviceError || !existingDevice) {
-        console.error('❌ Device not found in database');
-        console.error('- Error:', deviceError);
-        console.error('- Searched MAC:', normalizedMac ?? 'N/A');
-        console.error('- Searched Name:', formData.device_name.trim() ? formData.device_name.trim() : 'N/A');
-        
-        const searchedValue = formData.device_mac.trim() 
-          ? `MAC: ${normalizedMac}` 
-          : `Name: ${formData.device_name.trim()}`;
-        
-        toast({
-          title: 'Device Not Found',
-          description: `Device not found (${searchedValue}). Please verify the MAC address or device name, or contact admin to register the device first.`,
-          variant: 'destructive'
-        });
+        setDeviceNotFound(true);
         setLoading(false);
         return;
       }
+
+      setDeviceNotFound(false);
 
       // Since we no longer maintain a user_device table, persist selection locally
       localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_MAC, existingDevice.mac);
@@ -199,7 +192,6 @@ const DeviceRegistration: React.FC = () => {
               toast({
                 title: 'Device Linked Locally',
                 description: 'Device saved locally, but failed to update your profile devices.',
-                variant: 'destructive'
               });
             }
           }
@@ -207,6 +199,10 @@ const DeviceRegistration: React.FC = () => {
       } catch (profileLinkError) {
         console.error('❌ Unexpected error linking device to profile:', profileLinkError);
       }
+
+      queryClient.invalidateQueries({ queryKey: ['currentUserProfile'] });
+      window.dispatchEvent(new Event('device-registered'));
+      window.dispatchEvent(new Event('device-selected'));
 
       toast({
         title: 'Device Selected',
@@ -220,17 +216,21 @@ const DeviceRegistration: React.FC = () => {
       }, 1200);
 
     } catch (error: any) {
+      logError('DeviceRegistration', error);
       toast({
         title: 'Error',
-        description: error.message || 'An unexpected error occurred',
+        description: userFacingError(error),
         variant: 'destructive'
       });
       setLoading(false);
     }
   };
 
-  const handleSkip = () => {
-    // Allow users to skip and register device later from admin panel
+  const handleSkip = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      localStorage.setItem(`${STORAGE_KEYS.ONBOARDING_SKIPPED_PREFIX}${user.id}`, 'true');
+    }
     navigate('/dashboard');
   };
 
@@ -389,11 +389,12 @@ const DeviceRegistration: React.FC = () => {
         throw new Error(errorData.message || 'Failed to send WiFi credentials');
       }
     } catch (error: any) {
+      logError('DeviceProvisioning', error);
       setProvisioningStatus('failed');
       setIsProvisioning(false);
       toast({
         title: 'Provisioning Failed',
-        description: error.message || 'Failed to send WiFi credentials. Make sure you are connected to the device hotspot.',
+        description: 'Failed to send WiFi credentials. Make sure you are connected to the device hotspot.',
         variant: 'destructive'
       });
     }
@@ -659,7 +660,7 @@ const DeviceRegistration: React.FC = () => {
                   <Button
                     onClick={handleRegisterDevice}
                     disabled={loading}
-                    className="w-full h-14 rounded-xl text-base font-semibold shadow-lg hover:shadow-xl transition-all duration-300 bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/90 disabled:opacity-50"
+                    className="w-full h-14 rounded-xl text-base font-semibold shadow-lg hover:shadow-xl transition-all duration-300 bg-emerald-600 hover:bg-emerald-700 text-white active:bg-emerald-700 disabled:opacity-50"
                   >
                     {loading ? (
                       <>
@@ -670,6 +671,18 @@ const DeviceRegistration: React.FC = () => {
                       'Register Device'
                     )}
                   </Button>
+
+                  {deviceNotFound && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
+                      <MailWarning className="h-5 w-5 text-amber-600 mt-0.5 flex-shrink-0" />
+                      <div>
+                        <p className="text-sm font-semibold text-amber-800">Device not registered</p>
+                        <p className="text-xs text-amber-700 mt-0.5">
+                          This device hasn't been added to the system yet. Please contact your administrator to register it first.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
               </CardContent>
@@ -722,7 +735,7 @@ const DeviceRegistration: React.FC = () => {
                   {!isScanning ? (
                     <Button
                       onClick={startQRScanner}
-                      className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
                     >
                       <Camera className="h-4 w-4 mr-2" />
                       Start Scanner
@@ -743,14 +756,14 @@ const DeviceRegistration: React.FC = () => {
                       setSelectedMethod('manual');
                     }}
                     variant="outline"
-                    className="flex-1"
+                    className="flex-1 border-slate-300"
                   >
                     Use Manual Entry
                   </Button>
                 </div>
 
                 <p className="text-xs text-center text-muted-foreground">
-                  The scanner will automatically detect device information from the QR code
+                  The scanner will automatically detect device ID from QR code
                 </p>
               </CardContent>
             </Card>

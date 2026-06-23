@@ -17,12 +17,16 @@ import Admin from "./pages/Admin";
 import DeviceRegistration from "./pages/DeviceRegistration";
 import SchedulePage from "./pages/SchedulePage";
 import Helpdesk from "./pages/Helpdesk";
+import Maintenance from "./pages/Maintenance";
 import ActivityPage from "./pages/ActivityPage";
 import InstallPrompt from "./components/InstallPrompt";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { getCurrentUserProfile } from "@/lib/supabase";
+import { STORAGE_KEYS } from "@/lib/storage-keys";
 
 export const queryClient = new QueryClient();
+
+const APP_BASE_PATH = import.meta.env.PROD ? '/sf500' : '';
 
 const App = () => {
   const [session, setSession] = useState<any>(null);
@@ -32,7 +36,28 @@ const App = () => {
   const previousUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    // Capture URL state synchronously — React Router may navigate away before auth events fire
+    const initSearch = new URLSearchParams(window.location.search);
+    const initHash = window.location.hash;
+    const RECOVERY_HASH_MARKER = 'type=recovery';
+    // Only treat ?code= as email verification when there is no OAuth provider state param.
+    // Google OAuth also uses ?code= but always pairs it with ?state= in the URL.
+    const isEmailVerifyLoad = initSearch.has('code') && !initSearch.has('state') && !initHash.includes(RECOVERY_HASH_MARKER);
+
+    // Non-PKCE recovery hash: redirect straight to reset-password, preserving the hash tokens
+    if (initHash.includes(RECOVERY_HASH_MARKER) && !window.location.pathname.includes('/reset-password')) {
+      window.location.replace(`${window.location.origin}${APP_BASE_PATH}/reset-password${initHash}`);
+      return;
+    }
+
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      // Non-PKCE fallback: if the verified param is still in the URL and a session exists,
+      // sign out so the user sees the login page with the verified banner.
+      if (new URLSearchParams(window.location.search).get(STORAGE_KEYS.VERIFIED_PARAM) === 'true' && session) {
+        try { await supabase.auth.signOut(); } catch { /* no-op */ } finally { setLoading(false); }
+        return;
+      }
+
       setSession(session);
       previousUserIdRef.current = session?.user?.id || null;
       if (session) {
@@ -45,9 +70,34 @@ const App = () => {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        if (!window.location.pathname.includes('/reset-password')) {
+          window.location.replace(`${window.location.origin}${APP_BASE_PATH}/reset-password`);
+        }
+        return;
+      }
+
+      // PKCE email verification: SIGNED_IN fires after code exchange.
+      // Redirect to /login?verified=true so the user sees the verified banner.
+      // Must intercept here before checkUserDevice() can trigger device-registration routing.
+      if (event === 'SIGNED_IN' && isEmailVerifyLoad && session) {
+        window.location.replace(`${window.location.origin}${APP_BASE_PATH}/login?${STORAGE_KEYS.VERIFIED_PARAM}=true`);
+        return;
+      }
+
+      // If the INITIAL page load on /login?verified=true already has a session (auto-signed-in
+      // by Supabase after email verification), sign out so the user sees the login page with
+      // the verified banner. Restrict to INITIAL_SESSION so manual logins on this URL are
+      // not accidentally intercepted (SIGNED_IN also fires while ?verified=true is still in URL).
+      if (event === 'INITIAL_SESSION' && session && new URLSearchParams(window.location.search).get(STORAGE_KEYS.VERIFIED_PARAM) === 'true') {
+        setLoading(false);
+        supabase.auth.signOut().catch(() => {});
+        return;
+      }
+
       const currentUserId = session?.user?.id || null;
       const previousUserId = previousUserIdRef.current;
-      
+
       // If user changed (different user logged in), clear all caches
       if (currentUserId && previousUserId && currentUserId !== previousUserId) {
         console.log('🔄 User changed, clearing all caches...');
@@ -55,11 +105,10 @@ const App = () => {
         clearUserLocalStorage();
         await clearReactQueryCache(queryClient);
       }
-      
-      // Update ref before checking logout
+
       previousUserIdRef.current = currentUserId;
       setSession(session);
-      
+
       if (session) {
         checkUserDevice();
       } else {
@@ -74,7 +123,13 @@ const App = () => {
       }
     });
 
-    return () => subscription.unsubscribe();
+    const handleDeviceRegistered = () => { checkUserDevice(); };
+    window.addEventListener('device-registered', handleDeviceRegistered);
+
+    return () => {
+      subscription.unsubscribe();
+      window.removeEventListener('device-registered', handleDeviceRegistered);
+    };
   }, []);
 
   const checkUserDevice = async () => {
@@ -108,6 +163,10 @@ const App = () => {
     );
   }
 
+  const needsDeviceRegistration =
+    hasDevice === false &&
+    !localStorage.getItem(`${STORAGE_KEYS.ONBOARDING_SKIPPED_PREFIX}${session?.user?.id}`);
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
@@ -115,26 +174,28 @@ const App = () => {
           <Toaster />
           <Sonner />
           <InstallPrompt />
-          <BrowserRouter basename={import.meta.env.PROD ? "/sf500/" : "/"}>
+          <BrowserRouter basename={APP_BASE_PATH ? APP_BASE_PATH + '/' : '/'} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <Routes>
               {/* Public routes */}
-              <Route 
-                path="/login" 
+              <Route
+                path="/login"
                 element={
-          !session ? <Login /> : (
-            hasDevice === false ? <Navigate to="/device-registration" replace /> : 
-            <Navigate to="/dashboard" replace />
-          )
-                } 
+                  !session ? <Login /> : (
+                    needsDeviceRegistration
+                      ? <Navigate to="/device-registration" replace />
+                      : <Navigate to="/dashboard" replace />
+                  )
+                }
               />
-              <Route 
-                path="/signup" 
+              <Route
+                path="/signup"
                 element={
                   !session ? <Signup /> : (
-                    hasDevice === false ? <Navigate to="/device-registration" replace /> : 
-                    <Navigate to="/dashboard" replace />
+                    needsDeviceRegistration
+                      ? <Navigate to="/device-registration" replace />
+                      : <Navigate to="/dashboard" replace />
                   )
-                } 
+                }
               />
               <Route path="/forgot-password" element={!session ? <ForgotPassword /> : <Navigate to="/dashboard" replace />} />
               <Route 
@@ -153,13 +214,14 @@ const App = () => {
               />
               
               {/* Protected routes */}
-              <Route 
-                path="/" 
+              <Route
+                path="/"
                 element={
                   !session ? <Navigate to="/login" replace /> :
-                  hasDevice === false ? <Navigate to="/device-registration" replace /> :
-                  <Navigate to="/dashboard" replace />
-                } 
+                  needsDeviceRegistration
+                    ? <Navigate to="/device-registration" replace />
+                    : <Navigate to="/dashboard" replace />
+                }
               />
               <Route 
                 path="/dashboard" 
@@ -194,6 +256,13 @@ const App = () => {
                 element={
                   !session ? <Navigate to="/login" replace /> :
                   <Helpdesk />
+                }
+              />
+              <Route
+                path="/maintenance"
+                element={
+                  !session ? <Navigate to="/login" replace /> :
+                  <Maintenance />
                 }
               />
               <Route

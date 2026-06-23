@@ -50,6 +50,18 @@ export function clearUserLocalStorage() {
   mqttCacheKeys.forEach(key => {
     localStorage.removeItem(key);
   });
+
+  // Clear per-device mixing pump preferences (keyed by device name, leaks across users)
+  const mixingPumpKeys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith(STORAGE_KEYS.MIXING_PUMP_PREF_PREFIX)) {
+      mixingPumpKeys.push(key);
+    }
+  }
+  mixingPumpKeys.forEach(key => {
+    localStorage.removeItem(key);
+  });
 }
 
 /**

@@ -9,7 +9,8 @@ import { Loader2, PauseCircle, PlayCircle, Trash2, MoreVertical, Edit2 } from 'l
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
-import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump, logActivity } from '@/lib/supabase';
+import { fetchSchedules, RelaySchedule, toggleScheduleEnabled, deleteSchedule, createSchedule, getDeviceAutoDosingConfig, getDeviceMixingPump, getTasmotaPlugConfig, logActivity } from '@/lib/supabase';
+import { ToastAction } from '@/components/ui/toast';
 import ScheduleManager from '@/components/Schedule';
 
 interface ExtendedSchedule extends RelaySchedule {
@@ -79,6 +80,7 @@ const SchedulePage: React.FC = () => {
   // Auto-dosing and mixing pump state for the selected device
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
+  const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
 
   const [relayNames, setRelayNames] = useState<Record<string, string>>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
@@ -140,9 +142,10 @@ const SchedulePage: React.FC = () => {
     }
 
     try {
-      const [autoResult, mixingResult] = await Promise.all([
+      const [autoResult, mixingResult, plugResult] = await Promise.all([
         getDeviceAutoDosingConfig(deviceName),
         getDeviceMixingPump(deviceName),
+        getTasmotaPlugConfig(deviceName),
       ]);
 
       if (autoResult.success && autoResult.auto_dosing !== undefined) {
@@ -155,6 +158,10 @@ const SchedulePage: React.FC = () => {
         setMixingPumpEnabled(mixingResult.mixing_pump);
       } else {
         setMixingPumpEnabled(false);
+      }
+
+      if (plugResult.success) {
+        setTasmotaPlugEnabled(plugResult.tasmota_plug_enabled ?? false);
       }
     } catch (err) {
       console.error('Error loading device auto-dosing / mixing config:', err);
@@ -219,14 +226,56 @@ const SchedulePage: React.FC = () => {
     const confirmDelete = window.confirm(`Delete ${schedule.name}?`);
     if (!confirmDelete) return;
 
+    // Capture full schedule data before deletion for undo
+    const snapshot: RelaySchedule = {
+      id: schedule.id,
+      schedule_name: schedule.schedule_name,
+      device: schedule.device,
+      relay_id: schedule.relay_id,
+      hour: schedule.hour,
+      minute: schedule.minute,
+      duration: schedule.duration,
+      interval: schedule.interval,
+      repeat: schedule.repeat,
+      day: schedule.day,
+      status: schedule.status,
+    };
+
     const success = await deleteSchedule(schedule.id);
     if (success) {
+      logActivity({ device: selectedDeviceId, category: 'schedule', action: `Schedule "${schedule.name}" deleted`, detail: { id: schedule.id } });
+      await loadSchedules(selectedDeviceId);
       toast({
         title: 'Schedule deleted',
         description: `${schedule.name} has been removed.`,
+        action: (
+          <ToastAction
+            altText="Undo delete"
+            onClick={async () => {
+              const restored = await createSchedule({
+                schedule_name: snapshot.schedule_name,
+                device: snapshot.device,
+                relay_id: snapshot.relay_id,
+                hour: snapshot.hour,
+                minute: snapshot.minute,
+                duration: snapshot.duration,
+                interval: snapshot.interval ?? undefined,
+                repeat: snapshot.repeat ?? undefined,
+                day: snapshot.day ?? undefined,
+                status: snapshot.status,
+              });
+              if (restored) {
+                await loadSchedules(selectedDeviceId);
+                toast({ title: 'Schedule restored', description: `${snapshot.schedule_name} has been restored.` });
+              } else {
+                toast({ title: 'Restore failed', description: 'Could not restore the schedule.', variant: 'destructive' });
+              }
+            }}
+          >
+            Undo
+          </ToastAction>
+        ),
       });
-      logActivity({ device: selectedDeviceId, category: 'schedule', action: `Schedule "${schedule.name}" deleted`, detail: { id: schedule.id } });
-      await loadSchedules(selectedDeviceId);
     } else {
       toast({
         title: 'Delete failed',
@@ -263,7 +312,7 @@ const SchedulePage: React.FC = () => {
                 type="button"
                 size="icon"
                 variant="outline"
-                className="h-8 w-8 rounded-full bg-white text-foreground border-slate-200 hover:bg-primary hover:text-primary-foreground transition-colors text-lg"
+                className="h-8 w-8 rounded-full bg-white text-foreground border-slate-200 hover:bg-emerald-600 hover:text-white transition-colors text-lg"
                 onClick={() => setIsDialogOpen(true)}
                 title="Add schedule"
               >
@@ -277,16 +326,18 @@ const SchedulePage: React.FC = () => {
                 Select or register a device to manage schedules.
               </div>
             ) : isLoading ? (
-              // Skeleton loader
+              // Skeleton — mirrors real schedule card: name · detail line · badge + 3-dot menu
               <div className="grid gap-4 md:grid-cols-2">
                 {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="p-2.5 rounded-2xl border border-slate-200 bg-white">
-                    <div className="space-y-3">
-                      <Skeleton className="h-5 w-32" />
-                      <Skeleton className="h-4 w-full" />
-                      <div className="flex justify-end gap-2">
-                        <Skeleton className="h-8 w-8 rounded" />
-                        <Skeleton className="h-8 w-8 rounded" />
+                  <div key={i} className="relative p-2.5 rounded-2xl border border-slate-200 bg-white flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <div className="space-y-1.5 pl-1.5 flex-1">
+                        <Skeleton className="h-4 w-36" />              {/* schedule name */}
+                        <Skeleton className="h-3 w-48 max-w-full" />   {/* time · relay · duration · days */}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 ml-2">
+                        <Skeleton className="h-5 w-14 rounded-full" /> {/* Active / Inactive badge */}
+                        <Skeleton className="h-7 w-7 rounded-md" />    {/* 3-dot menu */}
                       </div>
                     </div>
                   </div>
@@ -326,7 +377,7 @@ const SchedulePage: React.FC = () => {
                         </Badge>
                         
                         {/* 3-dot menu */}
-                        <DropdownMenu>
+                        <DropdownMenu modal={false}>
                           <DropdownMenuTrigger asChild>
                             <button
                               type="button"
@@ -423,6 +474,7 @@ const SchedulePage: React.FC = () => {
         scheduleToEdit={scheduleToEdit}
         autoDosingEnabled={autoDosingEnabled}
         mixingPumpEnabled={mixingPumpEnabled}
+        tasmotaPlugEnabled={tasmotaPlugEnabled}
       />
     </div>
   );

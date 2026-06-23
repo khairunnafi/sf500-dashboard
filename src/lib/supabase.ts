@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { STORAGE_KEYS } from './storage-keys'
+import { throttleMs } from './throttle'
 
 const supabaseUrl = 'https://qkqeysggrqhxizkdmbhx.supabase.co'
 const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrcWV5c2dncnFoeGl6a2RtYmh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTI1MjgsImV4cCI6MjA3OTI2ODUyOH0.86jmhXmxIcohMizA2y5kbv_3x5a_BCq2ZTWZCGZnsSY'
@@ -21,10 +22,6 @@ export const supabase: SupabaseClient = (() => {
   return supabaseInstance
 })()
 
-// Expose client on window for easier debugging in the browser console
-if (typeof window !== 'undefined') {
-  (window as any).__supabase = supabase
-}
 
 // Database types
 export interface History24hData {
@@ -461,6 +458,28 @@ export async function saveWaterCapacity(deviceName: string, maxCapacityLitres: n
 }
 
 /**
+ * Save both tank height (max_thres) and capacity (min_thres) in a single write.
+ * Replaces calling saveWaterLevelConfig + saveWaterCapacity separately, which
+ * caused a race condition that inserted duplicate sensor_config rows.
+ */
+export async function saveTankConfig(
+  deviceName: string,
+  tankHeightMm: number,
+  maxCapacityLitres: number,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const sensors = await getDeviceSensorInfo(deviceName)
+    if (!sensors || sensors.length === 0) return { success: false, error: `No sensors found for device: ${deviceName}` }
+    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
+    if (!wlSensor) return { success: false, error: `Water Level sensor not found for device: ${deviceName}` }
+    return upsertSensorConfig(deviceName, wlSensor.sensor_id, { max_thres: tankHeightMm, min_thres: maxCapacityLitres }, 'saveTankConfig')
+  } catch (err: any) {
+    console.error('❌ saveTankConfig exception:', err)
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
+  }
+}
+
+/**
  * Get user's location (city/state) from device_management table
  * Gets location from the specified device, or the first device if not specified
  * @param deviceName - Optional device name to get location from. If not provided, uses selectedDeviceName from localStorage or first device
@@ -548,7 +567,7 @@ export async function getUserLocation(deviceName?: string): Promise<{ success: b
  * Save user's location (city/state) to device_management table
  * Saves to all of the user's devices
  */
-export async function saveUserLocation(city: string, state: string, country: string = ''): Promise<{ success: boolean; error?: string }> {
+export async function saveUserLocation(city: string, state: string, country: string = '', deviceName?: string): Promise<{ success: boolean; error?: string }> {
   try {
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
@@ -567,11 +586,11 @@ export async function saveUserLocation(city: string, state: string, country: str
     // Format location as "City, State, Country"
     const locationString = [city.trim(), state.trim(), country.trim()].filter(Boolean).join(', ') || null;
 
-    // Update location for all user's devices
-    const { error } = await supabase
-      .from('device_management')
-      .update({ location: locationString })
-      .in('device', allowedDevices);
+    // Update only the specified device, or all devices if none specified
+    const query = supabase.from('device_management').update({ location: locationString });
+    const { error } = deviceName && allowedDevices.includes(deviceName)
+      ? await query.eq('device', deviceName)
+      : await query.in('device', allowedDevices);
 
     if (error) {
       console.error('❌ Error saving user location:', error);
@@ -653,7 +672,7 @@ export async function getUserSiteName(deviceName?: string): Promise<{ success: b
  * Save user's site name to device_management table
  * Saves to all of the user's devices
  */
-export async function saveUserSiteName(siteName: string): Promise<{ success: boolean; error?: string }> {
+export async function saveUserSiteName(siteName: string, deviceName?: string): Promise<{ success: boolean; error?: string }> {
   try {
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
@@ -672,11 +691,11 @@ export async function saveUserSiteName(siteName: string): Promise<{ success: boo
     // Trim and use null if empty
     const siteNameString = siteName.trim() || null;
 
-    // Update site name for all user's devices
-    const { error } = await supabase
-      .from('device_management')
-      .update({ site_name: siteNameString })
-      .in('device', allowedDevices);
+    // Update only the specified device, or all devices if none specified
+    const query = supabase.from('device_management').update({ site_name: siteNameString });
+    const { error } = deviceName && allowedDevices.includes(deviceName)
+      ? await query.eq('device', deviceName)
+      : await query.in('device', allowedDevices);
 
     if (error) {
       console.error('❌ Error saving user site name:', error);
@@ -720,6 +739,36 @@ export async function getDeviceAutoDosingConfig(deviceName: string): Promise<{ s
     const errorMsg = `Exception: ${err?.message || String(err)}`
     console.error('❌ getDeviceAutoDosingConfig exception:', err)
     return { success: false, error: errorMsg }
+  }
+}
+
+export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; error?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('tasmota_plug_enabled, tasmota_plug_topic')
+      .eq('device', deviceName)
+      .maybeSingle()
+
+    if (error) return { success: false, error: error.message }
+    if (data) return { success: true, tasmota_plug_enabled: data.tasmota_plug_enabled ?? false, tasmota_plug_topic: data.tasmota_plug_topic ?? null }
+    return { success: true, tasmota_plug_enabled: false }
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) }
+  }
+}
+
+export async function saveTasmotaPlugConfig(deviceName: string, enabled: boolean, topic: string | null): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { error } = await supabase
+      .from('device_management')
+      .update({ tasmota_plug_enabled: enabled, tasmota_plug_topic: topic })
+      .eq('device', deviceName)
+
+    if (error) return { success: false, error: error.message }
+    return { success: true }
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) }
   }
 }
 
@@ -834,6 +883,67 @@ export function saveDeviceMixingPump(deviceName: string, mixing_pump: boolean): 
 }
 
 /**
+ * Get device smart_dosing from device_management table
+ */
+export async function getDeviceSmartDosing(deviceName: string): Promise<{ success: boolean; smart_dosing?: boolean; error?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('smart_dosing')
+      .eq('device', deviceName)
+      .maybeSingle()
+
+    if (error) {
+      console.error('❌ Error fetching device smart_dosing:', error)
+      return { success: false, error: error.message }
+    }
+
+    if (data) {
+      return { success: true, smart_dosing: data.smart_dosing ?? false }
+    }
+
+    return { success: true, smart_dosing: false }
+  } catch (err: any) {
+    console.error('❌ getDeviceSmartDosing exception:', err)
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
+  }
+}
+
+/**
+ * Save device smart_dosing to device_management table
+ */
+export function saveDeviceSmartDosing(deviceName: string, smart_dosing: boolean): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { smart_dosing }, 'device smart_dosing')
+}
+
+/**
+ * Get device min_wl_dosing from device_management table (value in mm, 0 = disabled)
+ */
+export async function getDeviceMinWlDosing(deviceName: string): Promise<{ success: boolean; min_wl_dosing?: number; error?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from('device_management')
+      .select('min_wl_dosing')
+      .eq('device', deviceName)
+      .maybeSingle()
+    if (error) {
+      console.error('❌ Error fetching device min_wl_dosing:', error)
+      return { success: false, error: error.message }
+    }
+    return { success: true, min_wl_dosing: data?.min_wl_dosing ?? 0 }
+  } catch (err) {
+    return { success: false, error: String(err) }
+  }
+}
+
+/**
+ * Save device min_wl_dosing to device_management table (value in mm, 0 = disabled)
+ */
+export function saveDeviceMinWlDosing(deviceName: string, min_wl_dosing: number): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { min_wl_dosing }, 'device min_wl_dosing')
+}
+
+/**
  * Fetch Water Level sensor configuration (tank max) from sensor_config table
  */
 export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; tankCapacityLitres?: number; error?: string }> {
@@ -930,72 +1040,398 @@ async function fetchECHistoryFallback(deviceName: string, sensorId: string, hour
   try {
     const cutoff = new Date()
     cutoff.setHours(cutoff.getHours() - hours)
-    
+
     const { data, error } = await supabase
-      .from('history_24h')
-      .select('device, sensor_id, value, linechart, updated_at')
+      .from('sensor_metrics')
+      .select('device, sensor_id, value, updated_at')
       .eq('device', deviceName)
-      .like('sensor_id', sensorId)
+      .eq('sensor_id', sensorId)
       .gte('updated_at', cutoff.toISOString())
       .order('updated_at', { ascending: true })
 
     if (error) {
-      console.error('❌ Error fetching EC history (fallback):', error)
+      console.error('❌ Error fetching EC history:', error)
       return { success: false, error: error.message }
     }
 
-    // Transform data to match expected format
     const transformedData: History24hData[] = (data || []).map(item => ({
       device: item.device,
       sensor_id: item.sensor_id,
       value: item.value,
-      linechart: item.linechart,
+      linechart: null,
       local_ts: item.updated_at
     }))
 
     return { success: true, data: transformedData }
   } catch (err: any) {
-    const errorMsg = `Exception: ${err?.message || String(err)}`
     console.error('❌ fetchECHistoryFallback exception:', err)
-    return { success: false, error: errorMsg }
+    return { success: false, error: `Exception: ${err?.message || String(err)}` }
   }
 }
 
-export async function fetchWaterLevelHistory(deviceName: string, hours: number = 6): Promise<{ success: boolean; data?: History24hData[]; sensorId?: string; error?: string }> {
+/**
+ * Per-day EC stability % for a calendar month.
+ * Stability = readings within [ecMin, ecMax] mS/cm / total readings × 100.
+ * Dates are KL local (UTC+8). Returns only days that have at least one reading.
+ */
+export async function fetchECStabilityHeatmap(
+  device: string,
+  year: number,
+  month: number,         // 1-indexed
+  ecSensorIds: string[],
+  ecMin: number,         // mS/cm
+  ecMax: number          // mS/cm
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device || ecSensorIds.length === 0) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: ecSensorIds,
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        ecMin,
+    p_max:        ecMax,
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/**
+ * Dosing frequency heatmap — count of relay01 ON events per day (KL UTC+8).
+ * Returns stability_pct = raw dose count (not normalised) so callers can
+ * choose their own colour scale.
+ */
+export async function fetchDosingFrequencyHeatmap(
+  device: string,
+  year:   number,
+  month:  number,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_dosing_heatmap', {
+    p_device:    device,
+    p_start_utc: startUTC.toISOString(),
+    p_end_utc:   endUTC.toISOString(),
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/**
+ * Water usage heatmap — litres consumed per day (KL UTC+8).
+ * Returns stability_pct = litres consumed (integer) so the Analytics card
+ * can colour and label cells directly without further conversion.
+ * Returns an empty array if the device has no WL sensor with tank config.
+ */
+export async function fetchWaterUsageHeatmap(
+  device: string,
+  year:   number,
+  month:  number,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_water_usage_heatmap', {
+    p_device:    device,
+    p_start_utc: startUTC.toISOString(),
+    p_end_utc:   endUTC.toISOString(),
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayWLDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  wlSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !wlSensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', wlSensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
+export async function fetchDayECDetail(
+  device: string,
+  date: string,         // 'YYYY-MM-DD' KL local
+  ecSensorIds: string[],
+): Promise<{ time: number; value: number }[]> {
+  if (!device || ecSensorIds.length === 0) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .in('sensor_id', ecSensorIds)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: typeof row.value === 'number' ? row.value : parseFloat(row.value as string),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
+// ─── VPD heatmap + day detail ─────────────────────────────────────────────────
+
+const VPD_OPTIMAL_MIN = 0.4  // kPa
+const VPD_OPTIMAL_MAX = 1.6  // kPa
+
+function computeVPD(tempC: number, rhPct: number): number {
+  const svp = 0.6108 * Math.exp((17.27 * tempC) / (tempC + 237.3))
+  return svp * (1 - rhPct / 100)
+}
+
+function parseMetricVal(raw: unknown): number {
+  return typeof raw === 'number' ? raw : parseFloat(raw as string)
+}
+
+export async function fetchVPDHeatmap(
+  device:     string,
+  year:       number,
+  month:      number,
+  atSensorId: string,
+  ahSensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_vpd_heatmap', {
+    p_device:    device,
+    p_at_sensor: atSensorId,
+    p_ah_sensor: ahSensorId,
+    p_start_utc: startUTC.toISOString(),
+    p_end_utc:   endUTC.toISOString(),
+    p_vpd_min:   VPD_OPTIMAL_MIN,
+    p_vpd_max:   VPD_OPTIMAL_MAX,
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayVPDDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  atSensorId: string,
+  ahSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device) return []
+
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+
+  const [{ data: atData }, { data: ahData }] = await Promise.all([
+    supabase
+      .from('sensor_metrics')
+      .select('value, updated_at')
+      .eq('device', device)
+      .eq('sensor_id', atSensorId)
+      .gte('updated_at', startUTC.toISOString())
+      .lte('updated_at', endUTC.toISOString())
+      .order('updated_at', { ascending: true }),
+    supabase
+      .from('sensor_metrics')
+      .select('value, updated_at')
+      .eq('device', device)
+      .eq('sensor_id', ahSensorId)
+      .gte('updated_at', startUTC.toISOString())
+      .lte('updated_at', endUTC.toISOString())
+      .order('updated_at', { ascending: true }),
+  ])
+
+  if (!atData?.length || !ahData?.length) return []
+
+  const BUCKET_MS = 5 * 60 * 1000
+
+  const tempByBucket = new Map<number, number>()
+  for (const row of atData) {
+    const bkt = Math.floor(new Date(row.updated_at).getTime() / BUCKET_MS)
+    const val = parseMetricVal(row.value)
+    if (!isNaN(val)) tempByBucket.set(bkt, val)
+  }
+
+  const result: { time: number; value: number }[] = []
+  for (const row of ahData) {
+    const bkt   = Math.floor(new Date(row.updated_at).getTime() / BUCKET_MS)
+    const rh    = parseMetricVal(row.value)
+    const tempC = tempByBucket.get(bkt)
+    if (isNaN(rh) || tempC === undefined) continue
+    result.push({ time: bkt * BUCKET_MS, value: computeVPD(tempC, rh) })
+  }
+
+  return result.sort((a, b) => a.time - b.time)
+}
+
+// ─── Water Temperature heatmap + day detail ──────────────────────────────────
+
+const WATER_TEMP_OPT_MIN = 24  // °C — optimal hydroponic range
+const WATER_TEMP_OPT_MAX = 29  // °C
+
+export async function fetchWaterTempHeatmap(
+  device:     string,
+  year:       number,
+  month:      number,
+  wtSensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: [wtSensorId],
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        WATER_TEMP_OPT_MIN,
+    p_max:        WATER_TEMP_OPT_MAX,
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayWaterTempDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  wtSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !wtSensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', wtSensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
+// ─── Lux (light-hours) heatmap + day detail ──────────────────────────────────
+
+const LUX_THRESHOLD = 5000   // lux — readings ≥ this count as "adequate light"
+
+export async function fetchLuxHeatmap(
+  device:     string,
+  year:       number,
+  month:      number,
+  alSensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: [alSensorId],
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        LUX_THRESHOLD,
+    p_max:        1000000,   // no meaningful upper bound; well above sensor max (65535)
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayLuxDetail(
+  device:     string,
+  date:       string,   // 'YYYY-MM-DD' KL local
+  alSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !alSensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', alSensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
+export async function fetchWaterLevelHistory(
+  deviceName: string,
+  hours: number = 6,
+  sensorId?: string
+): Promise<{ success: boolean; data?: History24hData[]; sensorId?: string; error?: string }> {
   try {
     const cutoff = new Date()
     cutoff.setHours(cutoff.getHours() - hours)
 
-    const { data, error } = await supabase
-      .from('history_24h')
-      .select('device, sensor_id, value, linechart, updated_at')
+    let query = supabase
+      .from('sensor_metrics')
+      .select('device, sensor_id, value, updated_at')
       .eq('device', deviceName)
-      .like('sensor_id', 'wl_%')
       .gte('updated_at', cutoff.toISOString())
       .order('updated_at', { ascending: true })
 
-    if (error) {
-      return { success: false, error: error.message }
+    if (sensorId) {
+      query = query.eq('sensor_id', sensorId)
+    } else {
+      query = query.like('sensor_id', 'wl_%')
     }
 
-    if (!data || data.length === 0) {
-      return { success: true, data: [], sensorId: undefined }
+    const { data, error } = await query
+
+    if (error) return { success: false, error: error.message }
+    if (!data || data.length === 0) return { success: true, data: [], sensorId: undefined }
+
+    // If no sensorId provided, pick the one with the most recent reading (old behaviour)
+    let activeSensorId = sensorId ?? ''
+    if (!sensorId) {
+      const latestBySensor = new Map<string, string>()
+      data.forEach(item => {
+        const existing = latestBySensor.get(item.sensor_id)
+        if (!existing || item.updated_at > existing) latestBySensor.set(item.sensor_id, item.updated_at)
+      })
+      let latestTime = ''
+      latestBySensor.forEach((time, id) => { if (time > latestTime) { latestTime = time; activeSensorId = id } })
     }
-
-    // Pick the sensor_id with the most recent reading in the window
-    const latestBySensor = new Map<string, string>()
-    data.forEach(item => {
-      const existing = latestBySensor.get(item.sensor_id)
-      if (!existing || item.updated_at > existing) {
-        latestBySensor.set(item.sensor_id, item.updated_at)
-      }
-    })
-
-    let activeSensorId = ''
-    let latestTime = ''
-    latestBySensor.forEach((time, id) => {
-      if (time > latestTime) { latestTime = time; activeSensorId = id }
-    })
 
     const transformedData: History24hData[] = data
       .filter(item => item.sensor_id === activeSensorId)
@@ -1003,13 +1439,50 @@ export async function fetchWaterLevelHistory(deviceName: string, hours: number =
         device: item.device,
         sensor_id: item.sensor_id,
         value: item.value,
-        linechart: item.linechart,
+        linechart: null,
         local_ts: item.updated_at,
       }))
 
     return { success: true, data: transformedData, sensorId: activeSensorId }
   } catch (err: any) {
     return { success: false, error: `Exception: ${err?.message || String(err)}` }
+  }
+}
+
+export async function fetchAmbientHistory(
+  deviceName: string,
+  sensorId: 'at_20' | 'ah_20' | 'al_20',
+  hours: number = 6
+): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
+  try {
+    const cutoff = new Date()
+    cutoff.setHours(cutoff.getHours() - hours)
+
+    const { data, error } = await supabase
+      .from('sensor_metrics')
+      .select('device, sensor_id, value, updated_at')
+      .eq('device', deviceName)
+      .eq('sensor_id', sensorId)
+      .gte('updated_at', cutoff.toISOString())
+      .order('updated_at', { ascending: true })
+
+    if (error) {
+      console.error('❌ fetchAmbientHistory error:', error)
+      return { success: false, error: error.message }
+    }
+
+    const transformed: History24hData[] = (data || []).map(item => ({
+      device: item.device,
+      sensor_id: item.sensor_id,
+      value: item.value,
+      linechart: null,
+      local_ts: item.updated_at,
+    }))
+
+    return { success: true, data: transformed }
+  } catch (err: any) {
+    console.error('❌ fetchAmbientHistory exception:', err)
+    return { success: false, error: err?.message || String(err) }
   }
 }
 
@@ -1209,6 +1682,7 @@ export interface UserProfile {
   role: 'admin' | 'user' | 'technical'
   avatar_url: string | null
   phone: string | null
+  wa_notify: boolean
   email?: string
   status?: 'active' | 'inactive' | 'suspended'
   device?: string[] | null
@@ -1371,6 +1845,10 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
     payload.phone = updates.phone
   }
 
+  if (typeof updates.wa_notify !== 'undefined') {
+    payload.wa_notify = updates.wa_notify
+  }
+
   // Only include city and state if they're provided (they may not exist in the table)
   // We'll try to update them, but if they fail, we'll continue with other fields
   if (typeof updates.city !== 'undefined') {
@@ -1388,7 +1866,7 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
   }
 
   // Try updating by user_id first (most common case)
-  let { error, data } = await supabase
+  const { error, data } = await supabase
     .from('user_profiles')
     .update(payload)
     .eq('user_id', userId)
@@ -1855,6 +2333,9 @@ export async function logActivity({
   source?: 'user' | 'device' | 'system'
 }): Promise<void> {
   if (!device) return
+  // Deduplicate rapid identical log calls (e.g. button held, multi-tab race).
+  // Alarm category is exempt — it has its own 5-min DB-level dedup below.
+  if (category !== 'alarm' && !throttleMs(`log_${device}_${category}_${action}`, 1000)) return
   try {
     const { data: { user } } = await supabase.auth.getUser()
     let ownerName: string | null = null
@@ -1866,6 +2347,21 @@ export async function logActivity({
         .maybeSingle()
       ownerName = (profile as any)?.name ?? (profile as any)?.full_name ?? user.email?.split('@')[0] ?? null
     }
+    // For alarm events, skip insert if an identical entry already exists within 5 minutes.
+    // This is the server-side backstop against multi-tab race conditions in claimAlarmLog.
+    if (category === 'alarm') {
+      const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString()
+      const { data: existing } = await supabase
+        .from('activity_log')
+        .select('id')
+        .eq('device', device)
+        .eq('action', action)
+        .gte('created_at', fiveMinutesAgo)
+        .limit(1)
+        .maybeSingle()
+      if (existing) return
+    }
+
     await supabase.from('activity_log').insert({
       device,
       category,
@@ -1935,4 +2431,409 @@ export async function fetchActivityOwners(device: string): Promise<string[]> {
     .not('owner_name', 'is', null)
   if (error) return []
   return [...new Set((data ?? []).map((r: any) => r.owner_name).filter(Boolean) as string[])]
+}
+
+// ─── WARRANTY ────────────────────────────────────────────────────────────────
+
+export interface DeviceWarranty {
+  id: string
+  device: string
+  start_date: string
+  end_date: string
+  created_at: string
+  updated_at: string
+}
+
+export async function getDeviceWarranty(device: string): Promise<DeviceWarranty | null> {
+  const { data, error } = await supabase
+    .from('device_warranty')
+    .select('*')
+    .eq('device', device)
+    .maybeSingle()
+  if (error) { console.error('❌ getDeviceWarranty:', error); return null }
+  return data as DeviceWarranty | null
+}
+
+export async function saveDeviceWarranty(
+  device: string,
+  start_date: string,
+  end_date: string
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('device_warranty')
+    .upsert({ device, start_date, end_date, updated_at: new Date().toISOString() }, { onConflict: 'device' })
+  if (error) { console.error('❌ saveDeviceWarranty:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function extendDeviceWarranty(
+  device: string,
+  months: number
+): Promise<{ success: boolean; error?: string }> {
+  const warranty = await getDeviceWarranty(device)
+  if (!warranty) return { success: false, error: 'No warranty found' }
+  const newEnd = new Date(warranty.end_date)
+  newEnd.setMonth(newEnd.getMonth() + months)
+  return saveDeviceWarranty(device, warranty.start_date, newEnd.toISOString().split('T')[0])
+}
+
+// ─── CALIBRATION ─────────────────────────────────────────────────────────────
+
+export interface CalibrationSchedule {
+  id: string
+  device: string
+  sensor_id: string
+  sensor_label: string
+  maintenance_type: 'clean' | 'calibrate' | null
+  interval_weeks: number
+  next_due_date: string
+  last_done_date: string | null
+  last_done_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CalibrationHistory {
+  id: string
+  device: string
+  sensor_id: string
+  sensor_label: string
+  due_date: string
+  done_date: string
+  done_by: string
+  done_by_user_id: string | null
+  status: 'on_time' | 'late'
+  created_at: string
+}
+
+export async function getCalibrationSchedules(device: string): Promise<CalibrationSchedule[]> {
+  const { data, error } = await supabase
+    .from('calibration_schedule')
+    .select('*')
+    .eq('device', device)
+    .order('sensor_label')
+  if (error) { console.error('❌ getCalibrationSchedules:', error); return [] }
+  return (data ?? []) as CalibrationSchedule[]
+}
+
+export async function upsertCalibrationSchedule(
+  schedule: Omit<CalibrationSchedule, 'id' | 'created_at' | 'updated_at' | 'last_done_date' | 'last_done_by'>
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('calibration_schedule')
+    .upsert({ ...schedule, updated_at: new Date().toISOString() }, { onConflict: 'device,sensor_id,maintenance_type' })
+  if (error) { console.error('❌ upsertCalibrationSchedule:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function updateCalibrationInterval(
+  id: string,
+  interval_weeks: number,
+  maintenance_type: 'clean' | 'calibrate'
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('calibration_schedule')
+    .update({ interval_weeks, maintenance_type, updated_at: new Date().toISOString() })
+    .eq('id', id)
+  if (error) { console.error('❌ updateCalibrationInterval:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function markCalibrationDone(
+  schedule: CalibrationSchedule,
+  doneByName: string,
+  doneByUserId: string
+): Promise<{ success: boolean; error?: string }> {
+  const today = new Date().toISOString().split('T')[0]
+  const dueDate = new Date(schedule.next_due_date)
+  const doneDate = new Date(today)
+  const status: 'on_time' | 'late' = doneDate <= dueDate ? 'on_time' : 'late'
+
+  const nextDue = new Date(today)
+  nextDue.setDate(nextDue.getDate() + schedule.interval_weeks * 7)
+  const next_due_date = nextDue.toISOString().split('T')[0]
+
+  const { error: schedErr } = await supabase
+    .from('calibration_schedule')
+    .update({
+      last_done_date: today,
+      last_done_by: doneByName,
+      next_due_date,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', schedule.id)
+  if (schedErr) { console.error('❌ markCalibrationDone schedule:', schedErr); return { success: false, error: schedErr.message } }
+
+  const { error: histErr } = await supabase
+    .from('calibration_history')
+    .insert({
+      device: schedule.device,
+      sensor_id: schedule.sensor_id,
+      sensor_label: schedule.sensor_label,
+      due_date: schedule.next_due_date,
+      done_date: today,
+      done_by: doneByName,
+      done_by_user_id: doneByUserId,
+      status,
+    })
+  if (histErr) { console.error('❌ markCalibrationDone history:', histErr); return { success: false, error: histErr.message } }
+
+  return { success: true }
+}
+
+export async function getCalibrationHistory(device: string, limit = 20): Promise<CalibrationHistory[]> {
+  const { data, error } = await supabase
+    .from('calibration_history')
+    .select('*')
+    .eq('device', device)
+    .order('done_date', { ascending: false })
+    .limit(limit)
+  if (error) { console.error('❌ getCalibrationHistory:', error); return [] }
+  return (data ?? []) as CalibrationHistory[]
+}
+
+export async function deleteCalibrationSchedule(id: string): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase.from('calibration_schedule').delete().eq('id', id)
+  if (error) { console.error('❌ deleteCalibrationSchedule:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+// ── Rain ──────────────────────────────────────────────────────────────────────
+
+export async function fetchRainDailyTotals(
+  deviceName: string,
+): Promise<{ success: boolean; data?: { date: string; total_mm: number }[]; error?: string }> {
+  // Daily MAX is computed server-side (get_rain_daily_totals RPC). This avoids the
+  // PostgREST 1000-row cap that previously dropped recent days: the rain sensor
+  // uploads ~287 rows/day, so a 7-day raw fetch (~2000 rows) was truncated to the
+  // oldest 1000 and the latest days silently fell off the chart.
+  // Window is 8 days to safely cover the 7 MYT calendar days the caller renders.
+  const { data, error } = await supabase.rpc('get_rain_daily_totals', {
+    p_device: deviceName,
+    p_days: 8,
+  })
+
+  if (error) return { success: false, error: error.message }
+
+  // Map RPC rows (date_myt → total_mm) for lookup
+  const dayMap = new Map<string, number>()
+  ;(data ?? []).forEach((row: { date_myt: string; total_mm: number | string }) => {
+    const val = typeof row.total_mm === 'number' ? row.total_mm : parseFloat(row.total_mm as string)
+    if (!isNaN(val)) dayMap.set(row.date_myt, val)
+  })
+
+  // Build 7-day array (oldest → today) in UTC+8
+  const result: { date: string; total_mm: number }[] = []
+  for (let i = 6; i >= 0; i--) {
+    const localMs = Date.now() + 8 * 3600 * 1000 - i * 86400 * 1000
+    const d = new Date(localMs)
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+    result.push({ date: dateStr, total_mm: dayMap.get(dateStr) ?? 0 })
+  }
+
+  return { success: true, data: result }
+}
+
+// ── Sensor presence ─────────────────────────────────────────────────────────
+// Reads device_management.sensor (the provisioned-at-boot JSON, source of truth)
+// and reports which optional sensors a device physically has. Used to decide
+// whether to render the Ambient / Rain cards on the dashboard.
+
+export interface SensorEntry {
+  id: string    // e.g. 'ec_03', 'wl_13'
+  name: string  // from sensor_config.sensor_name; empty string when not set
+}
+
+export interface SensorPresence {
+  ec:      SensorEntry[]
+  wl:      SensorEntry[]
+  ambient: SensorEntry[]
+  rain:    SensorEntry[]
+}
+
+export async function getDeviceSensorPresence(deviceName: string): Promise<SensorPresence> {
+  const absent: SensorPresence = { ec: [], wl: [], ambient: [], rain: [] }
+
+  // 1. Get device sensor JSON + MAC for sensor_management lookup
+  const { data: devData, error: devError } = await supabase
+    .from('device_management')
+    .select('sensor, mac')
+    .eq('device', deviceName)
+    .maybeSingle()
+
+  if (devError || !devData?.sensor) return absent
+
+  // 2. Parse sensor JSON from device_management.sensor
+  let sensorObj: unknown = devData.sensor
+  if (typeof sensorObj === 'string') {
+    try { sensorObj = JSON.parse(sensorObj) } catch { return absent }
+  }
+  if (!sensorObj || typeof sensorObj !== 'object') return absent
+
+  const entries = Array.isArray(sensorObj) ? sensorObj : Object.values(sensorObj)
+
+  // 3. Build detected sensor list with sensor_ids
+  const detected: Array<{ sensor_id: string; type: string }> = []
+  for (const entry of entries) {
+    const e = entry as { type?: unknown; ID?: unknown; id?: unknown }
+    const rawType = String(e.type ?? '').toLowerCase()
+    const rawId   = String(e.ID ?? (typeof e.id === 'string' || typeof e.id === 'number' ? e.id : '') ?? '')
+    if (!rawId || !rawType) continue
+
+    const padded = rawId.padStart(2, '0')
+    if (rawType.includes('ec'))                                    detected.push({ sensor_id: `ec_${padded}`,   type: 'ec'      })
+    else if (rawType.includes('wl') || rawType.includes('water')) detected.push({ sensor_id: `wl_${padded}`,   type: 'wl'      })
+    else if (rawType.includes('amb'))                             detected.push({ sensor_id: `amb_${padded}`,  type: 'ambient' })
+    else if (rawType.includes('rain'))                            detected.push({ sensor_id: `rain_${padded}`, type: 'rain'    })
+  }
+
+  if (detected.length === 0) return absent
+
+  // 4. Fetch sensor names from sensor_config (keyed by device name + sensor_id)
+  const nameMap: Record<string, string> = {}
+  const { data: scData } = await supabase
+    .from('sensor_config')
+    .select('sensor_id, sensor_name')
+    .eq('device', deviceName)
+    .eq('is_active', true)
+
+  if (scData) {
+    for (const sc of scData) {
+      if (sc.sensor_name) nameMap[sc.sensor_id] = sc.sensor_name
+    }
+  }
+
+  // 5. Assemble presence object
+  const presence: SensorPresence = { ec: [], wl: [], ambient: [], rain: [] }
+  for (const d of detected) {
+    const entry: SensorEntry = { id: d.sensor_id, name: nameMap[d.sensor_id] || '' }
+    const key = d.type as keyof SensorPresence
+    if (key in presence) presence[key].push(entry)
+  }
+  return presence
+}
+
+// ─── Dashboard layout per-device ───────────────────────────────────────────
+
+export interface LayoutEntry {
+  id: string       // instanceId: 'ec_03', 'wl_13', 'relay_control', 'alarms', etc.
+  visible: boolean
+}
+
+export async function getDashboardLayout(deviceName: string): Promise<LayoutEntry[] | null> {
+  const { data, error } = await supabase
+    .from('device_management')
+    .select('dashboard_layout')
+    .eq('device', deviceName)
+    .maybeSingle()
+
+  if (error || !data) return null
+  if (!Array.isArray(data.dashboard_layout)) return null
+  return data.dashboard_layout as LayoutEntry[]
+}
+
+export async function saveDashboardLayout(
+  deviceName: string,
+  layout: LayoutEntry[]
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('device_management')
+    .update({ dashboard_layout: layout, updated_at: new Date().toISOString() })
+    .eq('device', deviceName)
+
+  if (error) return { success: false, error: error.message }
+  return { success: true }
+}
+
+// ── Dry Spell Analysis ───────────────────────────────────────────────────────
+// Returns the current consecutive dry-day streak (days with < 1mm rainfall)
+// ending today, plus the date and amount of the last rain event.
+//
+// Two-pass: primary window is 30 days. If all 30 are dry, a second lightweight
+// query finds the last-ever non-zero reading so the streak is never capped.
+
+export interface DrySpellResult {
+  dryDays: number;         // 0 = rained today
+  lastRainDate: string | null;   // "YYYY-MM-DD" UTC+8
+  lastRainMm: number | null;
+}
+
+export async function fetchDrySpell(
+  deviceName: string,
+): Promise<{ success: boolean } & DrySpellResult & { error?: string }> {
+  const WINDOW = 30;
+  const utc8NowMs = Date.now() + 8 * 3600 * 1000;
+
+  // Daily MAX via RPC (see fetchRainDailyTotals) — avoids the PostgREST 1000-row
+  // cap that previously truncated a 30-day raw fetch to the oldest ~3 days, making
+  // every recent day read as dry. Window is WINDOW+1 days to cover the calendar
+  // span the loop below iterates over.
+  const cutoff = new Date(utc8NowMs - (WINDOW - 1) * 86400 * 1000);
+  cutoff.setUTCHours(0, 0, 0, 0);
+
+  const { data, error } = await supabase.rpc('get_rain_daily_totals', {
+    p_device: deviceName,
+    p_days: WINDOW + 1,
+  });
+
+  if (error) return { success: false, dryDays: 0, lastRainDate: null, lastRainMm: null, error: error.message };
+
+  // Map RPC rows (date_myt → MAX value)
+  const dayMap = new Map<string, number>();
+  (data ?? []).forEach((row: { date_myt: string; total_mm: number | string }) => {
+    const val = typeof row.total_mm === 'number' ? row.total_mm : parseFloat(row.total_mm as string);
+    if (!isNaN(val)) dayMap.set(row.date_myt, val);
+  });
+
+  // Today string in UTC+8
+  const todayD = new Date(utc8NowMs);
+  const todayStr = `${todayD.getUTCFullYear()}-${String(todayD.getUTCMonth() + 1).padStart(2, '0')}-${String(todayD.getUTCDate()).padStart(2, '0')}`;
+
+  let dryDays = 0;
+  let lastRainDate: string | null = null;
+  let lastRainMm: number | null = null;
+  let allDry = true;
+
+  for (let i = 0; i < WINDOW; i++) {
+    const d = new Date(utc8NowMs - i * 86400 * 1000);
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    const mm = dayMap.get(dateStr) ?? 0;
+
+    if (mm >= 1) {
+      lastRainDate = dateStr;
+      lastRainMm = mm;
+      allDry = false;
+      break;
+    }
+    dryDays++;
+  }
+
+  // All 30 days dry — find the last-ever rain reading before the window
+  if (allDry) {
+    const { data: prevData } = await supabase
+      .from('sensor_metrics')
+      .select('value, updated_at')
+      .eq('device', deviceName)
+      .eq('sensor_id', 'rain_30')
+      .lt('updated_at', cutoff.toISOString())
+      .gt('value', 0)
+      .order('updated_at', { ascending: false })
+      .limit(1);
+
+    if (prevData && prevData.length > 0) {
+      const localMs = new Date(prevData[0].updated_at).getTime() + 8 * 3600 * 1000;
+      const d = new Date(localMs);
+      lastRainDate = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      const val = typeof prevData[0].value === 'number' ? prevData[0].value : parseFloat(prevData[0].value as string);
+      lastRainMm = isNaN(val) ? null : val;
+
+      // Exact streak: days from last rain date to today
+      const lastRainDayMs = new Date(lastRainDate + 'T00:00:00Z').getTime();
+      const todayDayMs = new Date(todayStr + 'T00:00:00Z').getTime();
+      dryDays = Math.round((todayDayMs - lastRainDayMs) / 86400000);
+    }
+    // If still no prior rain found: dryDays stays at WINDOW, lastRainDate stays null
+  }
+
+  return { success: true, dryDays, lastRainDate, lastRainMm };
 }

@@ -5,23 +5,35 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { CitySearchInput } from '@/components/CitySearchInput';
 import { useToast } from '@/hooks/use-toast';
 import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation, getUserSiteName, saveUserSiteName } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
 import { Skeleton } from '@/components/ui/skeleton';
-import { 
-  Edit2, 
-  Loader2, 
-  Camera, 
-  User, 
-  Mail, 
-  Shield, 
-  MapPin, 
-  Building, 
-  Key, 
+import {
+  Edit2,
+  Loader2,
+  Camera,
+  User,
+  Mail,
+  Shield,
+  MapPin,
+  Building,
+  Key,
   LogOut,
   CheckCircle2,
   Map
 } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
 const Profile: React.FC = () => {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -33,9 +45,11 @@ const Profile: React.FC = () => {
   const [editedCity, setEditedCity] = useState('');
   const [editedState, setEditedState] = useState('');
   const [editedCountry, setEditedCountry] = useState('');
-  const [countryLookingUp, setCountryLookingUp] = useState(false);
+
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [isSendingReset, setIsSendingReset] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -44,30 +58,6 @@ const Profile: React.FC = () => {
     checkEmailVerification();
   }, []);
 
-  useEffect(() => {
-    if (!isEditing) return;
-    const query = [editedCity.trim(), editedState.trim()].filter(Boolean).join(', ');
-    if (!query) return;
-
-    const timer = setTimeout(async () => {
-      setCountryLookingUp(true);
-      try {
-        const params = new URLSearchParams({ q: query, format: 'json', limit: '1', addressdetails: '1' });
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
-          headers: { 'Accept-Language': 'en' },
-        });
-        const data = await res.json();
-        const country = data?.[0]?.address?.country;
-        if (country) setEditedCountry(country);
-      } catch {
-        // silently ignore network errors
-      } finally {
-        setCountryLookingUp(false);
-      }
-    }, 800);
-
-    return () => clearTimeout(timer);
-  }, [editedCity, editedState, isEditing]);
 
   const checkEmailVerification = async () => {
     try {
@@ -159,11 +149,13 @@ const Profile: React.FC = () => {
       full_name: sanitizedName
     });
 
-    // Update location in device_management table
+    // Update location for the currently selected device only
+    const selectedDevice = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME) || undefined;
     const locationSuccess = await saveUserLocation(
       editedCity.trim(),
       editedState.trim(),
-      editedCountry.trim()
+      editedCountry.trim(),
+      selectedDevice
     );
 
     // Update localStorage cache for dashboard header
@@ -176,8 +168,8 @@ const Profile: React.FC = () => {
       }
     }
 
-    // Update site name in device_management table
-    const siteNameSuccess = await saveUserSiteName(editedSiteName.trim());
+    // Update site name for the currently selected device only
+    const siteNameSuccess = await saveUserSiteName(editedSiteName.trim(), selectedDevice);
     
     // Update localStorage cache for dashboard header
     if (siteNameSuccess.success) {
@@ -232,6 +224,25 @@ const Profile: React.FC = () => {
     
     setEditedName(profile?.full_name || '');
     setIsEditing(false);
+  };
+
+  const handleResetPassword = async () => {
+    if (!profile?.email) {
+      toast({ title: 'No Email', description: 'Unable to send reset email. No email address found.', variant: 'destructive' });
+      return;
+    }
+    setIsSendingReset(true);
+    // Use root URL so the PASSWORD_RECOVERY handler in App.tsx can redirect to /reset-password.
+    const basePath = import.meta.env.PROD ? '/sf500' : '';
+    const redirectTo = `${window.location.origin}${basePath ? basePath + '/' : '/'}`;
+    const { error } = await supabase.auth.resetPasswordForEmail(profile.email, { redirectTo });
+    setIsSendingReset(false);
+    if (error) {
+      logError('Profile.resetPassword', error);
+      toast({ title: 'Error', description: userFacingError(error), variant: 'destructive' });
+    } else {
+      toast({ title: 'Reset Email Sent', description: 'Please check your email for the password reset link.' });
+    }
   };
 
   const formatDate = (dateString?: string) => {
@@ -392,7 +403,7 @@ const Profile: React.FC = () => {
               <p className="text-lg text-slate-800">{error || 'Profile information is unavailable.'}</p>
               <Button
                 variant="outline"
-                className="rounded-xl border-slate-400 text-slate-800 hover:bg-slate-100"
+                className="border-slate-300"
                 onClick={loadProfile}
               >
                 Retry
@@ -436,14 +447,9 @@ const Profile: React.FC = () => {
                 {/* Camera Button Overlay - bottom right */}
                 <button
                   type="button"
-                  className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-slate-300 hover:bg-slate-400 border-2 border-white flex items-center justify-center transition-colors shadow-sm"
-                  aria-label="Change profile picture"
-                  onClick={() => {
-                    toast({
-                      title: 'Coming Soon',
-                      description: 'Profile picture upload will be available soon.',
-                    });
-                  }}
+                  disabled
+                  className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-slate-300 border-2 border-white flex items-center justify-center shadow-sm opacity-50 cursor-not-allowed"
+                  aria-label="Profile picture upload coming soon"
                 >
                   <Camera className="h-4 w-4 text-slate-700" />
                 </button>
@@ -532,11 +538,16 @@ const Profile: React.FC = () => {
                   </label>
                 </div>
                 {isEditing ? (
-                  <Input
+                  <CitySearchInput
                     value={editedCity}
-                    onChange={(e) => setEditedCity(e.target.value)}
-                    placeholder="Enter city"
-                    className="h-10 text-base border-slate-300"
+                    onChange={setEditedCity}
+                    onSelect={(city, state, country) => {
+                      setEditedCity(city);
+                      setEditedState(state);
+                      setEditedCountry(country);
+                    }}
+                    placeholder="Search city..."
+                    className="w-full"
                   />
                 ) : (
                   <p className="text-base text-slate-900">{editedCity || 'Not set'}</p>
@@ -570,7 +581,6 @@ const Profile: React.FC = () => {
                   <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
                     Country
                   </label>
-                  {countryLookingUp && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
                 </div>
                 {isEditing ? (
                   <Input
@@ -590,7 +600,7 @@ const Profile: React.FC = () => {
               {isEditing ? (
                 <div className="flex gap-3">
                   <Button
-                    className="flex-1 h-11 bg-primary text-white hover:bg-primary/90"
+                    className="flex-1 h-11 bg-emerald-600 hover:bg-emerald-700 text-white"
                     onClick={handleSave}
                     disabled={isSaving}
                   >
@@ -606,7 +616,7 @@ const Profile: React.FC = () => {
                   <Button
                     type="button"
                     variant="outline"
-                    className="flex-1 h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
+                    className="flex-1 h-11 border-slate-300"
                     onClick={handleCancel}
                     disabled={isSaving}
                   >
@@ -617,46 +627,18 @@ const Profile: React.FC = () => {
                 <>
                   <Button
                     variant="outline"
-                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
+                    className="w-full h-11 border-slate-300"
                     onClick={() => setIsEditing(true)}
                   >
                     Edit Profile
                   </Button>
                   <Button
                     variant="outline"
-                    className="w-full h-11 border-slate-300 text-slate-700 hover:bg-slate-50"
-                    onClick={async () => {
-                      if (profile.email) {
-                        // Build redirect URL with base path for production
-                        const basePath = import.meta.env.PROD ? '/sf500' : '';
-                        const redirectTo = `${window.location.origin}${basePath}/reset-password`;
-                        
-                        const { error } = await supabase.auth.resetPasswordForEmail(profile.email, {
-                          redirectTo,
-                        });
-                        
-                        if (error) {
-                          toast({
-                            title: "Error",
-                            description: error.message,
-                            variant: "destructive"
-                          });
-                        } else {
-                          toast({
-                            title: "Reset Email Sent",
-                            description: "Please check your email for the password reset link.",
-                          });
-                        }
-                      } else {
-                        toast({
-                          title: "No Email",
-                          description: "Unable to send reset email. No email address found.",
-                          variant: "destructive"
-                        });
-                      }
-                    }}
+                    className="w-full h-11 border-slate-300"
+                    disabled={isSendingReset}
+                    onClick={() => setShowResetConfirm(true)}
                   >
-                    Reset Password
+                    {isSendingReset ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Sending...</> : 'Reset Password'}
                   </Button>
                   <Button
                     className="w-full h-11 bg-red-600 text-white hover:bg-red-700"
@@ -685,6 +667,23 @@ const Profile: React.FC = () => {
           </CardContent>
         </Card>
       </div>
+
+      <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset your password?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A password reset link will be sent to{' '}
+              <span className="font-semibold text-slate-900">{profile.email}</span>.
+              You will need to click the link in the email to set a new password.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleResetPassword}>Send reset email</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

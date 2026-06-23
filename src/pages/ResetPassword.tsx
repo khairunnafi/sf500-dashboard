@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
 import { ArrowLeft } from 'lucide-react';
 
 const ResetPassword: React.FC = () => {
@@ -12,84 +13,57 @@ const ResetPassword: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isValidating, setIsValidating] = useState(true);
+  const [linkExpired, setLinkExpired] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
-  const [searchParams] = useSearchParams();
-  const hasProcessedHash = useRef(false);
+  const resolvedRef = useRef(false);
 
-  // Check if we have a valid reset token
+  const markValid = useCallback(() => {
+    if (resolvedRef.current) return;
+    resolvedRef.current = true;
+    setIsValidating(false);
+    setLinkExpired(false);
+  }, []);
+
+  const markExpired = useCallback(() => {
+    if (resolvedRef.current) return;
+    resolvedRef.current = true;
+    setIsValidating(false);
+    setLinkExpired(true);
+  }, []);
+
   useEffect(() => {
-    const checkSession = async () => {
-      // Check if there's a hash fragment in the URL (from email link)
-      const hasHash = window.location.hash && window.location.hash.includes('access_token');
-      
-      if (hasHash && !hasProcessedHash.current) {
-        hasProcessedHash.current = true;
-        // Supabase should automatically process the hash, but give it time
-        // Wait for Supabase to process the hash fragment
-        await new Promise(resolve => setTimeout(resolve, 2000));
-      }
-      
-      // Check for session after processing hash
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      if (session) {
-        // We have a session from the reset link - allow user to reset password
-        // IMPORTANT: Don't navigate away - user needs to complete password reset
-        setIsValidating(false);
-      } else {
-        // No session found
-        if (!hasHash) {
-          // No hash in URL means this is not a valid reset link
-          // But don't redirect immediately - user might be testing the page
-          // Only show error if they try to submit without a valid session
-          setIsValidating(false);
-        } else {
-          // Hash exists but no session after waiting - link might be expired
-          // Give it one more try
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          const { data: { session: finalSession } } = await supabase.auth.getSession();
-          if (finalSession) {
-            setIsValidating(false);
-          } else {
-            toast({
-              title: "Invalid Link",
-              description: "This password reset link is invalid or has expired.",
-              variant: "destructive"
-            });
-            setIsValidating(false); // Still show the form, but it won't work
-          }
-        }
-      }
-    };
-    checkSession();
-  }, [navigate, toast]);
-  
-  // Prevent App.tsx from redirecting us away during password reset
-  useEffect(() => {
-    // Listen for auth state changes but don't let them redirect us
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      // When session is created from hash, we're already on the right page
-      // Don't do anything - let the user complete the password reset
+    // PASSWORD_RECOVERY fires for PKCE flow; SIGNED_IN covers the non-PKCE hash flow
+    // where Supabase has already exchanged the token before this component mounts.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY' || event === 'SIGNED_IN') {
-        // This is expected - user clicked reset link
-        // Stay on this page
+        markValid();
       }
     });
-    
-    return () => subscription.unsubscribe();
-  }, []);
+
+    // Non-PKCE: hash was already processed by App.tsx before redirect, session may exist.
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) markValid();
+    });
+
+    // If no valid signal arrives within 5s the link is expired or invalid.
+    const expiry = setTimeout(markExpired, 5000);
+
+    return () => {
+      subscription.unsubscribe();
+      clearTimeout(expiry);
+    };
+  }, [markValid, markExpired]);
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Check if we have a valid session before allowing password reset
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) {
       toast({
-        title: "Invalid Session",
+        title: "Link Expired",
         description: "This password reset link is invalid or has expired. Please request a new one.",
-        variant: "destructive"
+        variant: "destructive",
       });
       navigate('/forgot-password');
       return;
@@ -98,8 +72,8 @@ const ResetPassword: React.FC = () => {
     if (password !== confirmPassword) {
       toast({
         title: "Password Mismatch",
-        description: "Passwords do not match",
-        variant: "destructive"
+        description: "Passwords do not match.",
+        variant: "destructive",
       });
       return;
     }
@@ -107,8 +81,8 @@ const ResetPassword: React.FC = () => {
     if (password.length < 8) {
       toast({
         title: "Weak Password",
-        description: "Password must be at least 8 characters",
-        variant: "destructive"
+        description: "Password must be at least 8 characters.",
+        variant: "destructive",
       });
       return;
     }
@@ -116,32 +90,28 @@ const ResetPassword: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const { error } = await supabase.auth.updateUser({
-        password: password
-      });
+      const { error } = await supabase.auth.updateUser({ password });
 
       if (error) {
+        logError('ResetPassword', error);
         toast({
           title: "Error",
-          description: error.message,
-          variant: "destructive"
+          description: userFacingError(error),
+          variant: "destructive",
         });
       } else {
         toast({
-          title: "Password Updated!",
+          title: "Password Updated",
           description: "Your password has been successfully updated.",
         });
-        // Sign out and redirect to login
         await supabase.auth.signOut();
-        setTimeout(() => {
-          navigate('/login');
-        }, 1500);
+        setTimeout(() => navigate('/login'), 1500);
       }
-    } catch (error) {
+    } catch {
       toast({
         title: "Error",
-        description: "An unexpected error occurred",
-        variant: "destructive"
+        description: "Something went wrong. Please try again.",
+        variant: "destructive",
       });
     } finally {
       setIsLoading(false);
@@ -151,8 +121,40 @@ const ResetPassword: React.FC = () => {
   if (isValidating) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 p-4">
-        <div className="text-center">
-          <p className="text-slate-600">Validating reset link...</p>
+        <div className="text-center space-y-2">
+          <div className="w-6 h-6 border-2 border-slate-400 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-slate-600 text-sm">Validating reset link…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (linkExpired) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 p-4">
+        <div className="w-full max-w-md">
+          <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
+            <div className="bg-slate-900 text-white px-8 py-6 flex items-center">
+              <button
+                onClick={() => navigate('/login')}
+                className="text-white hover:text-slate-300 transition-colors mr-4"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <h2 className="text-2xl font-bold">Link Expired</h2>
+            </div>
+            <div className="px-8 py-8 space-y-4">
+              <p className="text-slate-600">
+                This password reset link is invalid or has expired. Reset links are valid for 1 hour.
+              </p>
+              <Button
+                onClick={() => navigate('/forgot-password')}
+                className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 rounded-lg font-semibold transition-all"
+              >
+                Request a New Link
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -161,10 +163,8 @@ const ResetPassword: React.FC = () => {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 p-4">
       <div className="w-full max-w-md">
-        {/* Card Container */}
         <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
-          {/* Header Section */}
-          <div className="bg-slate-900 text-white px-8 py-6 relative flex items-center">
+          <div className="bg-slate-900 text-white px-8 py-6 flex items-center">
             <button
               onClick={() => navigate('/login')}
               className="text-white hover:text-slate-300 transition-colors mr-4"
@@ -174,14 +174,10 @@ const ResetPassword: React.FC = () => {
             <h2 className="text-2xl font-bold">Reset Password</h2>
           </div>
 
-          {/* Reset Password Form */}
           <div className="px-8 py-8">
-            <p className="text-slate-600 mb-6">
-              Enter your new password below.
-            </p>
+            <p className="text-slate-600 mb-6">Enter your new password below.</p>
 
             <form onSubmit={handleResetPassword} className="space-y-5">
-              {/* New Password */}
               <div>
                 <Label htmlFor="password" className="text-slate-600 text-sm font-medium mb-2 block">
                   New Password
@@ -197,7 +193,6 @@ const ResetPassword: React.FC = () => {
                 />
               </div>
 
-              {/* Confirm Password */}
               <div>
                 <Label htmlFor="confirmPassword" className="text-slate-600 text-sm font-medium mb-2 block">
                   Confirm Password
@@ -213,13 +208,12 @@ const ResetPassword: React.FC = () => {
                 />
               </div>
 
-              {/* Submit Button */}
               <Button
                 type="submit"
                 disabled={isLoading}
                 className="w-full bg-slate-900 hover:bg-slate-800 text-white py-3 rounded-lg font-semibold transition-all mt-6"
               >
-                {isLoading ? 'Updating Password...' : 'Update Password'}
+                {isLoading ? 'Updating Password…' : 'Update Password'}
               </Button>
             </form>
           </div>
@@ -230,4 +224,3 @@ const ResetPassword: React.FC = () => {
 };
 
 export default ResetPassword;
-

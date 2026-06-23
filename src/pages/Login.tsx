@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase';
+import { userFacingError, logError } from '@/lib/errors';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
+import { CheckCircle2 } from 'lucide-react';
+import GoogleSignInButton from '@/components/GoogleSignInButton';
 
 const Login: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -12,6 +16,8 @@ const Login: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
+  const [searchParams] = useSearchParams();
+  const isVerified = searchParams.get(STORAGE_KEYS.VERIFIED_PARAM) === 'true';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -24,9 +30,10 @@ const Login: React.FC = () => {
       });
 
       if (error) {
+        logError('Login', error);
         toast({
           title: "Login Failed",
-          description: error.message,
+          description: userFacingError(error),
           variant: "destructive"
         });
       } else {
@@ -40,7 +47,7 @@ const Login: React.FC = () => {
     } catch (error) {
       toast({
         title: "Error",
-        description: "An unexpected error occurred",
+        description: "Something went wrong. Please try again.",
         variant: "destructive"
       });
     } finally {
@@ -77,6 +84,12 @@ const Login: React.FC = () => {
 
           {/* Login Form */}
           <div className="px-8 py-8">
+            {isVerified && (
+              <div className="mb-6 rounded-lg bg-green-50 border border-green-200 p-3 flex items-center gap-3">
+                <CheckCircle2 className="h-5 w-5 text-green-600 flex-shrink-0" />
+                <p className="text-sm text-green-800 font-medium">Email verified! Please sign in to continue.</p>
+              </div>
+            )}
             <h2 className="text-2xl font-bold text-slate-900 mb-6">Login</h2>
             
             <form onSubmit={handleLogin} className="space-y-5">
@@ -136,6 +149,18 @@ const Login: React.FC = () => {
               >
                 {isLoading ? 'Signing in...' : 'Sign in'}
               </Button>
+
+              {/* Divider */}
+              <div className="relative my-2">
+                <div className="absolute inset-0 flex items-center">
+                  <span className="w-full border-t border-slate-200" />
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="bg-white px-3 text-slate-400">or</span>
+                </div>
+              </div>
+
+              <GoogleSignInButton />
             </form>
           </div>
         </div>

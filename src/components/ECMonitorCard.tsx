@@ -17,9 +17,9 @@ import { STORAGE_KEYS } from '@/lib/storage-keys';
 type ChartRange = '6h' | '12h' | '24h';
 
 const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> = {
-  '6h':  { hours: 6,  slotMinutes: 30  },
-  '12h': { hours: 12, slotMinutes: 60  },
-  '24h': { hours: 24, slotMinutes: 120 },
+  '6h':  { hours: 6,  slotMinutes: 5  },
+  '12h': { hours: 12, slotMinutes: 15 },
+  '24h': { hours: 24, slotMinutes: 30 },
 };
 
 interface ECData {
@@ -40,20 +40,24 @@ interface ECMonitorCardProps {
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
+  sensorId?: string;
+  sensorName?: string;
 }
 
-const ECMonitorCard = ({ 
-  unit = 'mS/cm', 
-  optimalRange = { min: 1.2, max: 2.0 }, 
+const ECMonitorCard = ({
+  unit = 'mS/cm',
+  optimalRange = { min: 1.2, max: 2.0 },
   targetValue = 1.6,
-  onAlarmAcknowledge, 
+  onAlarmAcknowledge,
   onRangeUpdate,
   onTargetUpdate,
   sensorData,
   deviceName,
   loading = false,
   error = null,
-  isConnected = false
+  isConnected = false,
+  sensorId = 'ec_03',
+  sensorName,
 }: ECMonitorCardProps) => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [minValue, setMinValue] = useState(optimalRange.min.toString());
@@ -86,7 +90,7 @@ const ECMonitorCard = ({
 
     const loadHistory = async () => {
       try {
-        const result = await fetchECHistory(deviceName, 'ec_03', hours);
+        const result = await fetchECHistory(deviceName, sensorId, hours);
         if (result.success && result.data) {
           setHistoryData(result.data);
         } else {
@@ -108,7 +112,7 @@ const ECMonitorCard = ({
   const refetch = () => {
     if (deviceName) {
       const { hours } = RANGE_CONFIG[chartRange];
-      fetchECHistory(deviceName, 'ec_03', hours).then(result => {
+      fetchECHistory(deviceName, sensorId, hours).then(result => {
         if (result.success && result.data) {
           setHistoryData(result.data);
         }
@@ -177,6 +181,16 @@ const ECMonitorCard = ({
   const status = getStatus();
 
   // Threshold dialog functions
+  const hasChanges = (() => {
+    const newMin = parseFloat(minValue);
+    const newMax = parseFloat(maxValue);
+    const newTarget = parseFloat(targetValueState);
+    if (isNaN(newMin) || isNaN(newMax) || isNaN(newTarget)) return false;
+    const rangeChanged = Math.abs(newMin - optimalRange.min) > 0.0001 || Math.abs(newMax - optimalRange.max) > 0.0001;
+    const targetChanged = Math.abs(newTarget - currentTarget) > 0.0001;
+    return rangeChanged || targetChanged;
+  })();
+
   const handleSave = () => {
     const newMin = parseFloat(minValue);
     const newMax = parseFloat(maxValue);
@@ -233,10 +247,6 @@ const ECMonitorCard = ({
     }
 
     if (!rangeChanged && !targetChanged) {
-      toast({
-        title: "No changes detected",
-        description: "Update a value before saving.",
-      });
       return;
     }
     
@@ -275,7 +285,10 @@ const ECMonitorCard = ({
                <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                  <Activity className="h-6 w-6 text-primary" />
               </div>
-            <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
             <div className="flex items-center gap-2">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -302,7 +315,10 @@ const ECMonitorCard = ({
                <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                  <Activity className="h-6 w-6 text-primary" />
               </div>
-              <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
           </div>
         </CardHeader>
@@ -338,7 +354,10 @@ const ECMonitorCard = ({
                  <Activity className="h-6 w-6 text-primary" />
             </div>
              </DialogTrigger>
-             <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+             <div>
+               <span className="text-xl font-bold text-foreground tracking-tight">EC Level</span>
+               {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+             </div>
           </CardTitle>
           <Badge 
             variant={status.color === 'success' ? 'default' : 'destructive'}
@@ -460,39 +479,13 @@ const ECMonitorCard = ({
                 stroke="hsl(var(--primary))"
                 strokeWidth={3}
                 dot={false}
-                activeDot={{ r: 5, fill: 'hsl(var(--primary))', stroke: 'hsl(var(--primary))', strokeWidth: 2 }}
+                activeDot={{ r: 4, fill: 'hsl(var(--primary))', strokeWidth: 0 }}
                 connectNulls
-              />
-              {/* Subtle pulsing dot at the end */}
-              <Line 
-                key="pulse-dot"
-                type="monotone" 
-                dataKey="value" 
-                stroke="transparent"
-                strokeWidth={0}
-                dot={(props: any) => {
-                  const { cx, cy, index } = props;
-                  if (index === chartData.length - 1) {
-                    return (
-                      <circle 
-                        key={`pulse-${index}`}
-                        cx={cx} 
-                        cy={cy} 
-                        r={4} 
-                        fill="hsl(var(--primary))" 
-                        stroke="hsl(var(--primary))" 
-                        strokeWidth={1}
-                        className="animate-pulse opacity-80"
-                      />
-                    );
-                  }
-                  return null;
-                }}
               />
             </LineChart>
           </ResponsiveContainer>
         </div>
-        
+
         <div className="text-sm text-muted-foreground font-medium border-t border-gray-300 pt-4">
           <div className="flex justify-between">
             <span>Optimal range: {optimalRange.min} - {optimalRange.max} {unit}</span>
@@ -599,13 +592,14 @@ const ECMonitorCard = ({
             <Button
               variant="outline"
               onClick={() => setIsDialogOpen(false)}
-              className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
+              className="flex-1 border-slate-300"
             >
               Cancel
             </Button>
             <Button
               onClick={handleSave}
-              className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90 shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+              disabled={!hasChanges}
+              className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg hover:shadow-xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Save Changes
             </Button>

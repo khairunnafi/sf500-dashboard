@@ -8,7 +8,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Edit2, Trash2, MoreVertical, Search, Loader2 } from 'lucide-react';
+import { Plus, Edit2, Trash2, MoreVertical, Search, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
 import {
   getAllUserProfiles,
   createNewUser,
@@ -23,6 +24,8 @@ const UserManagement: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const PAGE_SIZE = 5;
+  const [userPage, setUserPage] = useState(1);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
@@ -40,9 +43,11 @@ const UserManagement: React.FC = () => {
     full_name: '',
     role: 'user' as 'admin' | 'user' | 'technical',
     phone: '',
+    wa_notify: false,
   });
 
   useEffect(() => { loadUsers(); }, []);
+  useEffect(() => { setUserPage(1); }, [searchQuery, roleFilter]);
 
   const loadUsers = async () => {
     setLoading(true);
@@ -82,6 +87,8 @@ const UserManagement: React.FC = () => {
       .update({
         name: editUser.full_name,
         role: editUser.role,
+        phone: editUser.phone || null,
+        wa_notify: editUser.wa_notify,
         updated_at: new Date().toISOString(),
       })
       .eq('user_id', selectedUser.id);
@@ -109,7 +116,7 @@ const UserManagement: React.FC = () => {
 
   const openEditDialog = (user: UserProfile) => {
     setSelectedUser(user);
-    setEditUser({ full_name: user.full_name || user.name || '', role: user.role, phone: user.phone || '' });
+    setEditUser({ full_name: user.full_name || user.name || '', role: user.role, phone: user.phone || '', wa_notify: user.wa_notify ?? false });
     setIsEditDialogOpen(true);
   };
 
@@ -126,6 +133,9 @@ const UserManagement: React.FC = () => {
     const d = new Date(dateString);
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
   };
+
+  const userTotalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const pagedUsers = filteredUsers.slice((userPage - 1) * PAGE_SIZE, userPage * PAGE_SIZE);
 
   const adminCount = users.filter((u) => u.role === 'admin').length;
   const technicalCount = users.filter((u) => u.role === 'technical').length;
@@ -171,7 +181,7 @@ const UserManagement: React.FC = () => {
             <SelectItem value="user">User</SelectItem>
           </SelectContent>
         </Select>
-        <Button onClick={() => setIsAddDialogOpen(true)} className="gap-2">
+        <Button onClick={() => setIsAddDialogOpen(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white">
           <Plus className="h-4 w-4" /> Add User
         </Button>
       </div>
@@ -203,7 +213,7 @@ const UserManagement: React.FC = () => {
                 </TableCell>
               </TableRow>
             ) : (
-              filteredUsers.map((user) => (
+              pagedUsers.map((user) => (
                 <TableRow key={user.id} className="hover:bg-muted/40 transition-colors">
                   <TableCell className="font-medium">{user.full_name || user.name || '—'}</TableCell>
                   <TableCell className="text-muted-foreground">{user.email || '—'}</TableCell>
@@ -214,7 +224,7 @@ const UserManagement: React.FC = () => {
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{formatDate(user.created_at)}</TableCell>
                   <TableCell>
-                    <DropdownMenu>
+                    <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
@@ -241,10 +251,28 @@ const UserManagement: React.FC = () => {
             )}
           </TableBody>
         </Table>
+        {!loading && filteredUsers.length > 0 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border text-sm text-muted-foreground">
+            <span>Page {userPage} of {userTotalPages} · {filteredUsers.length} records</span>
+            <div className="flex items-center gap-0.5">
+              <button type="button" onClick={() => setUserPage((p) => p - 1)} disabled={userPage === 1}
+                className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => setUserPage((p) => p + 1)} disabled={userPage >= userTotalPages}
+                className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Add User Dialog */}
-      <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+      <Dialog open={isAddDialogOpen} onOpenChange={(open) => {
+        setIsAddDialogOpen(open);
+        if (!open) setTimeout(() => document.body.style.removeProperty('pointer-events'), 0);
+      }}>
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Add User</DialogTitle>
@@ -274,15 +302,18 @@ const UserManagement: React.FC = () => {
               </Select>
             </div>
             <div className="flex gap-3 pt-2">
-              <Button variant="outline" className="flex-1" onClick={() => setIsAddDialogOpen(false)}>Cancel</Button>
-              <Button className="flex-1" onClick={handleAddUser}>Create User</Button>
+              <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setIsAddDialogOpen(false)}>Cancel</Button>
+              <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={handleAddUser}>Create User</Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
 
       {/* Edit User Dialog */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+      <Dialog open={isEditDialogOpen} onOpenChange={(open) => {
+        setIsEditDialogOpen(open);
+        if (!open) setTimeout(() => document.body.style.removeProperty('pointer-events'), 0);
+      }}>
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Edit User</DialogTitle>
@@ -294,7 +325,8 @@ const UserManagement: React.FC = () => {
             </div>
             <div className="space-y-2">
               <Label>Phone Number</Label>
-              <Input value={editUser.phone} onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })} placeholder="Enter phone number" />
+              <Input value={editUser.phone} onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })} placeholder="+60123456789" />
+              <p className="text-xs text-muted-foreground">International format — e.g. +60123456789</p>
             </div>
             <div className="space-y-2">
               <Label>Role</Label>
@@ -307,9 +339,19 @@ const UserManagement: React.FC = () => {
                 </SelectContent>
               </Select>
             </div>
+            <div className="flex items-center justify-between rounded-lg border border-border p-3 bg-muted/30">
+              <div>
+                <Label className="text-sm font-medium">WhatsApp Alarm Alerts</Label>
+                <p className="text-xs text-muted-foreground mt-0.5">Send alarm notifications to this user via WhatsApp</p>
+              </div>
+              <Switch
+                checked={editUser.wa_notify}
+                onCheckedChange={(v) => setEditUser({ ...editUser, wa_notify: v })}
+              />
+            </div>
             <div className="flex gap-3 pt-2">
-              <Button variant="outline" className="flex-1" onClick={() => setIsEditDialogOpen(false)}>Cancel</Button>
-              <Button className="flex-1" onClick={handleEditUser}>Save Changes</Button>
+              <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setIsEditDialogOpen(false)}>Cancel</Button>
+              <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={handleEditUser}>Save Changes</Button>
             </div>
           </div>
         </DialogContent>

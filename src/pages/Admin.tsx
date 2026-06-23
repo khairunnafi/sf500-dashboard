@@ -70,16 +70,23 @@ const Admin: React.FC = () => {
         ) : (
           <div className="bg-white/90 backdrop-blur-sm rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
             {/* Tab bar */}
-            <div className="flex border-b border-border">
+            <div className="flex border-b border-border relative">
+              <div
+                className="absolute bottom-0 h-0.5 bg-primary transition-transform duration-300 ease-in-out"
+                style={{
+                  width: `${100 / tabs.length}%`,
+                  transform: `translateX(${tabs.findIndex((t) => t.id === activeTab) * 100}%)`,
+                }}
+              />
               {tabs.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-6 py-4 text-sm font-medium transition-colors border-b-2 -mb-px
+                  className={`flex-1 px-6 py-4 text-sm font-medium transition-colors
                     ${activeTab === tab.id
-                      ? 'border-primary text-primary'
-                      : 'border-transparent text-muted-foreground hover:text-foreground'
+                      ? 'text-primary'
+                      : 'text-muted-foreground hover:text-foreground'
                     }`}
                 >
                   {tab.label}

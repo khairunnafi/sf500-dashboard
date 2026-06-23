@@ -3,7 +3,7 @@
 import { supabase } from './supabase';
 import type { Device, DeviceSensor, DeviceFormData, SensorFormData } from '@/types/device';
 import mqtt from 'mqtt';
-import { MQTT_BROKER } from './mqtt-config';
+import { MQTT_BROKER, MQTT_CREDENTIALS } from './mqtt-config';
 
 // ========================================
 // DEVICE CRUD OPERATIONS
@@ -206,7 +206,8 @@ export async function pushConfigToDevice(deviceId: string): Promise<{ success: b
       const client = mqtt.connect(MQTT_BROKER, {
         clientId: `config_push_${Math.random().toString(16).slice(2, 10)}`,
         clean: true,
-        reconnectPeriod: 0
+        reconnectPeriod: 0,
+        ...MQTT_CREDENTIALS,
       });
 
       client.on('connect', () => {

@@ -16,9 +16,9 @@ import { STORAGE_KEYS } from '@/lib/storage-keys';
 type ChartRange = '6h' | '12h' | '24h';
 
 const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> = {
-  '6h':  { hours: 6,  slotMinutes: 30  },
-  '12h': { hours: 12, slotMinutes: 60  },
-  '24h': { hours: 24, slotMinutes: 120 },
+  '6h':  { hours: 6,  slotMinutes: 5  },
+  '12h': { hours: 12, slotMinutes: 15 },
+  '24h': { hours: 24, slotMinutes: 30 },
 };
 
 interface WLChartData {
@@ -43,26 +43,28 @@ interface WaterLevelCardProps {
   tankHeightMm?: number;
   maxCapacityLitres?: number;
   lowThreshold?: number;
-  onTankHeightChange?: (newHeight: number) => void;
-  onMaxCapacityChange?: (litres: number) => void;
+  onTankConfigChange?: (heightMm: number, capacityLitres: number) => void;
   sensorData?: SensorDataHistory[] | null;
   deviceName?: string | null;
   loading?: boolean;
   error?: string | null;
   isConnected?: boolean;
+  sensorId?: string;
+  sensorName?: string;
 }
 
 const WaterLevelCard = ({
   tankHeightMm = 320,
   maxCapacityLitres = 0,
   lowThreshold = 20,
-  onTankHeightChange,
-  onMaxCapacityChange,
+  onTankConfigChange,
   sensorData,
   deviceName,
   loading = false,
   error = null,
-  isConnected = false
+  isConnected = false,
+  sensorId,
+  sensorName,
 }: WaterLevelCardProps) => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [heightInput, setHeightInput] = useState(tankHeightMm.toString());
@@ -82,7 +84,7 @@ const WaterLevelCard = ({
     const load = async () => {
       setHistoryLoading(true);
       try {
-        const result = await fetchWaterLevelHistory(deviceName, hours);
+        const result = await fetchWaterLevelHistory(deviceName, hours, sensorId);
         setHistoryData(result.success && result.data ? result.data : null);
       } catch { setHistoryData(null); }
       finally { setHistoryLoading(false); }
@@ -170,8 +172,7 @@ const WaterLevelCard = ({
       toast({ title: "Invalid capacity", description: "Please enter a valid max capacity in litres.", variant: "destructive" });
       return;
     }
-    onTankHeightChange?.(newHeight);
-    onMaxCapacityChange?.(newCapacity);
+    onTankConfigChange?.(newHeight, newCapacity);
     logActivity({ device: deviceName, category: 'config', action: `Tank config updated: height ${newHeight}mm, max capacity ${newCapacity}L`, detail: { height: newHeight, maxCapacity: newCapacity } });
     toast({ title: "Tank settings updated", description: `Height: ${newHeight}mm · Max: ${newCapacity} L` });
     setIsDialogOpen(false);
@@ -194,7 +195,10 @@ const WaterLevelCard = ({
               <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
                 <Waves className="h-6 w-6 text-primary" />
               </div>
-              <span className="text-lg font-semibold text-foreground">Water Level</span>
+              <div>
+                <span className="text-lg font-semibold text-foreground">Water Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
             <div className="flex items-center gap-2">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -220,7 +224,10 @@ const WaterLevelCard = ({
               <div className="p-3 bg-destructive/10 rounded-xl border border-destructive/20 shadow-lg">
                 <AlertTriangle className="h-6 w-6 text-destructive" />
               </div>
-              <span className="text-lg font-semibold text-foreground">Water Level</span>
+              <div>
+                <span className="text-lg font-semibold text-foreground">Water Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
           </div>
         </CardHeader>
@@ -253,7 +260,10 @@ const WaterLevelCard = ({
                   <Waves className="h-6 w-6 text-primary" />
                 </div>
               </DialogTrigger>
-              <span className="text-xl font-bold text-foreground tracking-tight">Water Level</span>
+              <div>
+                <span className="text-xl font-bold text-foreground tracking-tight">Water Level</span>
+                {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
+              </div>
             </CardTitle>
             <Badge
               variant={getStatusColor() === 'success' ? 'default' : getStatusColor() === 'warning' ? 'default' : 'destructive'}
@@ -476,13 +486,13 @@ const WaterLevelCard = ({
               <Button
                 variant="outline"
                 onClick={() => setIsDialogOpen(false)}
-                className="flex-1 py-3 border-[1px] border-slate-300 text-foreground hover:bg-muted"
+                className="flex-1 border-slate-300"
               >
                 Cancel
               </Button>
               <Button
                 onClick={handleSave}
-                className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90 shadow-lg hover:shadow-xl transition-all duration-200 border-[1px] border-slate-300"
+                className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg hover:shadow-xl transition-all duration-200"
               >
                 Save Changes
               </Button>

@@ -1,24 +1,28 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { MQTT_BROKER } from '@/lib/mqtt-config';
+import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, saveWaterCapacity } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, getTasmotaPlugConfig, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
+import AmbientCard from '@/components/AmbientCard';
+import RainCard from '@/components/RainCard';
 import { DatePicker } from '@/components/DatePicker';
 import LoadingAnimation from '@/components/LoadingAnimation';
 import { Skeleton } from '@/components/ui/skeleton';
 import InstallPrompt from '@/components/InstallPrompt';
 import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
-import { logActivity } from '@/lib/supabase';
 import AlarmsCard from '@/components/alarms-card';
+import AnalyticsCard from '@/components/AnalyticsCard';
 import { useAlarms } from '@/hooks/use-alarms';
+import { useLayoutConfig } from '@/hooks/useLayoutConfig';
+import { LayoutEditor } from '@/components/LayoutEditor';
+import type { CardInstance } from '@/lib/card-registry';
 
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Download, Bell, BellOff, Settings, Smartphone, Calendar, Plus, Trash2 } from 'lucide-react';
+import { Download, Bell, BellOff, Settings, Smartphone, Calendar, Plus, Trash2, Circle } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/hooks/use-toast';
 import { useNavigate } from 'react-router-dom';
@@ -28,6 +32,22 @@ import { useNotifications } from '@/hooks/useNotifications';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useQueryClient } from '@tanstack/react-query';
 import mqtt from 'mqtt';
+
+function timeAgo(isoString: string): string {
+  const diff = Date.now() - new Date(isoString).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs} hour${hrs === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days} days ago`;
+}
+
+const NO_DEVICE_TOAST = {
+  title: "No device selected",
+  variant: "destructive" as const,
+};
 
 const Dashboard = () => {
   const [tankHeightMm, setTankHeightMm] = useState(200);
@@ -54,34 +74,43 @@ const Dashboard = () => {
   const [isDeviceSettingsOpen, setIsDeviceSettingsOpen] = useState(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [userDevices, setUserDevices] = useState<any[]>([]);
-  const [selectedDeviceMAC, setSelectedDeviceMAC] = useState<string | null>(null);
-  const [selectedDeviceName, setSelectedDeviceName] = useState<string | null>(null);
+  const [selectedDeviceMAC, setSelectedDeviceMAC] = useState<string | null>(
+    () => localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC),
+  );
+  const [selectedDeviceName, setSelectedDeviceName] = useState<string | null>(
+    () => localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME),
+  );
   const [deviceLoading, setDeviceLoading] = useState(true);
+  const [sensorPresence, setSensorPresence] = useState<SensorPresence | null>(null);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
+  const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
+  const [tasmotaPlugTopic, setTasmotaPlugTopic] = useState<string | null>(null);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const hasShownDashboardRef = useRef(false);
+  const hasInitiallyLoaded = useRef(false);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { data: currentProfile, isLoading: profileLoading } = useCurrentUserProfile();
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, error, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
 
-  // Fetch user's registered devices on mount
-  useEffect(() => {
-    const savedDevice = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
-    const savedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
-    if (savedDevice) {
-      setSelectedDeviceMAC(savedDevice);
-      setSelectedDeviceName(savedDeviceName);
-    }
-  }, []);
+  const {
+    visibleCards,
+    hiddenCards,
+    isEditMode,
+    enterEditMode,
+    cancelEdit,
+    moveCard,
+    toggleVisibility,
+    saveLayout,
+    isSaving,
+  } = useLayoutConfig(selectedDeviceName, sensorPresence);
 
   const handleDeviceSelect = (deviceMac: string, deviceName?: string | null) => {
     setSelectedDeviceMAC(deviceMac);
@@ -120,14 +149,38 @@ const Dashboard = () => {
     if (allowedDevices && allowedDevices.length > 0) {
       const { data, error: devicesError } = await supabase
         .from('device_management')
-        .select('id, device, mac, status')
+        .select('id, device, mac, status, site_name, updated_at')
         .in('device', allowedDevices);
-      
+
       if (devicesError) {
         console.error('Error fetching devices:', devicesError);
       } else {
         devices = data || [];
       }
+
+      // Fetch true "last seen" from sensor_metrics (firmware-only writes) so that
+      // dashboard config changes don't pollute the online/offline timestamp.
+      const lastSeenMap: Record<string, string> = {};
+      const { data: rpcData, error: rpcError } = await supabase.rpc('get_device_last_seen');
+      if (!rpcError && rpcData) {
+        (rpcData as any[]).forEach((row) => { lastSeenMap[row.device] = row.last_seen; });
+      } else {
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const { data: lsData } = await supabase
+          .from('sensor_metrics')
+          .select('device, updated_at')
+          .in('device', allowedDevices)
+          .gte('updated_at', since)
+          .order('updated_at', { ascending: false })
+          .limit(200);
+        if (lsData) {
+          lsData.forEach((row: { device: string; updated_at: string }) => {
+            if (!lastSeenMap[row.device]) lastSeenMap[row.device] = row.updated_at;
+          });
+        }
+      }
+
+      devices = devices.map((d) => ({ ...d, last_seen: lastSeenMap[d.device] || null }));
     }
 
     setUserDevices(devices || []);
@@ -174,41 +227,37 @@ const Dashboard = () => {
     return () => window.removeEventListener('storage', handleStorage);
   }, [loadUserDevices, profileLoading]);
 
-  // Show the full-page skeleton only on the very first load.
-  // Once the dashboard has been revealed, all subsequent device switches,
-  // dialog open/close, and reloads happen silently — no more skeleton flashes.
   useEffect(() => {
-    if (hasShownDashboardRef.current) {
-      setIsInitialLoading(false);
-      return;
-    }
+    // Don't let a dialog-triggered device list refresh flash the skeleton.
+    if (isDeviceSettingsOpen) return;
 
-    // Still on initial load — wait for device list to finish fetching
     if (deviceLoading) {
       setIsInitialLoading(true);
       return;
     }
 
-    // No device selected — show dashboard immediately (cards show "no data")
     if (!selectedDeviceMAC) {
       setIsInitialLoading(false);
-      hasShownDashboardRef.current = true;
       return;
     }
 
-    // Device selected — wait for first MQTT reading, max 3s
     if (dataHistory.length === 0) {
+      // After first successful load, device switches should never show the
+      // skeleton — the cards just update as MQTT data arrives.
+      if (hasInitiallyLoaded.current) {
+        setIsInitialLoading(false);
+        return;
+      }
       setIsInitialLoading(true);
       const timeout = setTimeout(() => {
         setIsInitialLoading(false);
-        hasShownDashboardRef.current = true;
-      }, 3000);
+      }, 1000);
       return () => clearTimeout(timeout);
     }
 
+    hasInitiallyLoaded.current = true;
     setIsInitialLoading(false);
-    hasShownDashboardRef.current = true;
-  }, [deviceLoading, selectedDeviceMAC, dataHistory.length]);
+  }, [deviceLoading, selectedDeviceMAC, dataHistory.length, isDeviceSettingsOpen]);
 
   useEffect(() => {
     if (isDeviceSettingsOpen) {
@@ -298,15 +347,19 @@ const Dashboard = () => {
       // Reset to defaults if no device selected
       setTankHeightMm(200);
       setECThreshold({ min: 1.2, max: 4.0 });
+      setSensorPresence(null);
       return;
     }
 
+    getDeviceSensorPresence(selectedDeviceName).then(setSensorPresence);
+
     const loadConfigs = async () => {
-      const [ecResult, wlResult, deviceConfigResult, mixingPumpResult] = await Promise.all([
+      const [ecResult, wlResult, deviceConfigResult, mixingPumpResult, plugResult] = await Promise.all([
         getECConfig(selectedDeviceName),
         getWaterLevelConfig(selectedDeviceName),
         getDeviceAutoDosingConfig(selectedDeviceName),
         getDeviceMixingPump(selectedDeviceName),
+        getTasmotaPlugConfig(selectedDeviceName),
       ]);
 
       if (ecResult.success && ecResult.min !== undefined && ecResult.max !== undefined) {
@@ -322,6 +375,10 @@ const Dashboard = () => {
       if (deviceConfigResult.success) {
         if (deviceConfigResult.auto_dosing !== undefined) setAutoDosingEnabled(deviceConfigResult.auto_dosing);
         if (deviceConfigResult.ec_target !== undefined) setECTarget(deviceConfigResult.ec_target);
+      }
+      if (plugResult.success) {
+        setTasmotaPlugEnabled(plugResult.tasmota_plug_enabled ?? false);
+        setTasmotaPlugTopic(plugResult.tasmota_plug_topic ?? null);
       }
       if (mixingPumpResult.success && mixingPumpResult.mixing_pump !== undefined) {
         setMixingPumpEnabled(mixingPumpResult.mixing_pump);
@@ -350,7 +407,7 @@ const Dashboard = () => {
     
     const now = Date.now();
     const timeSinceLastMessage = now - lastMessageTimestamp;
-    const OFFLINE_THRESHOLD = 5000; // 5 seconds
+    const OFFLINE_THRESHOLD = 3 * 60_000; // 3 minutes
     
     if (timeSinceLastMessage < OFFLINE_THRESHOLD) {
       return { status: 'online' as const, isOnline: true };
@@ -378,15 +435,23 @@ const Dashboard = () => {
     return () => clearInterval(interval);
   }, [selectedDeviceMAC, lastMessageTimestamp]);
 
-  // Update last update time when new data arrives
+  // Seed lastUpdate from sensor_metrics last_seen when the selected device changes.
+  // last_seen is firmware-only (sensor_metrics), so config writes don't pollute the timestamp.
+  // When the device comes online and real MQTT messages arrive, lastMessageTimestamp takes over.
   useEffect(() => {
-    if (dataHistory.length > 0) {
-      const newUpdateTime = new Date(dataHistory[0].updated_at);
-      if (newUpdateTime.getTime() !== lastUpdate.getTime()) {
-        setLastUpdate(newUpdateTime);
-      }
+    if (!selectedDeviceMAC) return;
+    const selectedDevice = userDevices.find((d) => d.mac === selectedDeviceMAC);
+    const seed = selectedDevice?.last_seen || selectedDevice?.updated_at;
+    if (seed) {
+      setLastUpdate(new Date(seed));
     }
-  }, [dataHistory]);
+  }, [selectedDeviceMAC, userDevices]);
+
+  useEffect(() => {
+    if (lastMessageTimestamp !== null) {
+      setLastUpdate(new Date(lastMessageTimestamp));
+    }
+  }, [lastMessageTimestamp]);
 
   // Format timestamp to DD/MM/YYYY HH:mm:ss
   function formatTimestamp(ts: string) {
@@ -396,17 +461,16 @@ const Dashboard = () => {
   }
 
   const handleDownload = async () => {
-    // Check if device is selected
+    // Guard: device selected
     if (!selectedDeviceName) {
       toast({
-        title: "No device selected",
+        ...NO_DEVICE_TOAST,
         description: "Please select a device before exporting data.",
-        variant: "destructive",
       });
       return;
     }
 
-    // Use selected date range
+    // Date range
     const startDate = new Date(exportStart);
     startDate.setHours(0, 0, 0, 0);
     const endDate = new Date(exportEnd);
@@ -414,39 +478,43 @@ const Dashboard = () => {
 
     const { supabase } = await import('@/lib/supabase');
 
-    // Get device sensor IDs to identify which sensor_ids to query
-    const { getDeviceSensorInfo } = await import('@/lib/supabase');
-    const sensors = await getDeviceSensorInfo(selectedDeviceName);
-    
-    if (!sensors || sensors.length === 0) {
-      toast({
-        title: "No sensors found",
-        description: `No sensors configured for device ${selectedDeviceName}.`,
-        variant: "destructive",
-      });
-      return;
+    // Detect all sensor categories present on this device
+    const presence = await getDeviceSensorPresence(selectedDeviceName);
+
+    // Build ordered column list: one entry per exportable sensor_id
+    type ExportColumn = { sensorId: string; label: string };
+    const columns: ExportColumn[] = [];
+
+    for (const entry of presence.ec) {
+      const readable = entry.name || 'EC';
+      columns.push({ sensorId: entry.id, label: `${readable} (${entry.id})` });
+    }
+    for (const entry of presence.wl) {
+      const readable = entry.name || 'Water Level';
+      columns.push({ sensorId: entry.id, label: `${readable} (${entry.id})` });
+    }
+    if (presence.ambient.length > 0) {
+      columns.push({ sensorId: 'at_20', label: 'Temperature (at_20)' });
+      columns.push({ sensorId: 'ah_20', label: 'Humidity (ah_20)'    });
+      columns.push({ sensorId: 'al_20', label: 'Light (al_20)'       });
+    }
+    for (const entry of presence.rain) {
+      columns.push({ sensorId: entry.id, label: `Rainfall (${entry.id})` });
     }
 
-    // Find sensor IDs for EC and Water Level (Temperature excluded)
-    const ecSensor = sensors.find(s => s.sensor_id.startsWith('ec_'));
-    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'));
-
-    if (!ecSensor && !wlSensor) {
+    if (columns.length === 0) {
       toast({
         title: "No exportable sensors",
-        description: "No EC or Water Level sensors found for this device.",
+        description: "No sensors found for this device.",
         variant: "destructive",
       });
       return;
     }
 
-    // Build list of sensor_ids to query (EC and Water Level only)
-    const sensorIds: string[] = [];
-    if (ecSensor) sensorIds.push(ecSensor.sensor_id);
-    if (wlSensor) sensorIds.push(wlSensor.sensor_id);
+    const sensorIds = columns.map(c => c.sensorId);
 
-    // Fetch all sensor readings for the device and date range
-    let allReadings: any[] = [];
+    // Fetch all readings in batches (handles > 1000 rows)
+    let allReadings: { sensor_id: string; value: number; updated_at: string }[] = [];
     const batchSize = 1000;
     let hasMore = true;
     let from = 0;
@@ -454,7 +522,7 @@ const Dashboard = () => {
     while (hasMore) {
       const { data, error } = await supabase
         .from('sensor_metrics')
-        .select('id, device, sensor_id, value, updated_at')
+        .select('sensor_id, value, updated_at')
         .eq('device', selectedDeviceName)
         .in('sensor_id', sensorIds)
         .gte('updated_at', startDate.toISOString())
@@ -489,48 +557,32 @@ const Dashboard = () => {
       return;
     }
 
-    // Group readings by timestamp and pivot into combined rows
-    const readingsByTime = new Map<string, { ec?: number; waterlevel?: number; timestamp: string }>();
-
-    allReadings.forEach((reading) => {
-      const timestamp = reading.updated_at;
-      const sensorId = reading.sensor_id;
-      const value = reading.value;
-
-      if (!readingsByTime.has(timestamp)) {
-        readingsByTime.set(timestamp, { timestamp });
+    // Pivot: group all values by timestamp
+    const readingsByTime = new Map<string, Record<string, number>>();
+    for (const reading of allReadings) {
+      if (!readingsByTime.has(reading.updated_at)) {
+        readingsByTime.set(reading.updated_at, {});
       }
+      readingsByTime.get(reading.updated_at)![reading.sensor_id] = reading.value;
+    }
 
-      const row = readingsByTime.get(timestamp)!;
-      
-      if (sensorId.startsWith('ec_')) {
-        // EC is stored in mS/cm
-        row.ec = value;
-      } else if (sensorId.startsWith('wl_')) {
-        // Water level in mmH2O
-        row.waterlevel = value;
-      }
-    });
+    // Build CSV with dynamic headers
+    const headers = ['Timestamp', ...columns.map(c => c.label)];
+    const rows = Array.from(readingsByTime.entries())
+      .sort(([a], [b]) => new Date(a).getTime() - new Date(b).getTime())
+      .map(([ts, values]) => [
+        formatTimestamp(ts),
+        ...columns.map(c => {
+          const v = values[c.sensorId];
+          return v !== undefined ? v.toFixed(2) : '';
+        })
+      ]);
 
-    // Convert map to array and sort by timestamp
-    const combinedData = Array.from(readingsByTime.values())
-      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
-    // Build CSV (without Water Temperature column)
-    const csvData = [
-      ['Timestamp', 'EC (mS/cm)', 'Water Level (mmH2O)'],
-      ...combinedData.map((reading) => [
-        formatTimestamp(reading.timestamp),
-        reading.ec !== undefined ? reading.ec.toFixed(2) : '',
-        reading.waterlevel !== undefined ? reading.waterlevel.toFixed(0) : ''
-      ])
-    ];
-    const csvContent = csvData.map(row => row.join(',')).join('\n');
+    const csvContent = [headers, ...rows].map(row => row.join(',')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    // Use just the device name as filename
     const sanitizedDeviceName = selectedDeviceName.replace(/[^a-zA-Z0-9_-]/g, '_');
     a.download = `${sanitizedDeviceName}.csv`;
     a.click();
@@ -538,7 +590,7 @@ const Dashboard = () => {
 
     toast({
       title: "Download complete",
-      description: `Exported ${combinedData.length} records for ${selectedDeviceName}.`,
+      description: `Exported ${readingsByTime.size} records for ${selectedDeviceName}.`,
     });
   };
 
@@ -553,7 +605,6 @@ const Dashboard = () => {
           title: "Threshold updated",
           description: `EC range set to ${newRange.min} - ${newRange.max} mS/cm`,
         });
-        logActivity({ device: selectedDeviceName, category: 'config', action: `EC range updated to ${newRange.min}–${newRange.max} mS/cm`, detail: { min: newRange.min, max: newRange.max } });
         // Config is already updated in state, no need to reload
       } else {
         toast({
@@ -569,51 +620,40 @@ const Dashboard = () => {
       }
     } else {
       toast({
-        title: "No device selected",
+        ...NO_DEVICE_TOAST,
         description: "Please select a device before updating thresholds.",
-        variant: "destructive",
       });
     }
   };
 
-  const handleMaxCapacityChange = (litres: number) => {
-    setMaxCapacityLitres(litres);
-    localStorage.setItem('tankMaxCapacityLitres', String(litres));
-    if (selectedDeviceName) {
-      saveWaterCapacity(selectedDeviceName, litres);
-    }
-  };
-
-  const handleTankHeightChange = async (newHeight: number) => {
+  const handleTankConfigChange = async (newHeight: number, newCapacity: number) => {
     setTankHeightMm(newHeight);
-    // Save to new sensor_config table
+    setMaxCapacityLitres(newCapacity);
+    localStorage.setItem('tankMaxCapacityLitres', String(newCapacity));
     if (selectedDeviceName) {
-      const { saveWaterLevelConfig } = await import('@/lib/supabase');
-      const result = await saveWaterLevelConfig(selectedDeviceName, newHeight);
+      const { saveTankConfig } = await import('@/lib/supabase');
+      const result = await saveTankConfig(selectedDeviceName, newHeight, newCapacity);
       if (result.success) {
         toast({
-          title: "Tank height updated",
-          description: `Tank height set to ${newHeight} mm`,
+          title: "Tank settings updated",
+          description: `Height: ${newHeight} mm · Capacity: ${newCapacity} L`,
         });
-        logActivity({ device: selectedDeviceName, category: 'config', action: `Tank height set to ${newHeight} mm`, detail: { tank_height_mm: newHeight } });
-        // Config is already updated in state, no need to reload
       } else {
         toast({
           title: "Update failed",
-          description: result.error || "Could not save tank height configuration. Please check the browser console for details.",
+          description: result.error || "Could not save tank configuration.",
           variant: "destructive",
         });
-        // Reload config on error to revert to saved values
         const wlResult = await getWaterLevelConfig(selectedDeviceName);
-        if (wlResult.success && wlResult.tankMax !== undefined) {
-          setTankHeightMm(wlResult.tankMax);
+        if (wlResult.success) {
+          if (wlResult.tankMax !== undefined) setTankHeightMm(wlResult.tankMax);
+          if (wlResult.tankCapacityLitres !== undefined) setMaxCapacityLitres(wlResult.tankCapacityLitres);
         }
       }
     } else {
       toast({
-        title: "No device selected",
-        description: "Please select a device before updating tank height.",
-        variant: "destructive",
+        ...NO_DEVICE_TOAST,
+        description: "Please select a device before updating tank settings.",
       });
     }
   };
@@ -622,7 +662,6 @@ const Dashboard = () => {
     const end = new Date();
     const start = new Date();
     start.setDate(start.getDate() - days);
-    
     setExportStart(start.toISOString().slice(0, 10));
     setExportEnd(end.toISOString().slice(0, 10));
   };
@@ -633,11 +672,6 @@ const Dashboard = () => {
       const result = await requestPermission();
       if (result === 'granted') {
         setNotificationsEnabled(true);
-        toast({
-          title: "Notifications Enabled",
-          description: "Receive real-time alerts when sensor values exceed thresholds",
-        });
-        
         // Send welcome notification
         await sendNotification({
           title: '🌱 Notifications Enabled!',
@@ -654,10 +688,6 @@ const Dashboard = () => {
     } else {
       // Turning OFF
       setNotificationsEnabled(false);
-      toast({
-        title: "Notifications Disabled",
-        description: "Real-time alerts have been disabled",
-      });
     }
   };
 
@@ -669,6 +699,7 @@ const Dashboard = () => {
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: 'dash_wifi_' + Math.random().toString(16).slice(2, 8),
       clean: true,
+      ...MQTT_CREDENTIALS,
     });
     client.once('connect', () => {
       client.publish(topic, JSON.stringify({ cmd }), { qos: 0 }, () => {
@@ -678,26 +709,7 @@ const Dashboard = () => {
     client.once('error', () => client.end());
   };
 
-  const handleDoseOneMinute = useCallback(() => {
-    if (!selectedDeviceName) return;
-    const suffix = deriveDeviceSuffix(selectedDeviceName);
-    if (!suffix) return;
-    const topic = `sf500/${suffix}/relay_update`;
-    const client = mqtt.connect(MQTT_BROKER, {
-      clientId: 'dash_dose_' + Math.random().toString(16).slice(2, 8),
-      clean: true,
-    });
-    client.once('connect', () => {
-      client.publish(topic, JSON.stringify({ r1: 1, t: 60 }), { qos: 0 }, () => {
-        client.end();
-      });
-      toast({ title: 'Dosing Started', description: 'Relay 1 will run for 1 minute.' });
-      logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Manual dose triggered: 1 minute (from alarm)', detail: { relay: 1, duration_s: 60 } });
-    });
-    client.once('error', () => client.end());
-  }, [selectedDeviceName, toast]);
-
-  const { alarms, ackAlarm: _ackAlarm } = useAlarms({
+  const { alarmEvents, ackAlarm } = useAlarms({
     dataHistory,
     sensorStatus,
     autoDosingInfo,
@@ -707,25 +719,154 @@ const Dashboard = () => {
     tankHeightMm,
     maxCapacityLitres,
     deviceName: selectedDeviceName,
-    onDoseOneMinute: handleDoseOneMinute,
+    currentUserName: currentProfile?.full_name ?? currentProfile?.name ?? null,
   });
 
-  const ackAlarm = useCallback((id: string) => {
-    const alarm = alarms.find(a => a.id === id);
-    _ackAlarm(id);
-    if (alarm) {
-      logActivity({ device: selectedDeviceName, category: 'alarm', action: `Alarm acknowledged: ${alarm.text}`, detail: { alarmId: id, severity: alarm.severity } });
+  // ─── Dynamic card renderer ────────────────────────────────────────────────────
+
+  const renderCard = (card: CardInstance) => {
+    const isConn = !!(isConnected && selectedDeviceMAC);
+
+    switch (card.definitionId) {
+      case 'ec':
+        return (
+          <ECMonitorCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            isConnected={isConn}
+            unit="mS/cm"
+            optimalRange={ecThreshold}
+            targetValue={ecTarget}
+            onRangeUpdate={handleThresholdUpdate}
+            onTargetUpdate={async (newTarget) => {
+              setECTarget(newTarget);
+              if (selectedDeviceName) {
+                const result = await saveDeviceAutoDosingConfig(selectedDeviceName, autoDosingEnabled, newTarget);
+                if (!result.success) {
+                  toast({ title: 'Update failed', description: result.error || 'Could not save EC target', variant: 'destructive' });
+                  const cfg = await getDeviceAutoDosingConfig(selectedDeviceName);
+                  if (cfg.success && cfg.ec_target !== undefined) setECTarget(cfg.ec_target);
+                }
+              }
+            }}
+            sensorData={displayData}
+            loading={false}
+            error={null}
+          />
+        );
+
+      case 'wl':
+        return (
+          <WaterLevelCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            isConnected={isConn}
+            tankHeightMm={tankHeightMm}
+            maxCapacityLitres={maxCapacityLitres}
+            lowThreshold={25}
+            onTankConfigChange={handleTankConfigChange}
+            sensorData={displayData}
+            loading={false}
+            error={null}
+          />
+        );
+
+      case 'ambient':
+        return (
+          <AmbientCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            isConnected={isConn}
+            sensorData={displayData}
+            loading={false}
+            error={null}
+          />
+        );
+
+      case 'rain':
+        return (
+          <RainCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            liveRainfall={rainfall}
+          />
+        );
+
+      case 'relay':
+        return (
+          <RelayControlCard
+            key="relay"
+            deviceMAC={selectedDeviceMAC}
+            deviceName={selectedDeviceName}
+            tasmotaPlugEnabled={tasmotaPlugEnabled}
+            tasmotaPlugTopic={tasmotaPlugTopic}
+            autoDosingEnabled={autoDosingEnabled}
+            autoDosingInfo={autoDosingInfo}
+            tankHeightMm={tankHeightMm}
+            currentWlMm={dataHistory.length > 0 ? dataHistory[0].waterlevel : null}
+            onAutoDosingChange={async (newValue) => {
+              setAutoDosingEnabled(newValue);
+              if (selectedDeviceName) {
+                const result = await saveDeviceAutoDosingConfig(selectedDeviceName, newValue, ecTarget);
+                if (!result.success) {
+                  toast({ title: 'Update failed', description: result.error || 'Could not save auto-dosing setting', variant: 'destructive' });
+                  const cfg = await getDeviceAutoDosingConfig(selectedDeviceName);
+                  if (cfg.success && cfg.auto_dosing !== undefined) setAutoDosingEnabled(cfg.auto_dosing);
+                }
+              }
+            }}
+          />
+        );
+
+      case 'alarms':
+        return (
+          <AlarmsCard
+            key="alarms"
+            alarmEvents={alarmEvents}
+            onAck={ackAlarm}
+            onResetAutoDosing={async () => {
+              if (!selectedDeviceName) return;
+              const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
+              if (result.success) {
+                setAutoDosingEnabled(false);
+                logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Auto-dosing reset after alarm. Re-enable manually when ready.', source: 'user' });
+              } else {
+                toast({ title: 'Reset failed', description: result.error || 'Could not turn off auto-dosing', variant: 'destructive' });
+              }
+            }}
+          />
+        );
+
+      case 'analytics':
+        return (
+          <AnalyticsCard
+            key="analytics"
+            deviceName={selectedDeviceName}
+            sensorPresence={sensorPresence}
+            ecThreshold={ecThreshold}
+          />
+        );
+
+      default:
+        return null;
     }
-  }, [_ackAlarm, alarms, selectedDeviceName]);
+  };
 
   // Handle schedule execution - sends MQTT commands for automated relay control
   const handleScheduleExecute = (relay: string, state: boolean, duration?: number) => {
     // Check if device is selected
     if (!selectedDeviceMAC) {
       toast({
-        title: "No Device Selected",
+        ...NO_DEVICE_TOAST,
         description: "Please select a device to execute schedule commands",
-        variant: "destructive"
       });
       return;
     }
@@ -759,7 +900,8 @@ const Dashboard = () => {
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: `dashboard_schedule_${Math.random().toString(16).slice(2, 10)}`,
       clean: true,
-      reconnectPeriod: 0, // Don't reconnect, one-shot command
+      reconnectPeriod: 0,
+      ...MQTT_CREDENTIALS,
     });
     
     client.on('connect', () => {
@@ -774,28 +916,9 @@ const Dashboard = () => {
         } else {
           toast({
             title: "Schedule Executed",
-            description: `${command} sent successfully${duration ? ` (auto-off in ${duration}s)` : ''}`,
+            description: `${getRelayName(relayNum)} turned ${state ? 'on' : 'off'}${duration ? ` for ${duration}s` : ''}`,
           });
           
-          // Log relay activity for schedule-triggered actions
-          if (state) {
-            // Relay turned ON
-            const durationLabel = duration ? `${duration} second${duration !== 1 ? 's' : ''}` : '';
-            const message = duration 
-              ? `${getRelayName(relayNum)} turned ON via schedule${durationLabel ? ` for ${durationLabel}` : ''}`
-              : `${getRelayName(relayNum)} turned ON via schedule`;
-            logActivity('relay', message, {
-              relay: relayNum,
-              source: 'schedule',
-              duration: duration
-            });
-          } else {
-            // Relay turned OFF (either immediate or auto-off after duration)
-            logActivity('relay', `${getRelayName(relayNum)} turned OFF via schedule`, {
-              relay: relayNum,
-              source: 'schedule'
-            });
-          }
         }
         client.end();
       });
@@ -883,18 +1006,23 @@ const Dashboard = () => {
         
         <div className="relative z-10 max-w-7xl mx-auto space-y-8">
           {isInitialLoading ? (
-            // Skeleton loader - matches exact layout and sizes
+            // Skeleton loader - mirrors exact layout, card anatomy, and grid structure of the real dashboard
             <>
-              {/* Header Banner Skeleton - matches DashboardHeader exact structure */}
-              <header className="bg-foreground text-background p-6 rounded-2xl mb-6 shadow border border-border backdrop-blur-sm">
-                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              {/* ── Header skeleton ── mirrors DashboardHeader: dark bg, weather box, site/location/date/device-pill left; action buttons right */}
+              <header className="bg-foreground text-background p-6 rounded-2xl mb-6 shadow border border-border backdrop-blur-sm relative overflow-hidden">
+                <div className="absolute inset-0 bg-foreground/95" />
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+                  {/* Left: text + weather animation box */}
                   <div className="flex items-start gap-4 flex-1">
-                    <div className="flex flex-col flex-1">
-                      <Skeleton className="h-10 w-64 bg-background/20 mb-2" />
-                      <Skeleton className="h-5 w-48 bg-background/20 mb-1" />
-                      <Skeleton className="h-5 w-40 bg-background/20" />
+                    <div className="flex flex-col flex-1 gap-2">
+                      <Skeleton className="h-9 w-52 bg-background/20" />   {/* site name h1 */}
+                      <Skeleton className="h-4 w-40 bg-background/20" />   {/* location */}
+                      <Skeleton className="h-4 w-32 bg-background/20" />   {/* date */}
+                      <Skeleton className="h-6 w-36 rounded-full bg-background/15 mt-1" /> {/* device pill */}
                     </div>
+                    <Skeleton className="h-12 w-20 rounded-xl bg-background/15 flex-shrink-0 self-start" /> {/* weather animation */}
                   </div>
+                  {/* Right: action icon buttons */}
                   <div className="flex flex-col sm:items-end gap-3">
                     <div className="flex items-center gap-3">
                       <Skeleton className="h-10 w-10 rounded-lg bg-background/20" />
@@ -906,56 +1034,121 @@ const Dashboard = () => {
                 </div>
               </header>
 
-              {/* Main monitoring cards grid - matches exact structure */}
+              {/* ── Row 1: EC + Water Level cards (2-col grid, same as real layout) ── */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
+
                 {/* EC Monitor Card Skeleton */}
-                <div className="h-full">
-                  <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200 h-full flex flex-col">
-                    <Skeleton className="h-6 w-32 mb-4" />
-                    <Skeleton className="h-24 w-full mb-4 rounded-md" />
-                    <div className="space-y-2 flex-1">
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-3/4" />
-                      <Skeleton className="h-4 w-2/3" />
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  {/* Card header — bg-muted/50 strip with icon box + title + status badge */}
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />   {/* icon box */}
+                      <Skeleton className="h-6 w-24" />               {/* "EC Level" */}
+                    </div>
+                    <Skeleton className="h-7 w-20 rounded-full" />    {/* Normal / Low / High badge */}
+                  </div>
+                  {/* Card content */}
+                  <div className="px-6 py-5 space-y-5 flex-1">
+                    {/* Large reading + unit */}
+                    <div className="flex items-baseline gap-3 mt-2">
+                      <Skeleton className="h-9 w-20" />               {/* e.g. "1.84" */}
+                      <Skeleton className="h-5 w-16" />               {/* "mS/cm" */}
+                    </div>
+                    {/* Chart area */}
+                    <Skeleton className="h-48 w-full rounded-lg" />
+                    {/* Range info + time-range selector row */}
+                    <div className="flex items-center justify-between">
+                      <Skeleton className="h-4 w-28" />
+                      <div className="flex gap-1.5">
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Water Level Card Skeleton */}
-                <div className="h-full">
-                  <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200 h-full flex flex-col">
-                    <Skeleton className="h-6 w-32 mb-4" />
-                    <Skeleton className="h-24 w-full mb-4 rounded-md" />
-                    <div className="space-y-2 flex-1">
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-3/4" />
-                      <Skeleton className="h-4 w-2/3" />
+                {/* Water Level Card Skeleton — same anatomy as EC */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />
+                      <Skeleton className="h-6 w-28" />               {/* "Water Level" */}
+                    </div>
+                    <Skeleton className="h-7 w-20 rounded-full" />
+                  </div>
+                  <div className="px-6 py-5 space-y-5 flex-1">
+                    <div className="flex items-baseline gap-3 mt-2">
+                      <Skeleton className="h-9 w-24" />               {/* depth/volume */}
+                      <Skeleton className="h-5 w-10" />               {/* "mm" */}
+                    </div>
+                    <Skeleton className="h-48 w-full rounded-lg" />
+                    <div className="flex items-center justify-between">
+                      <Skeleton className="h-4 w-28" />
+                      <div className="flex gap-1.5">
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                        <Skeleton className="h-7 w-10 rounded-md" />
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Manual Control Card Skeleton - matches exact structure */}
-              <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200">
-                <Skeleton className="h-6 w-40 mb-4" />
-                <div className="grid grid-cols-2 gap-4 mb-4">
-                  <Skeleton className="h-10 w-full rounded-md" />
-                  <Skeleton className="h-10 w-full rounded-md" />
-                </div>
-                <Skeleton className="h-12 w-full rounded-md mb-4" />
-                <div className="flex gap-2">
-                  <Skeleton className="h-10 flex-1 rounded-md" />
-                  <Skeleton className="h-10 flex-1 rounded-md" />
-                </div>
-              </div>
+              {/* ── Row 2: Manual Control + Alarms (2-col grid, same as real layout) ── */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8" style={{ gridAutoRows: '1fr' }}>
 
-              {/* Alarms Card Skeleton */}
-              <div className="bg-white/90 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-slate-200">
-                <Skeleton className="h-6 w-32 mb-4" />
-                <div className="space-y-3">
-                  {[1, 2, 3].map((i) => (
-                    <Skeleton key={i} className="h-16 w-full rounded-md" />
-                  ))}
+                {/* Manual Control Card Skeleton */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  {/* Header */}
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-5 w-32" />             {/* "Manual Control" */}
+                        <Skeleton className="h-4 w-20" />             {/* description */}
+                      </div>
+                    </div>
+                  </div>
+                  {/* Content */}
+                  <div className="px-6 py-5 flex-1">
+                    {/* Inner panel — bg-muted/30 rounded panel that wraps all controls */}
+                    <div className="p-5 rounded-xl border border-gray-200 bg-muted/30 space-y-4">
+                      <Skeleton className="h-5 w-40" />               {/* "Timer-based Control" section title */}
+                      <div className="grid grid-cols-2 gap-4">
+                        <Skeleton className="h-10 w-full rounded-md" />  {/* relay selector */}
+                        <Skeleton className="h-10 w-full rounded-md" />  {/* duration selector */}
+                      </div>
+                      <Skeleton className="h-14 w-full rounded-md" />   {/* big START button */}
+                      <div className="flex gap-3">
+                        <Skeleton className="h-10 flex-1 rounded-md" /> {/* Stop */}
+                        <Skeleton className="h-10 flex-1 rounded-md" /> {/* Pause */}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Alarms Card Skeleton — mirrors table-row anatomy: icon · name · time · badge · ack-button */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  {/* Header */}
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center gap-3 shrink-0">
+                    <Skeleton className="h-12 w-12 rounded-xl" />
+                    <Skeleton className="h-6 w-20" />                  {/* "Alarms" */}
+                  </div>
+                  {/* Content — each row: severity icon · alarm name · since · status badge · ack btn */}
+                  <div className="px-6 py-5 space-y-3 flex-1">
+                    {[1, 2, 3, 4, 5].map((i) => (
+                      <div key={i} className="flex items-center gap-3 py-2 border-b border-slate-100 last:border-0">
+                        <Skeleton className="h-7 w-7 rounded-full shrink-0" />   {/* severity icon */}
+                        <div className="flex-1 space-y-1.5 min-w-0">
+                          <Skeleton className="h-4 w-3/4" />                     {/* alarm title */}
+                        </div>
+                        <Skeleton className="h-4 w-12 shrink-0" />               {/* since time */}
+                        <Skeleton className="h-5 w-20 rounded-full shrink-0" />  {/* status badge */}
+                        <Skeleton className="h-7 w-7 rounded-md shrink-0" />     {/* ack button */}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </>
@@ -976,15 +1169,10 @@ const Dashboard = () => {
             onExportClick={() => setIsExportDialogOpen(true)}
             onDeviceManagementClick={() => setIsDeviceSettingsOpen(true)}
             onActivityClick={() => navigate('/activity')}
+            onEditLayoutClick={enterEditMode}
+            logLines={logLines}
           />
 
-        {/* Error Message */}
-        {error && (
-          <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-center">
-            <p className="text-red-800 font-medium">⚠️ {error}</p>
-          </div>
-        )}
-        
         {/* Schedule Manager Dialog */}
         <ScheduleManager 
           onScheduleExecute={handleScheduleExecute}
@@ -1002,6 +1190,7 @@ const Dashboard = () => {
           deviceId={selectedDeviceName}
           autoDosingEnabled={autoDosingEnabled}
           mixingPumpEnabled={mixingPumpEnabled}
+          tasmotaPlugEnabled={tasmotaPlugEnabled}
         />
 
         {/* Export Data Dialog */}
@@ -1027,7 +1216,7 @@ const Dashboard = () => {
               <Button
                 variant="outline"
                 onClick={() => setIsExportDialogOpen(false)}
-                className="flex-1 py-3 bg-white text-foreground border-[1px] border-slate-300 hover:bg-muted transition-all"
+                className="flex-1 border-slate-300"
               >
                 Cancel
               </Button>
@@ -1037,10 +1226,10 @@ const Dashboard = () => {
                   handleDownload();
                 }}
                 disabled={!exportStart || !exportEnd}
-                className="flex-1 py-3 bg-primary text-primary-foreground hover:opacity-90
-                  disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 border-[1px] border-slate-300"
+                className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white
+                  disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
               >
-                Download
+                Export CSV
               </Button>
             </div>
           </DialogContent>
@@ -1088,41 +1277,57 @@ const Dashboard = () => {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {userDevices.map((device) => (
-                      <div 
-                        key={device.id}
-                        className={`border-2 rounded-xl p-4 shadow-sm cursor-pointer transition-all ${
-                          selectedDeviceMAC === device.mac
-                            ? 'bg-muted border-primary'
-                            : 'bg-card border-border hover:border-primary'
-                        }`}
-                        onClick={() => handleDeviceSelect(device.mac, device.device)}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div className={`w-12 h-12 rounded-lg flex items-center justify-center shadow-md ${
-                              selectedDeviceMAC === device.mac ? 'bg-primary' : 'bg-muted-foreground'
-                            }`}>
-                              <Smartphone className="h-6 w-6 text-white" />
+                    {userDevices.map((device) => {
+                      const isSelected = selectedDeviceMAC === device.mac;
+                      const isOnlineDevice = device.last_seen
+                        ? Date.now() - new Date(device.last_seen).getTime() < 5 * 60 * 1000
+                        : false;
+                      const displayName = device.site_name || device.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE';
+                      const subName = device.device?.replace(/_/g, '-').toUpperCase() || '';
+                      const lastSeenText = device.last_seen ? timeAgo(device.last_seen) : null;
+
+                      return (
+                        <div
+                          key={device.id}
+                          className={`border-2 rounded-[2rem] px-5 py-4 shadow-sm cursor-pointer transition-all ${
+                            isSelected
+                              ? 'bg-muted border-primary'
+                              : 'bg-card border-border hover:border-primary'
+                          }`}
+                          onClick={() => handleDeviceSelect(device.mac, device.device)}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className={`w-12 h-12 rounded-lg flex-shrink-0 flex items-center justify-center shadow-md ${
+                                isSelected ? 'bg-primary' : 'bg-muted-foreground'
+                              }`}>
+                                <Smartphone className="h-6 w-6 text-white" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-800 truncate">
+                                  {displayName}
+                                </p>
+                                {device.site_name && (
+                                  <p className="text-xs text-slate-500 truncate mt-0.5">
+                                    {subName}
+                                  </p>
+                                )}
+                                <p className={`text-xs font-medium mt-1 flex items-center gap-1 ${
+                                  isOnlineDevice ? 'text-emerald-600' : 'text-red-500'
+                                }`}>
+                                  <Circle className={`h-2 w-2 fill-current`} />
+                                  {isOnlineDevice
+                                    ? 'Online'
+                                    : lastSeenText
+                                      ? `Offline · Last seen: ${lastSeenText}`
+                                      : 'Offline'}
+                                </p>
+                              </div>
                             </div>
-                            <div>
-                              <p className="font-semibold text-slate-800 tracking-wide">
-                                {device.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE'}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Badge className={
-                              isConnected && selectedDeviceMAC === device.mac
-                                ? 'bg-green-100 text-green-700 border-green-300'
-                                : 'bg-slate-100 text-slate-600 border-slate-300'
-                            }>
-                              {isConnected && selectedDeviceMAC === device.mac ? 'Connected' : 'Idle'}
-                            </Badge>
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="text-slate-500 hover:text-red-600"
+                              className="flex-shrink-0 text-slate-400 hover:text-red-600"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 handleRemoveDevice(device.device);
@@ -1133,8 +1338,8 @@ const Dashboard = () => {
                             </Button>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1142,88 +1347,22 @@ const Dashboard = () => {
           </DialogContent>
         </Dialog>
 
-        {/* Main monitoring cards - always visible, show zeros/no data when no device */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
-          <div className="h-full">
-            <ECMonitorCard
-              unit="mS/cm"
-              optimalRange={ecThreshold}
-              targetValue={ecTarget}
-              onRangeUpdate={handleThresholdUpdate}
-              onTargetUpdate={async (newTarget) => {
-                setECTarget(newTarget);
-                if (selectedDeviceName) {
-                  const result = await saveDeviceAutoDosingConfig(selectedDeviceName, autoDosingEnabled, newTarget);
-                  if (!result.success) {
-                    toast({
-                      title: "Update failed",
-                      description: result.error || "Could not save EC target",
-                      variant: "destructive",
-                    });
-                    // Reload on error
-                    const deviceConfigResult = await getDeviceAutoDosingConfig(selectedDeviceName);
-                    if (deviceConfigResult.success && deviceConfigResult.ec_target !== undefined) {
-                      setECTarget(deviceConfigResult.ec_target);
-                    }
-                  }
-                }
-              }}
-              sensorData={displayData}
-              deviceName={selectedDeviceName}
-              loading={false}
-              error={null}
-              // Only treat as connected when MQTT is connected AND a device is selected
-              isConnected={!!(isConnected && selectedDeviceMAC)}
-            />
+        {/* Dynamic card grid — driven by useLayoutConfig */}
+        {isEditMode ? (
+          <LayoutEditor
+            visibleCards={visibleCards}
+            hiddenCards={hiddenCards}
+            onMove={moveCard}
+            onToggle={toggleVisibility}
+            onSave={saveLayout}
+            onCancel={cancelEdit}
+            isSaving={isSaving}
+          />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
+            {visibleCards.map(card => renderCard(card))}
           </div>
-          
-          <div className="h-full">
-            <WaterLevelCard
-              tankHeightMm={tankHeightMm}
-              maxCapacityLitres={maxCapacityLitres}
-              lowThreshold={25}
-              onTankHeightChange={handleTankHeightChange}
-              onMaxCapacityChange={handleMaxCapacityChange}
-              sensorData={displayData}
-              deviceName={selectedDeviceName}
-              loading={false}
-              error={null}
-              isConnected={!!(isConnected && selectedDeviceMAC)}
-            />
-          </div>
-        </div>
-
-        {/* Relay Control and Activity Cards - Side by side */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8" style={{ gridAutoRows: '1fr' }}>
-          <div className="h-full min-h-0">
-            <RelayControlCard 
-              deviceMAC={selectedDeviceMAC} 
-              deviceName={selectedDeviceName}
-              autoDosingEnabled={autoDosingEnabled}
-              onAutoDosingChange={async (newValue) => {
-                setAutoDosingEnabled(newValue);
-                if (selectedDeviceName) {
-                  const result = await saveDeviceAutoDosingConfig(selectedDeviceName, newValue, ecTarget);
-                  if (!result.success) {
-                    toast({
-                      title: "Update failed",
-                      description: result.error || "Could not save auto-dosing setting",
-                      variant: "destructive",
-                    });
-                    // Reload on error
-                    const deviceConfigResult = await getDeviceAutoDosingConfig(selectedDeviceName);
-                    if (deviceConfigResult.success && deviceConfigResult.auto_dosing !== undefined) {
-                      setAutoDosingEnabled(deviceConfigResult.auto_dosing);
-                    }
-                  }
-                }
-              }}
-            />
-          </div>
-          <div className="h-full min-h-0">
-            <AlarmsCard alarms={alarms} onAck={ackAlarm} />
-          </div>
-        </div>
+        )}
 
               {/* Footer - Teal theme */}
               <footer className="text-center pt-12 pb-6 border-t border-gray-100 mt-12">
@@ -1232,7 +1371,7 @@ const Dashboard = () => {
                     Powered by REDtone IOT
                   </p>
                   <p className="text-sm font-medium text-gray-500">
-                    © 2025 All Rights Reserved
+                    © 2025 All Rights Reserved{fwVersion ? ` · v${fwVersion}` : ''}
                   </p>
                   <div className="flex items-center gap-2 mt-2">
                     <div className="w-2 h-2 bg-primary rounded-full"></div>

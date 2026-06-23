@@ -2,15 +2,28 @@ import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Bell, Check, AlertCircle, AlertTriangle, Info, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { Alarm } from '@/hooks/use-alarms';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  Bell,
+  Check,
+  AlertCircle,
+  AlertTriangle,
+  Info,
+  RotateCcw,
+  // ChevronLeft and ChevronRight restored here if pagination is brought back
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import type { AlarmEvent } from '@/hooks/use-alarms';
 
 interface AlarmsCardProps {
-  alarms: Alarm[];
-  onAck: (id: string) => void;
+  alarmEvents: AlarmEvent[];
+  onAck: (eventId: string) => void;
+  onResetAutoDosing?: () => Promise<void>;
 }
 
-const ITEMS_PER_PAGE = 4;
+const ITEMS_PER_PAGE = 5;
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const severityIcon = {
   critical: AlertCircle,
@@ -18,16 +31,143 @@ const severityIcon = {
   info: Info,
 };
 
-const AlarmsCard = ({ alarms, onAck }: AlarmsCardProps) => {
-  const [page, setPage] = useState(1);
+const severityIconColor: Record<string, string> = {
+  critical: 'text-red-500',
+  warning: 'text-amber-500',
+  info: 'text-blue-400',
+};
 
-  const activeAlarms = alarms.filter(a => !a.acked);
-  const ackedAlarms = alarms.filter(a => a.acked);
-  const allAlarms = [...activeAlarms, ...ackedAlarms];
+function fmtTime(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const h = d.getHours();
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = String(h % 12 || 12).padStart(2, '0');
+  const hm = `${h12}:${mm}${ampm}`;
+  if (d.toDateString() === now.toDateString()) return hm;
+  const day = String(d.getDate()).padStart(2, '0');
+  const mon = d.toLocaleString('default', { month: 'short' });
+  return `${day} ${mon} ${hm}`;
+}
 
-  const totalPages = Math.max(1, Math.ceil(allAlarms.length / ITEMS_PER_PAGE));
-  const safePage = Math.min(page, totalPages);
-  const pageAlarms = allAlarms.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
+// ─── Sub-components ───────────────────────────────────────────────────────────
+
+function StatusBadge({ status }: { status: AlarmEvent['status'] }) {
+  if (status === 'active') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-600 border border-red-200 whitespace-nowrap">
+        <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
+        Active
+      </span>
+    );
+  }
+  if (status === 'acked') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-500 border border-gray-200 whitespace-nowrap">
+        <span className="h-1.5 w-1.5 rounded-full bg-gray-400" />
+        Acknowledged
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-600 border border-emerald-200 whitespace-nowrap">
+      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+      Normalized
+    </span>
+  );
+}
+
+function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (id: string) => void; onResetAutoDosing?: () => Promise<void> }) {
+  const [resetting, setResetting] = useState(false);
+  const Icon = severityIcon[evt.severity];
+  const iconColor = severityIconColor[evt.severity];
+
+  const isActive = evt.status === 'active';
+  const isAcked = evt.status === 'acked';
+  const isNormalized = evt.status === 'normalized';
+
+  const resolvedTime =
+    isNormalized && evt.normalizedAt
+      ? fmtTime(evt.normalizedAt)
+      : isAcked && evt.ackedAt
+      ? fmtTime(evt.ackedAt)
+      : null;
+
+  const byName =
+    isAcked || isNormalized
+      ? (evt.ackedByName ?? (isNormalized ? 'System' : null))
+      : null;
+
+  return (
+    <TableRow className={cn(isAcked && 'opacity-60')}>
+      {/* py-2 on all cells = compact rows; remove py-2 to restore default p-4 row height */}
+      <TableCell className="w-8 pl-4 pr-1 py-2">
+        <Icon className={cn('h-4 w-4 shrink-0', iconColor)} />
+      </TableCell>
+      <TableCell className="text-sm py-2">
+        {evt.message}
+      </TableCell>
+      <TableCell className="w-[72px] text-xs text-muted-foreground whitespace-nowrap text-center py-2">
+        {fmtTime(evt.triggeredAt)}
+      </TableCell>
+      <TableCell className="w-[120px] text-center py-2">
+        <StatusBadge status={evt.status} />
+      </TableCell>
+      <TableCell className="w-[72px] text-xs text-muted-foreground whitespace-nowrap text-center py-2">
+        {resolvedTime ?? <span className="italic text-slate-400">—</span>}
+      </TableCell>
+      <TableCell className="w-[80px] text-xs text-muted-foreground text-center py-2">
+        {byName ?? <span className="italic text-slate-400">—</span>}
+      </TableCell>
+      <TableCell className="w-[44px] pr-3 py-2">
+        {isActive && evt.alarmId === 'auto_dosing_alarm' && onResetAutoDosing ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={resetting}
+            onClick={async () => {
+              setResetting(true);
+              await onResetAutoDosing();
+              setResetting(false);
+              onAck(evt.eventId);
+            }}
+            className="h-6 w-6 p-0 rounded-full text-muted-foreground hover:text-foreground"
+            title="Reset auto-dosing"
+          >
+            <RotateCcw className={cn('h-3 w-3', resetting && 'animate-spin')} />
+          </Button>
+        ) : isActive ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => onAck(evt.eventId)}
+            className="h-6 w-6 p-0 rounded-full text-muted-foreground hover:text-foreground"
+            title="Acknowledge"
+          >
+            <Check className="h-3 w-3" />
+          </Button>
+        ) : null}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+// ─── Card ────────────────────────────────────────────────────────────────────
+
+const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing }: AlarmsCardProps) => {
+  // Pagination removed — restore with: const [page, setPage] = useState(1);
+  // const totalPages = Math.max(1, Math.ceil(ordered.length / ITEMS_PER_PAGE));
+  // const safePage = Math.min(page, totalPages);
+  // const pageEvents = ordered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
+
+  const ordered = [
+    ...alarmEvents.filter(e => e.status === 'active'),
+    ...alarmEvents.filter(e => e.status === 'acked'),
+    ...alarmEvents.filter(e => e.status === 'normalized'),
+  ];
+
+  const activeCount = alarmEvents.filter(e => e.status === 'active').length;
 
   return (
     <Card className="
@@ -37,7 +177,7 @@ const AlarmsCard = ({ alarms, onAck }: AlarmsCardProps) => {
     ">
       <div className="absolute inset-0 bg-muted/20" />
 
-      <CardHeader className="pb-6 bg-muted/50 relative z-10">
+      <CardHeader className="pb-4 bg-muted/50 relative z-10 shrink-0">
         <div className="flex items-center justify-between">
           <CardTitle className="text-xl font-bold text-foreground flex items-center gap-3 tracking-tight">
             <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 shadow-lg">
@@ -46,95 +186,49 @@ const AlarmsCard = ({ alarms, onAck }: AlarmsCardProps) => {
             <span>Alarms</span>
           </CardTitle>
           <Badge
-            variant={activeAlarms.length > 0 ? 'destructive' : 'default'}
-            className={`font-semibold px-4 py-2 rounded-full text-sm border-0 ${
-              activeAlarms.length === 0 ? 'bg-primary text-primary-foreground' : ''
-            }`}
+            variant={activeCount > 0 ? 'destructive' : 'default'}
+            className={cn(
+              'font-semibold px-4 py-2 rounded-full text-sm border-0',
+              activeCount === 0 && 'bg-primary text-primary-foreground',
+            )}
           >
-            {activeAlarms.length === 0 ? 'Clear' : `${activeAlarms.length} Active`}
+            {activeCount === 0 ? 'Clear' : `${activeCount} Active`}
           </Badge>
         </div>
       </CardHeader>
 
-      <CardContent className="relative z-10 flex-1 flex flex-col p-4 gap-2">
-        {allAlarms.length === 0 ? (
-          <div className="flex items-center justify-center flex-1">
-            <p className="text-sm text-muted-foreground font-sans">No active alarms</p>
+      <CardContent className="relative z-10 flex-1 flex flex-col overflow-hidden min-h-0">
+        {ordered.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-center py-8 min-h-0">
+            <div>
+              <Bell className="h-12 w-12 mx-auto mb-3 text-slate-300" />
+              <p className="text-sm text-slate-500">No active alarms</p>
+            </div>
           </div>
         ) : (
-          <>
-            <div className="flex-1 space-y-2">
-              {pageAlarms.map(alarm => {
-                const Icon = severityIcon[alarm.severity];
-
-                if (alarm.acked) {
-                  return (
-                    <div key={alarm.id} className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5 opacity-50">
-                      <Icon className="h-4 w-4 shrink-0 text-gray-400" />
-                      <p className="flex-1 text-sm text-gray-400 font-sans line-through min-w-0">{alarm.text}</p>
-                      <span className="text-xs text-gray-500 bg-gray-200 px-2.5 py-1 rounded-md font-sans shrink-0 whitespace-nowrap">
-                        Acknowledged
-                      </span>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div key={alarm.id} className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-2.5">
-                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <p className="flex-1 text-sm font-medium text-foreground font-sans min-w-0">{alarm.text}</p>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {alarm.actionLabel && alarm.onAction && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={alarm.onAction}
-                          className="text-xs h-7 px-3 font-sans"
-                        >
-                          {alarm.actionLabel}
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onAck(alarm.id)}
-                        className="h-7 w-7 p-0 rounded-full text-muted-foreground hover:text-foreground"
-                        title="Acknowledge"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
+          <div className="rounded-xl border border-slate-300 overflow-hidden">
+            <div className="overflow-x-auto">
+              <Table className="[&_tr]:border-slate-300">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-8 pl-4 pr-1" />
+                    <TableHead>Alarm</TableHead>
+                    <TableHead className="w-[72px] text-center">Since</TableHead>
+                    <TableHead className="w-[120px] text-center">Status</TableHead>
+                    <TableHead className="w-[72px] text-center">Resolved</TableHead>
+                    <TableHead className="w-[64px] text-center">By</TableHead>
+                    <TableHead className="w-[44px]" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {ordered.map(evt => (
+                    <AlarmRow key={evt.eventId} evt={evt} onAck={onAck} onResetAutoDosing={onResetAutoDosing} />
+                  ))}
+                </TableBody>
+              </Table>
             </div>
-
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-1 border-t border-gray-100">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                  disabled={safePage === 1}
-                  className="h-7 w-7 p-0"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <span className="text-xs text-muted-foreground font-sans">
-                  {safePage} / {totalPages}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                  disabled={safePage === totalPages}
-                  className="h-7 w-7 p-0"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            )}
-          </>
+            {/* Pagination removed — restore the totalPages block above and replace ordered.map with pageEvents.map to bring it back */}
+          </div>
         )}
       </CardContent>
     </Card>

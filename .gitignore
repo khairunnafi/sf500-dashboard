@@ -22,6 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+.superpowers/
 
 # Local environment / deployment config
 railway.json
+
+# Claude Code project settings
+.claude

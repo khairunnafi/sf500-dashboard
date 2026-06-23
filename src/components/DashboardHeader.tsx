@@ -1,4 +1,5 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid } from 'lucide-react';
+import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -12,6 +13,8 @@ import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import { useEffect, useState } from 'react';
 import WifiConfigDialog from '@/components/wifi-config-dialog';
+import WeatherAnimation from '@/components/WeatherAnimation';
+import { useWeather } from '@/hooks/useWeather';
 
 interface WifiInfo {
   ssid: string;
@@ -31,6 +34,8 @@ interface DashboardHeaderProps {
   onExportClick?: () => void;
   onDeviceManagementClick?: () => void;
   onActivityClick?: () => void;
+  onEditLayoutClick?: () => void;
+  logLines?: string[];
 }
 
 const DashboardHeader = ({
@@ -43,7 +48,9 @@ const DashboardHeader = ({
   onScheduleClick,
   onExportClick,
   onDeviceManagementClick,
-  onActivityClick
+  onActivityClick,
+  onEditLayoutClick,
+  logLines = [],
 }: DashboardHeaderProps) => {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -59,6 +66,12 @@ const DashboardHeader = ({
     const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_LOCATION);
     return cached || '';
   });
+
+  // Derive city/state/country from "City, State, Country" string for weather lookup
+  const [weatherCity, weatherState, weatherCountry] = location
+    ? location.split(',').map(s => s.trim())
+    : ['', '', ''];
+  const { weatherCode, isDay } = useWeather(weatherCity || null, weatherState || null, weatherCountry || null);
 
   useEffect(() => {
     const loadData = async () => {
@@ -130,6 +143,17 @@ const DashboardHeader = ({
     });
   };
 
+  const formatLastSeen = (date: Date): string => {
+    const diff = Date.now() - date.getTime();
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 48) return `${hrs} hour${hrs === 1 ? '' : 's'} ago`;
+    const days = Math.floor(hrs / 24);
+    return `${days} days ago`;
+  };
+
   const formatDate = (date: Date) => {
     return date.toLocaleDateString('en-US', {
       month: 'short',
@@ -145,7 +169,7 @@ const DashboardHeader = ({
       relative overflow-hidden">
       {/* Background overlay */}
       <div className="absolute inset-0 bg-foreground/95"></div>
-      
+
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="flex items-start gap-4 flex-1">
           <div className="flex flex-col flex-1">
@@ -168,6 +192,11 @@ const DashboardHeader = ({
               )}
             </div>
           </div>
+          {weatherCode !== null && (
+            <div className="flex-shrink-0 opacity-80 pointer-events-none select-none self-start">
+              <WeatherAnimation weatherCode={weatherCode} isDay={isDay} width={75} height={49} />
+            </div>
+          )}
         </div>
         
         <div className="flex flex-col sm:items-end gap-3">
@@ -181,7 +210,7 @@ const DashboardHeader = ({
                 w-10 h-10 p-0 rounded-lg border-0 relative
                 ${onDeviceManagementClick ? 'cursor-pointer' : ''}
                 ${deviceStatus === 'online'
-                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : deviceStatus === 'connecting'
                   ? 'bg-amber-500 text-white hover:bg-amber-600'
                   : 'bg-red-500 text-white hover:bg-red-600'}
@@ -216,7 +245,7 @@ const DashboardHeader = ({
               className={`
                 w-10 h-10 p-0 rounded-lg border-0 relative
                 ${wifiInfo
-                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'bg-red-500 text-white hover:bg-red-600'}
                 transition-all duration-200 hover:scale-105
               `}
@@ -242,7 +271,7 @@ const DashboardHeader = ({
               onPortal={onWifiPortal ?? (() => {})}
             />
 
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
@@ -262,6 +291,17 @@ const DashboardHeader = ({
                   >
                     <Shield className="h-5 w-5 mr-3 text-destructive" />
                     <span className="font-medium text-foreground">Admin</span>
+                  </DropdownMenuItem>
+                )}
+
+                {/* Edit Layout */}
+                {onEditLayoutClick && (
+                  <DropdownMenuItem
+                    onClick={onEditLayoutClick}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <LayoutGrid className="h-5 w-5 mr-3 text-muted-foreground" />
+                    <span className="font-medium text-foreground">Layout</span>
                   </DropdownMenuItem>
                 )}
 
@@ -299,7 +339,13 @@ const DashboardHeader = ({
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-            
+
+            <DeviceConsole
+              lines={logLines}
+              deviceName={selectedDeviceName}
+              role={userProfile?.role}
+            />
+
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -328,6 +374,14 @@ const DashboardHeader = ({
                   </DropdownMenuItem>
 
                   <DropdownMenuItem
+                    onClick={() => navigate('/maintenance')}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <Wrench className="h-4 w-4 mr-3 text-muted-foreground" />
+                    <span className="font-medium text-foreground">Maintenance</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem
                     onClick={() => navigate('/helpdesk')}
                     className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
                   >
@@ -351,14 +405,14 @@ const DashboardHeader = ({
         </div>
       </div>
       
-      {/* Last update moved to bottom right corner */}
-      <div className="absolute bottom-4 right-6">
-        <div className="text-sm text-background/80 font-medium">
-          <span className="drop-shadow-sm">
-            Last update: {formatTime(lastUpdate)}
+      {/* Last seen — only shown when device is offline */}
+      {deviceStatus !== 'online' && (
+        <div className="absolute bottom-3 right-5">
+          <span className="text-xs text-background/50 drop-shadow-sm">
+            Last seen: {formatLastSeen(lastUpdate)}
           </span>
         </div>
-      </div>
+      )}
     </header>
   );
 };
