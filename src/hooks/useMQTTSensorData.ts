@@ -100,6 +100,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     state: string; samples: number; avg: number; doses_today: number; last_dose?: string;
   } | null>(null);
   const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean; amb?: boolean; rain?: boolean } | null>(null);
+  const [rescanSeq, setRescanSeq] = useState<number | null>(null);
   const [rainfall, setRainfall] = useState<number | null>(null);
   const [fwVersion, setFwVersion] = useState<string | null>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
@@ -117,6 +118,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     setWifiInfo(null);
     setAutoDosingInfo(null);
     setSensorStatus(null);
+    setRescanSeq(null);
     setRainfall(null);
     setFwVersion(null);
     setLogLines([]);
@@ -283,6 +285,10 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             setFwVersion(String(jsonData.fw));
           }
 
+          if (jsonData.rescan_seq !== undefined) {
+            setRescanSeq(Number(jsonData.rescan_seq));
+          }
+
         if (updated) {
           const now = Date.now();
           setLastMessageTimestamp(now); // Update last message timestamp
@@ -364,6 +370,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     wifiInfo,
     autoDosingInfo,
     sensorStatus,
+    rescanSeq,
     rainfall,
     fwVersion,
     logLines,

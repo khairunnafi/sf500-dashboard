@@ -92,7 +92,7 @@ const Dashboard = () => {
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const hasInitiallyLoaded = useRef(false);
-  const rescanBaselineRef = useRef<{ ec: boolean; wl: boolean; amb?: boolean; rain?: boolean } | null>(null);
+  const rescanSeqBaselineRef = useRef<number | null>(null);
   const rescanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -100,7 +100,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, rescanSeq, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -719,7 +719,7 @@ const Dashboard = () => {
       ...MQTT_CREDENTIALS,
     });
     client.once('connect', () => {
-      client.publish(topic, JSON.stringify({ cmd }), { qos: 0 }, () => {
+      client.publish(topic, JSON.stringify({ cmd }), { qos: 1 }, () => {
         client.end();
       });
     });
@@ -743,7 +743,7 @@ const Dashboard = () => {
     const suffix = deriveDeviceSuffix(selectedDeviceName);
     if (!suffix) return;
 
-    rescanBaselineRef.current = sensorStatus;
+    rescanSeqBaselineRef.current = rescanSeq;
     setIsRescanning(true);
 
     const topic = `sf500/${suffix}/device_cmd`;
@@ -753,7 +753,7 @@ const Dashboard = () => {
       ...MQTT_CREDENTIALS,
     });
     client.once('connect', () => {
-      client.publish(topic, JSON.stringify({ cmd: 'rescan' }), { qos: 0 }, () => {
+      client.publish(topic, JSON.stringify({ cmd: 'rescan' }), { qos: 1 }, () => {
         client.end();
       });
     });
@@ -770,23 +770,18 @@ const Dashboard = () => {
       setIsRescanning(false);
       toast({
         title: 'Rescan May Have Failed',
-        description: 'Device unreachable — check its connection and try again.',
+        description: 'Device unreachable. Check its connection and try again.',
         variant: 'destructive',
       });
-    }, 10000);
+    }, 25000);
   };
 
   useEffect(() => {
-    if (!isRescanning || !sensorStatus) return;
+    if (!isRescanning || rescanSeq === null || !sensorStatus) return;
 
-    const baseline = rescanBaselineRef.current;
-    const changed =
-      !baseline ||
-      baseline.ec !== sensorStatus.ec ||
-      baseline.wl !== sensorStatus.wl ||
-      baseline.amb !== sensorStatus.amb ||
-      baseline.rain !== sensorStatus.rain;
-    if (!changed) return;
+    const baseline = rescanSeqBaselineRef.current;
+    const completed = baseline === null || rescanSeq > baseline;
+    if (!completed) return;
 
     if (rescanTimeoutRef.current) {
       clearTimeout(rescanTimeoutRef.current);
@@ -809,7 +804,7 @@ const Dashboard = () => {
       title: 'Rescan Complete',
       description: found.length > 0 ? `Found: ${found.join(', ')}` : 'No sensors found',
     });
-  }, [sensorStatus, isRescanning, selectedDeviceName, toast]);
+  }, [rescanSeq, sensorStatus, isRescanning, selectedDeviceName, toast]);
 
   // Clear any in-flight rescan timeout on unmount
   useEffect(() => {
