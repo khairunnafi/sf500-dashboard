@@ -71,6 +71,17 @@ const SENSOR_TYPES = [
   { value: 'rain', label: 'Rain Sensor (rain)',min: 30, max: 30, fixed: true  },
 ];
 
+// Business rule: every device ships with exactly one wired EC and one wired
+// water-level sensor. Anything else (Ambient, Rain, and any future type) can
+// only be reached via a LoRa transparent bridge - the firmware can't tell a
+// wired sensor from a LoRa-relayed one, so we infer it from sensor type
+// instead of requiring a manual lora_node_id assignment just to know
+// "is this LoRa or wired." A manual lora_node_id link is still separately
+// used for grouping into a specific named/addressed node.
+function isLoraSensorType(sensorId: string): boolean {
+  return !sensorId.startsWith('ec_') && !sensorId.startsWith('wl_');
+}
+
 function formatSensorId(type: string, num: string): string {
   const n = parseInt(num, 10);
   if (isNaN(n) || n < 0) return '';
@@ -584,8 +595,9 @@ const AdminDevicePanel: React.FC = () => {
                               className="text-xs font-mono bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through">
                               {s.sensor_id}
                             </Badge>
-                          ) : s.lora_node_id ? (
+                          ) : (s.lora_node_id || isLoraSensorType(s.sensor_id)) ? (
                             <Badge key={s.id} variant="secondary"
+                              title={!s.lora_node_id ? 'LoRa (inferred from sensor type) - not yet linked to a specific node' : undefined}
                               className="text-xs font-mono bg-blue-50 border border-blue-200 text-blue-700">
                               {s.sensor_id}
                             </Badge>
@@ -789,10 +801,12 @@ const AdminDevicePanel: React.FC = () => {
                                 }}
                               >
                                 <Badge variant="secondary"
+                                  title={s.last_detected_at && !s.lora_node_id && isLoraSensorType(s.sensor_id)
+                                    ? 'LoRa (inferred from sensor type) - not yet linked to a specific node' : undefined}
                                   className={`font-mono text-xs flex-shrink-0${
                                     !s.last_detected_at
                                       ? ' bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through'
-                                      : s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''
+                                      : (s.lora_node_id || isLoraSensorType(s.sensor_id)) ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''
                                   }`}>
                                   {s.sensor_id}
                                 </Badge>
