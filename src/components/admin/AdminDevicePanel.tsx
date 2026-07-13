@@ -907,7 +907,7 @@ const AdminDevicePanel: React.FC = () => {
                                   </Button>
                                 </div>
                                 {nodeSensors.length === 0 ? (
-                                  <p className="text-xs text-muted-foreground italic">No sensors detected yet — reboot device</p>
+                                  <p className="text-xs text-muted-foreground italic">No sensors detected yet</p>
                                 ) : (
                                   <div className="flex flex-wrap gap-1">
                                     {nodeSensors.map((s) => (
