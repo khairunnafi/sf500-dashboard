@@ -25,32 +25,6 @@ interface DeviceRow {
   tasmota_plug_mode: string | null;
   tasmota_plug_name: string | null;
   last_heartbeat_at: string | null;
-  sensor: unknown;
-}
-
-// Mirrors the type/ID -> sensor_id mapping in getDeviceSensorPresence() (src/lib/supabase.ts),
-// applied here to device_management.sensor so we know what the device actually reported,
-// independent of what's been manually added to sensor_config.
-function parseLiveSensorIds(sensorJson: unknown): string[] {
-  let obj: unknown = sensorJson;
-  if (typeof obj === 'string') {
-    try { obj = JSON.parse(obj); } catch { return []; }
-  }
-  if (!obj || typeof obj !== 'object') return [];
-  const entries = Array.isArray(obj) ? obj : Object.values(obj);
-  const ids: string[] = [];
-  for (const entry of entries) {
-    const e = entry as { type?: unknown; ID?: unknown; id?: unknown };
-    const rawType = String(e.type ?? '').toLowerCase();
-    const rawId = String(e.ID ?? (typeof e.id === 'string' || typeof e.id === 'number' ? e.id : '') ?? '');
-    if (!rawId || !rawType) continue;
-    const padded = rawId.padStart(2, '0');
-    if (rawType.includes('ec')) ids.push(`ec_${padded}`);
-    else if (rawType.includes('wl') || rawType.includes('water')) ids.push(`wl_${padded}`);
-    else if (rawType.includes('amb')) ids.push(`amb_${padded}`);
-    else if (rawType.includes('rain')) ids.push(`rain_${padded}`);
-  }
-  return ids;
 }
 
 interface SensorRow {
@@ -172,34 +146,14 @@ const AdminDevicePanel: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, last_heartbeat_at, sensor').order('device'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, last_heartbeat_at').order('device'),
         supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
       ]);
 
       const devs: DeviceRow[] = devRes.data || [];
-      let sensors: SensorRow[] = sensorRes.data || [];
-
-      // Auto-create a sensor_config stub for any sensor the device has actually
-      // reported (device_management.sensor, written by boot/rescan) that has no
-      // config row yet, so it appears here without a manual "Add Sensor" step.
-      // Thresholds are left null - a human still has to fill those in.
-      const missingSensors: { device: string; sensor_id: string }[] = [];
-      for (const d of devs) {
-        const liveIds = parseLiveSensorIds(d.sensor);
-        const configuredIds = new Set(sensors.filter((s) => s.device === d.device).map((s) => s.sensor_id));
-        for (const id of liveIds) {
-          if (!configuredIds.has(id)) missingSensors.push({ device: d.device, sensor_id: id });
-        }
-      }
-      if (missingSensors.length > 0) {
-        const { data: created } = await supabase
-          .from('sensor_config')
-          .upsert(missingSensors, { onConflict: 'device,sensor_id' })
-          .select('id, device, sensor_id, sensor_name, lora_node_id, is_active');
-        if (created) sensors = [...sensors, ...(created as SensorRow[])];
-      }
+      const sensors: SensorRow[] = sensorRes.data || [];
       const users: UserRow[] = (userRes.data || []).map((u: any) => ({
         ...u,
         device: Array.isArray(u.device) ? u.device : [],
