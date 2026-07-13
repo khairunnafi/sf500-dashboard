@@ -1682,12 +1682,20 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             }
 
             const plugOffline = selectedRelay === '3' && plugAvailable && plugOnline === false;
-            const startDisabled = noRelayAvailable || plugOffline;
+            const refillFull = selectedRelay === '3' && plugAvailable && tasmotaPlugMode === 'refill'
+              && tankHeightMm > 0 && currentWlMm !== null && (currentWlMm / tankHeightMm) >= 0.95;
+            const fertigateOutOfRange = selectedRelay === '3' && plugAvailable && tasmotaPlugMode === 'fertigate'
+              && ecValue !== null && ecTarget !== undefined && Math.abs(ecValue - ecTarget) > 0.1;
+            const startDisabled = noRelayAvailable || plugOffline || refillFull || fertigateOutOfRange;
             const startTooltip = noRelayAvailable
               ? 'Managed by Auto-dosing'
               : plugOffline
                 ? 'Plug is offline'
-                : null;
+                : refillFull
+                  ? 'Tank already full'
+                  : fertigateOutOfRange
+                    ? 'EC out of range'
+                    : null;
 
             return (
               <div className={startTooltip ? 'relative group/start' : undefined}>
