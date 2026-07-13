@@ -82,6 +82,7 @@ const Dashboard = () => {
   );
   const [deviceLoading, setDeviceLoading] = useState(true);
   const [sensorPresence, setSensorPresence] = useState<SensorPresence | null>(null);
+  const [isRescanning, setIsRescanning] = useState(false);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
   const [tasmotaPlugTopic, setTasmotaPlugTopic] = useState<string | null>(null);
@@ -91,6 +92,8 @@ const Dashboard = () => {
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const hasInitiallyLoaded = useRef(false);
+  const rescanBaselineRef = useRef<{ ec: boolean; wl: boolean; amb?: boolean; rain?: boolean } | null>(null);
+  const rescanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { data: currentProfile, isLoading: profileLoading } = useCurrentUserProfile();
@@ -723,6 +726,98 @@ const Dashboard = () => {
     client.once('error', () => client.end());
   };
 
+  const RESCAN_BUSY_STATES = ['pre_mix', 'dosing', 'post_mix', 'cooldown', 'stabilising', 'alarm'];
+
+  const handleRescanClick = () => {
+    if (!selectedDeviceName || isRescanning) return;
+
+    if (autoDosingInfo?.state && RESCAN_BUSY_STATES.includes(autoDosingInfo.state)) {
+      toast({
+        title: "Can't Rescan Right Now",
+        description: "Auto-dosing is active. Try again once it's idle.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const suffix = deriveDeviceSuffix(selectedDeviceName);
+    if (!suffix) return;
+
+    rescanBaselineRef.current = sensorStatus;
+    setIsRescanning(true);
+
+    const topic = `sf500/${suffix}/device_cmd`;
+    const client = mqtt.connect(MQTT_BROKER, {
+      clientId: 'dash_rescan_' + Math.random().toString(16).slice(2, 8),
+      clean: true,
+      ...MQTT_CREDENTIALS,
+    });
+    client.once('connect', () => {
+      client.publish(topic, JSON.stringify({ cmd: 'rescan' }), { qos: 0 }, () => {
+        client.end();
+      });
+    });
+    client.once('error', () => client.end());
+
+    logActivity({
+      device: selectedDeviceName,
+      category: 'system',
+      action: 'Sensor rescan requested',
+      source: 'user',
+    });
+
+    rescanTimeoutRef.current = setTimeout(() => {
+      setIsRescanning(false);
+      toast({
+        title: 'Rescan May Have Failed',
+        description: 'Device unreachable — check its connection and try again.',
+        variant: 'destructive',
+      });
+    }, 10000);
+  };
+
+  useEffect(() => {
+    if (!isRescanning || !sensorStatus) return;
+
+    const baseline = rescanBaselineRef.current;
+    const changed =
+      !baseline ||
+      baseline.ec !== sensorStatus.ec ||
+      baseline.wl !== sensorStatus.wl ||
+      baseline.amb !== sensorStatus.amb ||
+      baseline.rain !== sensorStatus.rain;
+    if (!changed) return;
+
+    if (rescanTimeoutRef.current) {
+      clearTimeout(rescanTimeoutRef.current);
+      rescanTimeoutRef.current = null;
+    }
+    setIsRescanning(false);
+
+    if (selectedDeviceName) {
+      getDeviceSensorPresence(selectedDeviceName).then(setSensorPresence);
+    }
+
+    const found = [
+      sensorStatus.ec && 'EC',
+      sensorStatus.wl && 'Water Level',
+      sensorStatus.amb && 'Ambient',
+      sensorStatus.rain && 'Rain',
+    ].filter(Boolean) as string[];
+
+    toast({
+      title: 'Rescan Complete',
+      description: found.length > 0 ? `Found: ${found.join(', ')}` : 'No sensors found',
+    });
+  }, [sensorStatus, isRescanning, selectedDeviceName, toast]);
+
+  // Clear any in-flight rescan timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (rescanTimeoutRef.current) clearTimeout(rescanTimeoutRef.current);
+    };
+  }, []);
+
   const { alarmEvents, ackAlarm } = useAlarms({
     dataHistory,
     sensorStatus,
@@ -1184,6 +1279,8 @@ const Dashboard = () => {
             }}
             onWifiPortal={() => publishWifiCommand('portal')}
             onScheduleClick={() => navigate('/schedule')}
+            onRescanClick={handleRescanClick}
+            isRescanning={isRescanning}
             onExportClick={() => setIsExportDialogOpen(true)}
             onDeviceManagementClick={() => setIsDeviceSettingsOpen(true)}
             onActivityClick={() => navigate('/activity')}
