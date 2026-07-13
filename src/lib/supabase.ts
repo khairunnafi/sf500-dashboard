@@ -742,17 +742,23 @@ export async function getDeviceAutoDosingConfig(deviceName: string): Promise<{ s
   }
 }
 
-export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; error?: string }> {
+export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; tasmota_plug_mode?: 'refill' | 'fertigate' | 'custom'; tasmota_plug_name?: string | null; error?: string }> {
   try {
     const { data, error } = await supabase
       .from('device_management')
-      .select('tasmota_plug_enabled, tasmota_plug_topic')
+      .select('tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name')
       .eq('device', deviceName)
       .maybeSingle()
 
     if (error) return { success: false, error: error.message }
-    if (data) return { success: true, tasmota_plug_enabled: data.tasmota_plug_enabled ?? false, tasmota_plug_topic: data.tasmota_plug_topic ?? null }
-    return { success: true, tasmota_plug_enabled: false }
+    if (data) return {
+      success: true,
+      tasmota_plug_enabled: data.tasmota_plug_enabled ?? false,
+      tasmota_plug_topic: data.tasmota_plug_topic ?? null,
+      tasmota_plug_mode: (data.tasmota_plug_mode ?? 'custom') as 'refill' | 'fertigate' | 'custom',
+      tasmota_plug_name: data.tasmota_plug_name ?? null,
+    }
+    return { success: true, tasmota_plug_enabled: false, tasmota_plug_mode: 'custom' }
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) }
   }
@@ -770,6 +776,14 @@ export async function saveTasmotaPlugConfig(deviceName: string, enabled: boolean
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) }
   }
+}
+
+export function saveTasmotaPlugMode(deviceName: string, mode: 'refill' | 'fertigate' | 'custom'): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { tasmota_plug_mode: mode }, 'saveTasmotaPlugMode')
+}
+
+export function saveTasmotaPlugName(deviceName: string, name: string | null): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { tasmota_plug_name: name }, 'saveTasmotaPlugName')
 }
 
 // Shared helper: update a row in device_management by device name
