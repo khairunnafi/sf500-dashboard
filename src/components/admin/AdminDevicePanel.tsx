@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,6 +22,9 @@ interface DeviceRow {
   location: string | null;
   tasmota_plug_enabled: boolean | null;
   tasmota_plug_topic: string | null;
+  tasmota_plug_mode: string | null;
+  tasmota_plug_name: string | null;
+  last_heartbeat_at: string | null;
 }
 
 interface SensorRow {
@@ -119,6 +122,8 @@ const AdminDevicePanel: React.FC = () => {
   const [plugEnabled, setPlugEnabled] = useState(false);
   const [plugTopic, setPlugTopic] = useState('');
   const [savingPlug, setSavingPlug] = useState(false);
+  const [plugMode, setPlugMode] = useState<'refill' | 'fertigate' | 'custom'>('custom');
+  const [plugName, setPlugName] = useState('');
 
   // Pagination
   const PAGE_SIZE = 5;
@@ -141,7 +146,7 @@ const AdminDevicePanel: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic').order('device'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, last_heartbeat_at').order('device'),
         supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
@@ -178,8 +183,15 @@ const AdminDevicePanel: React.FC = () => {
       const ONLINE_MS = 5 * 60 * 1000;
 
       const merged: DeviceWithMeta[] = devs.map((d) => {
-        // Use sensor last seen, falling back to device_management.updated_at (firmware heartbeat every 30s)
-        const lastSeen = lastSeenMap[d.device] || (d as any).updated_at || null;
+        // Prefer whichever is more recent: sensor last seen, or last_heartbeat_at.
+        // Unlike device_management.updated_at, last_heartbeat_at is written ONLY by
+        // firmware's updateDeviceStatus() — never touched by admin/config writes — so
+        // it's safe to use as a genuine "device is reachable" signal.
+        const sensorLastSeen = lastSeenMap[d.device] || null;
+        const heartbeat = (d as any).last_heartbeat_at || null;
+        const lastSeen = sensorLastSeen && heartbeat
+          ? (new Date(sensorLastSeen).getTime() > new Date(heartbeat).getTime() ? sensorLastSeen : heartbeat)
+          : (sensorLastSeen || heartbeat || null);
         const isOnline = lastSeen ? now - new Date(lastSeen).getTime() < ONLINE_MS : false;
         const assignedUsers = users.filter((u) => u.device.includes(d.device));
         const devSensors = sensors.filter((s) => s.device === d.device);
@@ -476,6 +488,8 @@ const AdminDevicePanel: React.FC = () => {
     setPlugOpen(false);
     setPlugEnabled(device.tasmota_plug_enabled ?? false);
     setPlugTopic(device.tasmota_plug_topic ?? `${device.device}_plug`);
+    setPlugMode((device.tasmota_plug_mode as 'refill' | 'fertigate' | 'custom') ?? 'custom');
+    setPlugName(device.tasmota_plug_name ?? '');
     setDrawerOpen(true);
   };
 
@@ -954,17 +968,21 @@ const AdminDevicePanel: React.FC = () => {
                     onClick={() => setPlugOpen((o) => !o)}
                     className="flex items-center justify-between w-full text-left group"
                   >
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-semibold text-foreground tracking-wide">Smart Plug</h3>
-                      {plugEnabled && <span className="text-xs font-medium text-emerald-600">(Enabled)</span>}
-                    </div>
+                    <h3 className="text-sm font-semibold text-foreground tracking-wide">
+                      Smart Plug
+                      {plugEnabled && (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground normal-case">
+                          (1)
+                        </span>
+                      )}
+                    </h3>
                     <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${plugOpen ? 'rotate-180' : ''}`} />
                   </button>
 
                   {plugOpen && (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between rounded-xl border border-border p-4">
-                        <Label className="text-sm font-medium">Enable R3</Label>
+                        <Label className="text-sm font-medium">Enable</Label>
                         <Switch
                           className="data-[state=unchecked]:bg-slate-300"
                           checked={plugEnabled}
@@ -986,6 +1004,58 @@ const AdminDevicePanel: React.FC = () => {
                           disabled={savingPlug}
                         />
                       </div>
+
+                      {plugEnabled && (() => {
+                        const hasWlSensor = selected.sensors.some((s) => s.sensor_id.startsWith('wl_'));
+                        const hasEcSensor = selected.sensors.some((s) => s.sensor_id.startsWith('ec_'));
+                        return (
+                          <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
+                            <Label className="text-sm font-medium shrink-0">Mode</Label>
+                            <Select
+                              value={plugMode}
+                              onValueChange={async (val: 'refill' | 'fertigate' | 'custom') => {
+                                setPlugMode(val);
+                                setSavingPlug(true);
+                                try {
+                                  await saveTasmotaPlugMode(selected.device, val);
+                                } finally {
+                                  setSavingPlug(false);
+                                }
+                              }}
+                              disabled={savingPlug}
+                            >
+                              <SelectTrigger className="flex-1 h-9 text-sm border-slate-300">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="refill" disabled={!hasWlSensor} title={!hasWlSensor ? 'Requires water-level sensor' : undefined}>
+                                  Refill
+                                </SelectItem>
+                                <SelectItem value="fertigate" disabled={!hasEcSensor} title={!hasEcSensor ? 'Requires EC sensor' : undefined}>
+                                  Fertigate
+                                </SelectItem>
+                                <SelectItem value="custom">Custom</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        );
+                      })()}
+
+                      {plugEnabled && plugMode === 'custom' && (
+                        <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
+                          <Label className="text-sm font-medium shrink-0">Plug Name</Label>
+                          <Input
+                            value={plugName}
+                            onChange={(e) => setPlugName(e.target.value)}
+                            onBlur={async () => {
+                              if (plugMode !== 'custom') return;
+                              await saveTasmotaPlugName(selected.device, plugName.trim() || null);
+                            }}
+                            placeholder="Plug"
+                            className="h-8 text-sm border-slate-300"
+                          />
+                        </div>
+                      )}
 
                       {plugEnabled && (
                         <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
