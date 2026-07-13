@@ -365,7 +365,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       if (topic === MQTT_TOPIC_RELAY_STATUS) {
         try {
           const data = JSON.parse(message.toString());
-          
+
+          if (data.r3_reason === 'refill_complete') {
+            toast({ title: 'Refill stopped', description: 'Water level reached 95% — tank is full.' });
+          }
+
           // Parse expected end time (et) if present
           let expectedEndTimeMs: number | null = null;
           if (data.et) {
