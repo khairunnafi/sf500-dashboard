@@ -85,6 +85,8 @@ const Dashboard = () => {
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
   const [tasmotaPlugTopic, setTasmotaPlugTopic] = useState<string | null>(null);
+  const [tasmotaPlugMode, setTasmotaPlugMode] = useState<'refill' | 'fertigate' | 'custom'>('custom');
+  const [tasmotaPlugName, setTasmotaPlugName] = useState<string | null>(null);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -149,7 +151,7 @@ const Dashboard = () => {
     if (allowedDevices && allowedDevices.length > 0) {
       const { data, error: devicesError } = await supabase
         .from('device_management')
-        .select('id, device, mac, status, site_name, updated_at')
+        .select('id, device, mac, status, site_name, updated_at, last_heartbeat_at')
         .in('device', allowedDevices);
 
       if (devicesError) {
@@ -180,7 +182,17 @@ const Dashboard = () => {
         }
       }
 
-      devices = devices.map((d) => ({ ...d, last_seen: lastSeenMap[d.device] || null }));
+      // Prefer whichever is more recent: sensor last seen, or last_heartbeat_at.
+      // last_heartbeat_at is written only by firmware's updateDeviceStatus(), never by
+      // config writes, so — unlike updated_at — it's safe to use here too.
+      devices = devices.map((d) => {
+        const sensorLastSeen = lastSeenMap[d.device] || null;
+        const heartbeat = d.last_heartbeat_at || null;
+        const last_seen = sensorLastSeen && heartbeat
+          ? (new Date(sensorLastSeen).getTime() > new Date(heartbeat).getTime() ? sensorLastSeen : heartbeat)
+          : (sensorLastSeen || heartbeat || null);
+        return { ...d, last_seen };
+      });
     }
 
     setUserDevices(devices || []);
@@ -379,6 +391,8 @@ const Dashboard = () => {
       if (plugResult.success) {
         setTasmotaPlugEnabled(plugResult.tasmota_plug_enabled ?? false);
         setTasmotaPlugTopic(plugResult.tasmota_plug_topic ?? null);
+        setTasmotaPlugMode(plugResult.tasmota_plug_mode ?? 'custom');
+        setTasmotaPlugName(plugResult.tasmota_plug_name ?? null);
       }
       if (mixingPumpResult.success && mixingPumpResult.mixing_pump !== undefined) {
         setMixingPumpEnabled(mixingPumpResult.mixing_pump);
@@ -808,6 +822,10 @@ const Dashboard = () => {
             deviceName={selectedDeviceName}
             tasmotaPlugEnabled={tasmotaPlugEnabled}
             tasmotaPlugTopic={tasmotaPlugTopic}
+            tasmotaPlugMode={tasmotaPlugMode}
+            tasmotaPlugName={tasmotaPlugName}
+            ecValue={dataHistory.length > 0 ? dataHistory[0].ec_val / 1000 : null}
+            ecTarget={ecTarget}
             autoDosingEnabled={autoDosingEnabled}
             autoDosingInfo={autoDosingInfo}
             tankHeightMm={tankHeightMm}
