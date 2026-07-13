@@ -2735,11 +2735,31 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
 // completes, so newly-detected sensors show up without a separate manual add.
 // Idempotent: upserting with only these columns set doesn't touch existing
 // thresholds/name on rows that already exist.
+//
+// Also auto-links non-EC/WL sensors (LoRa, by the fixed-hardware rule every
+// device follows) to the device's LoRa node when there's exactly one active
+// node - with only one possible node, there's no ambiguity. Zero or multiple
+// nodes leaves lora_node_id untouched: nothing to link to, or genuinely
+// ambiguous which physical node relayed it, so that stays a manual pick.
 export async function syncSensorConfigFromPresence(deviceName: string, presence: SensorPresence): Promise<void> {
   const ids = [...presence.ec, ...presence.wl, ...presence.ambient, ...presence.rain].map((e) => e.id)
   if (ids.length === 0) return
+
+  const { data: loraNodes } = await supabase
+    .from('lora_nodes')
+    .select('id')
+    .eq('device', deviceName)
+    .eq('is_active', true)
+  const soleLoraNodeId = loraNodes && loraNodes.length === 1 ? loraNodes[0].id : null
+
   const now = new Date().toISOString()
-  const rows = ids.map((sensor_id) => ({ device: deviceName, sensor_id, last_detected_at: now }))
+  const rows = ids.map((sensor_id) => {
+    const isLoraType = !sensor_id.startsWith('ec_') && !sensor_id.startsWith('wl_')
+    const row: { device: string; sensor_id: string; last_detected_at: string; lora_node_id?: string } =
+      { device: deviceName, sensor_id, last_detected_at: now }
+    if (isLoraType && soleLoraNodeId) row.lora_node_id = soleLoraNodeId
+    return row
+  })
   await supabase.from('sensor_config').upsert(rows, { onConflict: 'device,sensor_id' })
 }
 
