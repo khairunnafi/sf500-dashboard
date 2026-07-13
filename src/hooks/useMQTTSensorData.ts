@@ -99,7 +99,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   const [autoDosingInfo, setAutoDosingInfo] = useState<{
     state: string; samples: number; avg: number; doses_today: number; last_dose?: string;
   } | null>(null);
-  const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean; amb?: boolean } | null>(null);
+  const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean; amb?: boolean; rain?: boolean } | null>(null);
   const [rainfall, setRainfall] = useState<number | null>(null);
   const [fwVersion, setFwVersion] = useState<string | null>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
@@ -275,6 +275,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
               ec: Boolean(jsonData.sensors.ec),
               wl: Boolean(jsonData.sensors.wl),
               amb: Boolean(jsonData.sensors.amb),
+              rain: Boolean(jsonData.sensors.rain),
             });
           }
 
