@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, getTasmotaPlugConfig, type SensorPresence } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence, getTasmotaPlugConfig, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -790,7 +790,10 @@ const Dashboard = () => {
     setIsRescanning(false);
 
     if (selectedDeviceName) {
-      getDeviceSensorPresence(selectedDeviceName).then(setSensorPresence);
+      getDeviceSensorPresence(selectedDeviceName).then((presence) => {
+        setSensorPresence(presence);
+        syncSensorConfigFromPresence(selectedDeviceName, presence);
+      });
     }
 
     const found = [
