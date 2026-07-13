@@ -34,6 +34,7 @@ interface SensorRow {
   sensor_name: string | null;
   lora_node_id: string | null;
   is_active: boolean;
+  last_detected_at: string | null;
 }
 
 interface LoraNodeRow {
@@ -147,7 +148,7 @@ const AdminDevicePanel: React.FC = () => {
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
         supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, last_heartbeat_at').order('device'),
-        supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
+        supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active, last_detected_at').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
       ]);
@@ -577,7 +578,13 @@ const AdminDevicePanel: React.FC = () => {
                         <span className="text-xs text-muted-foreground italic">None</span>
                       ) : (
                         d.sensors.map((s) =>
-                          s.lora_node_id ? (
+                          !s.last_detected_at ? (
+                            <Badge key={s.id} variant="secondary"
+                              title="Not confirmed by the most recent scan - may be stale"
+                              className="text-xs font-mono bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through">
+                              {s.sensor_id}
+                            </Badge>
+                          ) : s.lora_node_id ? (
                             <Badge key={s.id} variant="secondary"
                               className="text-xs font-mono bg-blue-50 border border-blue-200 text-blue-700">
                               {s.sensor_id}
@@ -782,7 +789,11 @@ const AdminDevicePanel: React.FC = () => {
                                 }}
                               >
                                 <Badge variant="secondary"
-                                  className={`font-mono text-xs flex-shrink-0${s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''}`}>
+                                  className={`font-mono text-xs flex-shrink-0${
+                                    !s.last_detected_at
+                                      ? ' bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through'
+                                      : s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''
+                                  }`}>
                                   {s.sensor_id}
                                 </Badge>
                                 <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors truncate">
@@ -790,6 +801,9 @@ const AdminDevicePanel: React.FC = () => {
                                     ? s.sensor_name
                                     : SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
                                 </span>
+                                {!s.last_detected_at && (
+                                  <span className="text-xs text-amber-600 flex-shrink-0 ml-auto">Not detected</span>
+                                )}
                               </button>
 
                               {/* Inline rename input — tick to save, click row again to cancel */}
@@ -912,7 +926,12 @@ const AdminDevicePanel: React.FC = () => {
                                   <div className="flex flex-wrap gap-1">
                                     {nodeSensors.map((s) => (
                                       <Badge key={s.id} variant="secondary"
-                                        className="font-mono text-xs bg-blue-50 border border-blue-200 text-blue-700">
+                                        title={!s.last_detected_at ? 'Not confirmed by the most recent scan - may be stale' : undefined}
+                                        className={`font-mono text-xs ${
+                                          !s.last_detected_at
+                                            ? 'bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through'
+                                            : 'bg-blue-50 border border-blue-200 text-blue-700'
+                                        }`}>
                                         {s.sensor_id}
                                       </Badge>
                                     ))}

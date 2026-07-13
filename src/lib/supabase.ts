@@ -2729,14 +2729,17 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
 
 // Creates a sensor_config stub (thresholds left null - a human still sets those)
 // for any sensor present in a SensorPresence result that doesn't have a config
-// row yet. Called after a rescan completes, so newly-detected sensors show up
-// in the Admin panel's sensor list without requiring a separate manual add.
-// Idempotent: upserting an existing device+sensor_id row with no other columns
-// set doesn't touch its existing thresholds/name.
+// row yet, and refreshes last_detected_at for every sensor still present so the
+// Admin panel can tell a genuinely stale entry (last_detected_at never updated
+// by a sync) from one that's just waiting on thresholds. Called after a rescan
+// completes, so newly-detected sensors show up without a separate manual add.
+// Idempotent: upserting with only these columns set doesn't touch existing
+// thresholds/name on rows that already exist.
 export async function syncSensorConfigFromPresence(deviceName: string, presence: SensorPresence): Promise<void> {
   const ids = [...presence.ec, ...presence.wl, ...presence.ambient, ...presence.rain].map((e) => e.id)
   if (ids.length === 0) return
-  const rows = ids.map((sensor_id) => ({ device: deviceName, sensor_id }))
+  const now = new Date().toISOString()
+  const rows = ids.map((sensor_id) => ({ device: deviceName, sensor_id, last_detected_at: now }))
   await supabase.from('sensor_config').upsert(rows, { onConflict: 'device,sensor_id' })
 }
 
