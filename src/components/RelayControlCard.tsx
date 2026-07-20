@@ -28,6 +28,10 @@ interface RelayControlCardProps {
   deviceName: string | null;
   tasmotaPlugEnabled?: boolean;
   tasmotaPlugTopic?: string | null;
+  tasmotaPlugMode?: 'refill' | 'fertigate' | 'custom';
+  tasmotaPlugName?: string | null;
+  ecValue?: number | null;
+  ecTarget?: number;
   autoDosingEnabled?: boolean;
   onAutoDosingChange?: (enabled: boolean) => void;
   autoDosingInfo?: {
@@ -44,7 +48,7 @@ interface RelayControlCardProps {
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 
-const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, tasmotaPlugEnabled = false, tasmotaPlugTopic = null, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
+const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, tasmotaPlugEnabled = false, tasmotaPlugTopic = null, tasmotaPlugMode = 'custom', tasmotaPlugName = null, ecValue = null, ecTarget, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
   const [mqttClient, setMqttClient] = useState<any>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [relayState, setRelayState] = useState<RelayState>({
@@ -361,7 +365,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       if (topic === MQTT_TOPIC_RELAY_STATUS) {
         try {
           const data = JSON.parse(message.toString());
-          
+
+          if (data.r3_reason === 'refill_complete') {
+            toast({ title: 'Refill stopped', description: 'Water level reached 95% — tank is full.' });
+          }
+
           // Parse expected end time (et) if present
           let expectedEndTimeMs: number | null = null;
           if (data.et) {
@@ -1375,10 +1383,16 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     logActivity({ device: deviceName, category: 'dosing', action: `Auto-Dosing ${newValue ? 'enabled' : 'disabled'}`, detail: { autoDosing: newValue } });
   };
 
+  const plugLabel = tasmotaPlugMode === 'refill'
+    ? 'Refill'
+    : tasmotaPlugMode === 'fertigate'
+      ? 'Fertigate'
+      : (tasmotaPlugName || 'Plug');
+
   const relays = [
     { num: 1, name: relayNames['1'] || 'Relay 1', output: relayState.relay1_output },
     { num: 2, name: relayNames['2'] || 'Relay 2', output: relayState.relay2_output },
-    ...(plugAvailable ? [{ num: 3, name: relayNames['3'] || 'Plug', output: relayState.relay3_output }] : []),
+    ...(plugAvailable ? [{ num: 3, name: plugLabel, output: relayState.relay3_output }] : []),
   ];
 
   const noRelayAvailable = isAutoDosingEnabled && isMixingPumpEnabled && !plugAvailable;
@@ -1528,7 +1542,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   return (
                     <div className="text-right leading-none">
                       <div className="flex items-center justify-end gap-1.5 mb-0.5">
-                        <span className="text-[11px] font-medium text-muted-foreground">Plug</span>
+                        <span className="text-[11px] font-medium text-muted-foreground">{plugLabel}</span>
                         <div className="auto-dosing-loader"><div /><div /><div /><div /></div>
                       </div>
                       <div className="text-xl font-bold tabular-nums text-primary">
@@ -1582,7 +1596,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     <SelectItem value="2">{relayNames['2'] || 'Relay 2'}</SelectItem>
                   )}
                   {plugAvailable && (
-                    <SelectItem value="3">{relayNames['3'] || 'Plug'}</SelectItem>
+                    <SelectItem value="3">{plugLabel}</SelectItem>
                   )}
                 </SelectContent>
               </Select>
@@ -1672,12 +1686,20 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             }
 
             const plugOffline = selectedRelay === '3' && plugAvailable && plugOnline === false;
-            const startDisabled = noRelayAvailable || plugOffline;
+            const refillFull = selectedRelay === '3' && plugAvailable && tasmotaPlugMode === 'refill'
+              && tankHeightMm > 0 && currentWlMm !== null && (currentWlMm / tankHeightMm) >= 0.95;
+            const fertigateOutOfRange = selectedRelay === '3' && plugAvailable && tasmotaPlugMode === 'fertigate'
+              && ecValue !== null && ecTarget !== undefined && Math.abs(ecValue - ecTarget) > 0.1;
+            const startDisabled = noRelayAvailable || plugOffline || refillFull || fertigateOutOfRange;
             const startTooltip = noRelayAvailable
               ? 'Managed by Auto-dosing'
               : plugOffline
                 ? 'Plug is offline'
-                : null;
+                : refillFull
+                  ? 'Tank already full'
+                  : fertigateOutOfRange
+                    ? 'EC out of range'
+                    : null;
 
             return (
               <div className={startTooltip ? 'relative group/start' : undefined}>
@@ -1769,22 +1791,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 className="flex-1 text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
               />
             </div>
-
-            {plugAvailable && (
-              <div className="flex items-center gap-4">
-                <Label htmlFor="relay-3" className="text-sm font-medium text-foreground w-20">
-                  Relay 3
-                </Label>
-                <Input
-                  id="relay-3"
-                  type="text"
-                  value={editRelayNames['3'] || 'Plug'}
-                  onChange={(e) => setEditRelayNames({ ...editRelayNames, '3': e.target.value })}
-                  placeholder="Plug"
-                  className="flex-1 text-sm py-2.5 border-border focus:border-primary focus:ring-primary/20"
-                />
-              </div>
-            )}
           </div>
 
           {/* Auto-Dosing Configuration Section */}

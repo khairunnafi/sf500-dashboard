@@ -742,17 +742,23 @@ export async function getDeviceAutoDosingConfig(deviceName: string): Promise<{ s
   }
 }
 
-export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; error?: string }> {
+export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; tasmota_plug_mode?: 'refill' | 'fertigate' | 'custom'; tasmota_plug_name?: string | null; error?: string }> {
   try {
     const { data, error } = await supabase
       .from('device_management')
-      .select('tasmota_plug_enabled, tasmota_plug_topic')
+      .select('tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name')
       .eq('device', deviceName)
       .maybeSingle()
 
     if (error) return { success: false, error: error.message }
-    if (data) return { success: true, tasmota_plug_enabled: data.tasmota_plug_enabled ?? false, tasmota_plug_topic: data.tasmota_plug_topic ?? null }
-    return { success: true, tasmota_plug_enabled: false }
+    if (data) return {
+      success: true,
+      tasmota_plug_enabled: data.tasmota_plug_enabled ?? false,
+      tasmota_plug_topic: data.tasmota_plug_topic ?? null,
+      tasmota_plug_mode: (data.tasmota_plug_mode ?? 'custom') as 'refill' | 'fertigate' | 'custom',
+      tasmota_plug_name: data.tasmota_plug_name ?? null,
+    }
+    return { success: true, tasmota_plug_enabled: false, tasmota_plug_mode: 'custom' }
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) }
   }
@@ -770,6 +776,14 @@ export async function saveTasmotaPlugConfig(deviceName: string, enabled: boolean
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) }
   }
+}
+
+export function saveTasmotaPlugMode(deviceName: string, mode: 'refill' | 'fertigate' | 'custom'): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { tasmota_plug_mode: mode }, 'saveTasmotaPlugMode')
+}
+
+export function saveTasmotaPlugName(deviceName: string, name: string | null): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { tasmota_plug_name: name }, 'saveTasmotaPlugName')
 }
 
 // Shared helper: update a row in device_management by device name
@@ -2711,6 +2725,42 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
     if (key in presence) presence[key].push(entry)
   }
   return presence
+}
+
+// Creates a sensor_config stub (thresholds left null - a human still sets those)
+// for any sensor present in a SensorPresence result that doesn't have a config
+// row yet, and refreshes last_detected_at for every sensor still present so the
+// Admin panel can tell a genuinely stale entry (last_detected_at never updated
+// by a sync) from one that's just waiting on thresholds. Called after a rescan
+// completes, so newly-detected sensors show up without a separate manual add.
+// Idempotent: upserting with only these columns set doesn't touch existing
+// thresholds/name on rows that already exist.
+//
+// Also auto-links non-EC/WL sensors (LoRa, by the fixed-hardware rule every
+// device follows) to the device's LoRa node when there's exactly one active
+// node - with only one possible node, there's no ambiguity. Zero or multiple
+// nodes leaves lora_node_id untouched: nothing to link to, or genuinely
+// ambiguous which physical node relayed it, so that stays a manual pick.
+export async function syncSensorConfigFromPresence(deviceName: string, presence: SensorPresence): Promise<void> {
+  const ids = [...presence.ec, ...presence.wl, ...presence.ambient, ...presence.rain].map((e) => e.id)
+  if (ids.length === 0) return
+
+  const { data: loraNodes } = await supabase
+    .from('lora_nodes')
+    .select('id')
+    .eq('device', deviceName)
+    .eq('is_active', true)
+  const soleLoraNodeId = loraNodes && loraNodes.length === 1 ? loraNodes[0].id : null
+
+  const now = new Date().toISOString()
+  const rows = ids.map((sensor_id) => {
+    const isLoraType = !sensor_id.startsWith('ec_') && !sensor_id.startsWith('wl_')
+    const row: { device: string; sensor_id: string; last_detected_at: string; lora_node_id?: string } =
+      { device: deviceName, sensor_id, last_detected_at: now }
+    if (isLoraType && soleLoraNodeId) row.lora_node_id = soleLoraNodeId
+    return row
+  })
+  await supabase.from('sensor_config').upsert(rows, { onConflict: 'device,sensor_id' })
 }
 
 // ─── Dashboard layout per-device ───────────────────────────────────────────

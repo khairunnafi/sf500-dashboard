@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid, RefreshCw } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,6 +31,8 @@ interface DashboardHeaderProps {
   onWifiPortal?: () => void;
   // Settings dropdown props
   onScheduleClick?: () => void;
+  onRescanClick?: () => void;
+  isRescanning?: boolean;
   onExportClick?: () => void;
   onDeviceManagementClick?: () => void;
   onActivityClick?: () => void;
@@ -46,6 +48,8 @@ const DashboardHeader = ({
   onWifiForget,
   onWifiPortal,
   onScheduleClick,
+  onRescanClick,
+  isRescanning = false,
   onExportClick,
   onDeviceManagementClick,
   onActivityClick,
@@ -324,6 +328,24 @@ const DashboardHeader = ({
                   >
                     <Calendar className="h-5 w-5 mr-3 text-muted-foreground" />
                     <span className="font-medium text-foreground">Schedule</span>
+                  </DropdownMenuItem>
+                )}
+
+                {/* Rescan Sensors */}
+                {onRescanClick && (
+                  <DropdownMenuItem
+                    onClick={onRescanClick}
+                    disabled={isRescanning}
+                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed"
+                  >
+                    {isRescanning ? (
+                      <Loader2 className="h-5 w-5 mr-3 text-muted-foreground animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-5 w-5 mr-3 text-muted-foreground" />
+                    )}
+                    <span className="font-medium text-foreground">
+                      {isRescanning ? 'Rescanning...' : 'Rescan Sensors'}
+                    </span>
                   </DropdownMenuItem>
                 )}
 

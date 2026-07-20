@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,6 +22,9 @@ interface DeviceRow {
   location: string | null;
   tasmota_plug_enabled: boolean | null;
   tasmota_plug_topic: string | null;
+  tasmota_plug_mode: string | null;
+  tasmota_plug_name: string | null;
+  last_heartbeat_at: string | null;
 }
 
 interface SensorRow {
@@ -31,6 +34,7 @@ interface SensorRow {
   sensor_name: string | null;
   lora_node_id: string | null;
   is_active: boolean;
+  last_detected_at: string | null;
 }
 
 interface LoraNodeRow {
@@ -66,6 +70,17 @@ const SENSOR_TYPES = [
   { value: 'amb',  label: 'Ambient (amb)',     min: 20, max: 22, fixed: false },
   { value: 'rain', label: 'Rain Sensor (rain)',min: 30, max: 30, fixed: true  },
 ];
+
+// Business rule: every device ships with exactly one wired EC and one wired
+// water-level sensor. Anything else (Ambient, Rain, and any future type) can
+// only be reached via a LoRa transparent bridge - the firmware can't tell a
+// wired sensor from a LoRa-relayed one, so we infer it from sensor type
+// instead of requiring a manual lora_node_id assignment just to know
+// "is this LoRa or wired." A manual lora_node_id link is still separately
+// used for grouping into a specific named/addressed node.
+function isLoraSensorType(sensorId: string): boolean {
+  return !sensorId.startsWith('ec_') && !sensorId.startsWith('wl_');
+}
 
 function formatSensorId(type: string, num: string): string {
   const n = parseInt(num, 10);
@@ -119,6 +134,8 @@ const AdminDevicePanel: React.FC = () => {
   const [plugEnabled, setPlugEnabled] = useState(false);
   const [plugTopic, setPlugTopic] = useState('');
   const [savingPlug, setSavingPlug] = useState(false);
+  const [plugMode, setPlugMode] = useState<'refill' | 'fertigate' | 'custom'>('custom');
+  const [plugName, setPlugName] = useState('');
 
   // Pagination
   const PAGE_SIZE = 5;
@@ -141,8 +158,8 @@ const AdminDevicePanel: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic').order('device'),
-        supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active').eq('is_active', true).order('sensor_id'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, last_heartbeat_at').order('device'),
+        supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active, last_detected_at').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
       ]);
@@ -178,8 +195,15 @@ const AdminDevicePanel: React.FC = () => {
       const ONLINE_MS = 5 * 60 * 1000;
 
       const merged: DeviceWithMeta[] = devs.map((d) => {
-        // Use sensor last seen, falling back to device_management.updated_at (firmware heartbeat every 30s)
-        const lastSeen = lastSeenMap[d.device] || (d as any).updated_at || null;
+        // Prefer whichever is more recent: sensor last seen, or last_heartbeat_at.
+        // Unlike device_management.updated_at, last_heartbeat_at is written ONLY by
+        // firmware's updateDeviceStatus() — never touched by admin/config writes — so
+        // it's safe to use as a genuine "device is reachable" signal.
+        const sensorLastSeen = lastSeenMap[d.device] || null;
+        const heartbeat = (d as any).last_heartbeat_at || null;
+        const lastSeen = sensorLastSeen && heartbeat
+          ? (new Date(sensorLastSeen).getTime() > new Date(heartbeat).getTime() ? sensorLastSeen : heartbeat)
+          : (sensorLastSeen || heartbeat || null);
         const isOnline = lastSeen ? now - new Date(lastSeen).getTime() < ONLINE_MS : false;
         const assignedUsers = users.filter((u) => u.device.includes(d.device));
         const devSensors = sensors.filter((s) => s.device === d.device);
@@ -476,6 +500,8 @@ const AdminDevicePanel: React.FC = () => {
     setPlugOpen(false);
     setPlugEnabled(device.tasmota_plug_enabled ?? false);
     setPlugTopic(device.tasmota_plug_topic ?? `${device.device}_plug`);
+    setPlugMode((device.tasmota_plug_mode as 'refill' | 'fertigate' | 'custom') ?? 'custom');
+    setPlugName(device.tasmota_plug_name ?? '');
     setDrawerOpen(true);
   };
 
@@ -563,8 +589,15 @@ const AdminDevicePanel: React.FC = () => {
                         <span className="text-xs text-muted-foreground italic">None</span>
                       ) : (
                         d.sensors.map((s) =>
-                          s.lora_node_id ? (
+                          !s.last_detected_at ? (
                             <Badge key={s.id} variant="secondary"
+                              title="Not confirmed by the most recent scan - may be stale"
+                              className="text-xs font-mono bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through">
+                              {s.sensor_id}
+                            </Badge>
+                          ) : (s.lora_node_id || isLoraSensorType(s.sensor_id)) ? (
+                            <Badge key={s.id} variant="secondary"
+                              title={!s.lora_node_id ? 'LoRa (inferred from sensor type) - not yet linked to a specific node' : undefined}
                               className="text-xs font-mono bg-blue-50 border border-blue-200 text-blue-700">
                               {s.sensor_id}
                             </Badge>
@@ -768,7 +801,13 @@ const AdminDevicePanel: React.FC = () => {
                                 }}
                               >
                                 <Badge variant="secondary"
-                                  className={`font-mono text-xs flex-shrink-0${s.lora_node_id ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''}`}>
+                                  title={s.last_detected_at && !s.lora_node_id && isLoraSensorType(s.sensor_id)
+                                    ? 'LoRa (inferred from sensor type) - not yet linked to a specific node' : undefined}
+                                  className={`font-mono text-xs flex-shrink-0${
+                                    !s.last_detected_at
+                                      ? ' bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through'
+                                      : (s.lora_node_id || isLoraSensorType(s.sensor_id)) ? ' bg-blue-50 border border-blue-200 text-blue-700' : ''
+                                  }`}>
                                   {s.sensor_id}
                                 </Badge>
                                 <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors truncate">
@@ -776,6 +815,9 @@ const AdminDevicePanel: React.FC = () => {
                                     ? s.sensor_name
                                     : SENSOR_TYPES.find((t) => s.sensor_id.startsWith(t.value + '_'))?.label.split(' (')[0] ?? 'Unknown'}
                                 </span>
+                                {!s.last_detected_at && (
+                                  <span className="text-xs text-amber-600 flex-shrink-0 ml-auto">Not detected</span>
+                                )}
                               </button>
 
                               {/* Inline rename input — tick to save, click row again to cancel */}
@@ -893,12 +935,17 @@ const AdminDevicePanel: React.FC = () => {
                                   </Button>
                                 </div>
                                 {nodeSensors.length === 0 ? (
-                                  <p className="text-xs text-muted-foreground italic">No sensors detected yet — reboot device</p>
+                                  <p className="text-xs text-muted-foreground italic">No sensors detected yet</p>
                                 ) : (
                                   <div className="flex flex-wrap gap-1">
                                     {nodeSensors.map((s) => (
                                       <Badge key={s.id} variant="secondary"
-                                        className="font-mono text-xs bg-blue-50 border border-blue-200 text-blue-700">
+                                        title={!s.last_detected_at ? 'Not confirmed by the most recent scan - may be stale' : undefined}
+                                        className={`font-mono text-xs ${
+                                          !s.last_detected_at
+                                            ? 'bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through'
+                                            : 'bg-blue-50 border border-blue-200 text-blue-700'
+                                        }`}>
                                         {s.sensor_id}
                                       </Badge>
                                     ))}
@@ -954,17 +1001,21 @@ const AdminDevicePanel: React.FC = () => {
                     onClick={() => setPlugOpen((o) => !o)}
                     className="flex items-center justify-between w-full text-left group"
                   >
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-semibold text-foreground tracking-wide">Smart Plug</h3>
-                      {plugEnabled && <span className="text-xs font-medium text-emerald-600">(Enabled)</span>}
-                    </div>
+                    <h3 className="text-sm font-semibold text-foreground tracking-wide">
+                      Smart Plug
+                      {plugEnabled && (
+                        <span className="ml-2 text-xs font-medium text-emerald-600 normal-case">
+                          (Enabled)
+                        </span>
+                      )}
+                    </h3>
                     <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${plugOpen ? 'rotate-180' : ''}`} />
                   </button>
 
                   {plugOpen && (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between rounded-xl border border-border p-4">
-                        <Label className="text-sm font-medium">Enable R3</Label>
+                        <Label className="text-sm font-medium">Enable</Label>
                         <Switch
                           className="data-[state=unchecked]:bg-slate-300"
                           checked={plugEnabled}
@@ -986,6 +1037,58 @@ const AdminDevicePanel: React.FC = () => {
                           disabled={savingPlug}
                         />
                       </div>
+
+                      {plugEnabled && (() => {
+                        const hasWlSensor = selected.sensors.some((s) => s.sensor_id.startsWith('wl_'));
+                        const hasEcSensor = selected.sensors.some((s) => s.sensor_id.startsWith('ec_'));
+                        return (
+                          <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
+                            <Label className="text-sm font-medium shrink-0">Mode</Label>
+                            <Select
+                              value={plugMode}
+                              onValueChange={async (val: 'refill' | 'fertigate' | 'custom') => {
+                                setPlugMode(val);
+                                setSavingPlug(true);
+                                try {
+                                  await saveTasmotaPlugMode(selected.device, val);
+                                } finally {
+                                  setSavingPlug(false);
+                                }
+                              }}
+                              disabled={savingPlug}
+                            >
+                              <SelectTrigger className="flex-1 h-9 text-sm border-slate-300">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="refill" disabled={!hasWlSensor} title={!hasWlSensor ? 'Requires water-level sensor' : undefined}>
+                                  Refill
+                                </SelectItem>
+                                <SelectItem value="fertigate" disabled={!hasEcSensor} title={!hasEcSensor ? 'Requires EC sensor' : undefined}>
+                                  Fertigate
+                                </SelectItem>
+                                <SelectItem value="custom">Custom</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        );
+                      })()}
+
+                      {plugEnabled && plugMode === 'custom' && (
+                        <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
+                          <Label className="text-sm font-medium shrink-0">Plug Name</Label>
+                          <Input
+                            value={plugName}
+                            onChange={(e) => setPlugName(e.target.value)}
+                            onBlur={async () => {
+                              if (plugMode !== 'custom') return;
+                              await saveTasmotaPlugName(selected.device, plugName.trim() || null);
+                            }}
+                            placeholder="Plug"
+                            className="h-8 text-sm border-slate-300"
+                          />
+                        </div>
+                      )}
 
                       {plugEnabled && (
                         <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
