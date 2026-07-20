@@ -780,8 +780,14 @@ const Dashboard = () => {
     if (!isRescanning || rescanSeq === null || !sensorStatus) return;
 
     const baseline = rescanSeqBaselineRef.current;
-    const completed = baseline === null || rescanSeq > baseline;
-    if (!completed) return;
+    if (baseline === null) {
+      // No rescan_seq had arrived yet when the rescan was requested — this message
+      // is just the first one we've seen, not necessarily a response to our command.
+      // Adopt it as the real baseline and wait for a genuine increase past it.
+      rescanSeqBaselineRef.current = rescanSeq;
+      return;
+    }
+    if (rescanSeq <= baseline) return;
 
     if (rescanTimeoutRef.current) {
       clearTimeout(rescanTimeoutRef.current);
