@@ -1004,8 +1004,8 @@ const AdminDevicePanel: React.FC = () => {
                     <h3 className="text-sm font-semibold text-foreground tracking-wide">
                       Smart Plug
                       {plugEnabled && (
-                        <span className="ml-2 text-xs font-medium text-emerald-600 normal-case">
-                          (Enabled)
+                        <span className="ml-2 text-xs font-normal text-muted-foreground normal-case">
+                          (1)
                         </span>
                       )}
                     </h3>
