@@ -1695,8 +1695,6 @@ export interface UserProfile {
   full_name: string | null
   role: 'admin' | 'user' | 'technical'
   avatar_url: string | null
-  phone: string | null
-  wa_notify: boolean
   email?: string
   status?: 'active' | 'inactive' | 'suspended'
   device?: string[] | null
@@ -1854,15 +1852,6 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
     payload.role = updates.role
   }
 
-  // Handle phone update (column: phone) - only include if non-empty (column may not exist)
-  if (updates.phone) {
-    payload.phone = updates.phone
-  }
-
-  if (typeof updates.wa_notify !== 'undefined') {
-    payload.wa_notify = updates.wa_notify
-  }
-
   // Only include city and state if they're provided (they may not exist in the table)
   // We'll try to update them, but if they fail, we'll continue with other fields
   if (typeof updates.city !== 'undefined') {
@@ -1888,20 +1877,18 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
 
   // If that fails, check the error type
   if (error) {
-    // Check if error is due to missing columns (city/state/phone)
+    // Check if error is due to missing columns (city/state)
     // PGRST204 = column not found error code
     const isColumnError = error.code === 'PGRST204' ||
       error.message?.includes("Could not find the 'city' column") ||
-      error.message?.includes("Could not find the 'state' column") ||
-      error.message?.includes("Could not find the 'phone' column")
-    
+      error.message?.includes("Could not find the 'state' column")
+
     if (isColumnError) {
       // Remove potentially missing columns from payload and try again
       const payloadWithoutMissingColumns = { ...payload }
       delete payloadWithoutMissingColumns.city
       delete payloadWithoutMissingColumns.state
-      delete payloadWithoutMissingColumns.phone
-      
+
       // Retry with user_id
       const { error: retryError, data: retryData } = await supabase
         .from('user_profiles')
