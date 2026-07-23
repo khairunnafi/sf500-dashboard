@@ -19,6 +19,7 @@ interface AlarmsCardProps {
   alarmEvents: AlarmEvent[];
   onAck: (eventId: string) => void;
   onResetAutoDosing?: () => Promise<void>;
+  dataReady: boolean;
 }
 
 const ITEMS_PER_PAGE = 5;
@@ -155,7 +156,7 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (
 
 // ─── Card ────────────────────────────────────────────────────────────────────
 
-const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing }: AlarmsCardProps) => {
+const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: AlarmsCardProps) => {
   // Pagination removed — restore with: const [page, setPage] = useState(1);
   // const totalPages = Math.max(1, Math.ceil(ordered.length / ITEMS_PER_PAGE));
   // const safePage = Math.min(page, totalPages);
@@ -168,6 +169,11 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing }: AlarmsCardProps) 
   ];
 
   const activeCount = alarmEvents.filter(e => e.status === 'active').length;
+  // "Clear" claims a completed check — while we're still waiting on the first
+  // live reading this session, an empty list just means "nothing hydrated
+  // yet," not "confirmed fine." Only show that distinction when the badge
+  // would otherwise be green with nothing to back it up.
+  const isChecking = activeCount === 0 && !dataReady;
 
   return (
     <Card className="
@@ -189,10 +195,11 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing }: AlarmsCardProps) 
             variant={activeCount > 0 ? 'destructive' : 'default'}
             className={cn(
               'font-semibold px-4 py-2 rounded-full text-sm border-0',
-              activeCount === 0 && 'bg-primary text-primary-foreground',
+              activeCount === 0 && !isChecking && 'bg-primary text-primary-foreground',
+              isChecking && 'bg-slate-200 text-slate-600',
             )}
           >
-            {activeCount === 0 ? 'Clear' : `${activeCount} Active`}
+            {activeCount > 0 ? `${activeCount} Active` : isChecking ? 'Checking…' : 'Clear'}
           </Badge>
         </div>
       </CardHeader>
@@ -202,7 +209,7 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing }: AlarmsCardProps) 
           <div className="flex-1 flex items-center justify-center text-center py-8 min-h-0">
             <div>
               <Bell className="h-12 w-12 mx-auto mb-3 text-slate-300" />
-              <p className="text-sm text-slate-500">No active alarms</p>
+              <p className="text-sm text-slate-500">{isChecking ? 'Checking for alarms…' : 'No active alarms'}</p>
             </div>
           </div>
         ) : (

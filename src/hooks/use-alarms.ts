@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { logActivity } from '@/lib/supabase';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
+import { deriveDeviceSuffix } from '@/lib/device-utils';
 import type { SensorDataHistory } from './useMQTTSensorData';
+import type { AppNotificationOptions } from './useNotifications';
 
 // ─── Public types ────────────────────────────────────────────────────────────
 
@@ -122,6 +124,21 @@ function buildLogTriggeredMessage(id: AlarmId, vals: LatestValues): string {
   }
 }
 
+// Push-notification titles. Mirrors the emoji/tone of the pre-consolidation
+// checkAlertsAndNotify() copy for the two types it covered (ec/wl), and adds
+// the ones it never covered (device_offline, sensor missing, auto-dosing).
+function buildNotificationTitle(id: AlarmId): string {
+  switch (id) {
+    case 'device_offline':      return '🔌 Device Offline';
+    case 'ec_sensor_missing':   return '⚠️ EC Sensor Missing';
+    case 'wl_sensor_missing':   return '⚠️ Water Level Sensor Missing';
+    case 'ec_low':              return '🔻 EC Level LOW';
+    case 'ec_high':             return '🔺 EC Level HIGH';
+    case 'wl_low':              return '🚨 Water Level CRITICAL';
+    case 'auto_dosing_alarm':   return '🛑 Auto-Dosing Stopped';
+  }
+}
+
 function buildLogAckedMessage(id: AlarmId): string {
   switch (id) {
     case 'device_offline':      return 'Device offline alarm acknowledged';
@@ -161,6 +178,37 @@ const ALARM_LOG_TTL_MS: Record<AlarmId, number> = {
   auto_dosing_alarm: 90_000,
 };
 
+// ─── Persistence ─────────────────────────────────────────────────────────────
+// alarmEvents survives page reloads / re-logins so already-open alarms don't
+// vanish behind a "Clear" badge and re-run their debounce from zero.
+
+function getAlarmEventsStorageKey(deviceName: string | null): string | null {
+  const suffix = deriveDeviceSuffix(deviceName);
+  return suffix ? `${STORAGE_KEYS.ALARM_EVENTS_PREFIX}${suffix}` : null;
+}
+
+function loadPersistedAlarmEvents(deviceName: string | null): AlarmEvent[] {
+  const key = getAlarmEventsStorageKey(deviceName);
+  if (!key) return [];
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistAlarmEvents(deviceName: string | null, events: AlarmEvent[]): void {
+  const key = getAlarmEventsStorageKey(deviceName);
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(events));
+  } catch {
+    // localStorage unavailable — card just won't survive a refresh
+  }
+}
+
 function claimAlarmLog(device: string, alarmId: string, event: 'triggered' | 'normalized'): boolean {
   try {
     const key = `${STORAGE_KEYS.ALARM_LOG_PREFIX}${device}_${alarmId}_${event}`;
@@ -193,6 +241,8 @@ interface UseAlarmsParams {
   maxCapacityLitres: number;
   deviceName: string | null;
   currentUserName?: string | null;
+  notificationsEnabled?: boolean;
+  sendNotification?: (options: AppNotificationOptions) => Promise<boolean>;
 }
 
 export function useAlarms({
@@ -206,18 +256,33 @@ export function useAlarms({
   maxCapacityLitres,
   deviceName,
   currentUserName,
+  notificationsEnabled,
+  sendNotification,
 }: UseAlarmsParams) {
-  const [alarmEvents, setAlarmEvents] = useState<AlarmEvent[]>([]);
+  const [alarmEvents, setAlarmEvents] = useState<AlarmEvent[]>(() => loadPersistedAlarmEvents(deviceName));
 
   // Refs that let timer callbacks read the latest values without stale closures
   const pendingTimersRef = useRef<Map<AlarmId, ReturnType<typeof setTimeout>>>(new Map());
-  const prevActiveRef = useRef<Set<string>>(new Set());
+  const prevActiveRef = useRef<Set<string>>(
+    new Set(
+      loadPersistedAlarmEvents(deviceName)
+        .filter(e => e.status === 'active' || e.status === 'acked')
+        .map(e => e.alarmId),
+    ),
+  );
+  // Tracks which device the current state was hydrated for, so the
+  // device-switch effect below doesn't also fire (and wipe state) on mount.
+  const loadedDeviceRef = useRef(deviceName);
   const deviceNameRef = useRef(deviceName);
   const latestValuesRef = useRef<LatestValues>({
     ecMs: null, wl: null, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres,
   });
+  const notifyRef = useRef({ notificationsEnabled, sendNotification });
 
   useEffect(() => { deviceNameRef.current = deviceName; }, [deviceName]);
+  useEffect(() => {
+    notifyRef.current = { notificationsEnabled, sendNotification };
+  }, [notificationsEnabled, sendNotification]);
 
   const latest = dataHistory.length > 0 ? dataHistory[0] : null;
   const ecMs = latest ? latest.ec_val / 1000 : null;
@@ -227,12 +292,20 @@ export function useAlarms({
     latestValuesRef.current = { ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres };
   }, [ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres]);
 
-  // Clear everything when device changes
+  // Reset + rehydrate when the device actually changes (not on initial mount —
+  // state above was already hydrated for the initial deviceName).
   useEffect(() => {
+    if (deviceName === loadedDeviceRef.current) return;
+    loadedDeviceRef.current = deviceName;
+
     pendingTimersRef.current.forEach(t => clearTimeout(t));
     pendingTimersRef.current.clear();
-    prevActiveRef.current.clear();
-    setAlarmEvents([]);
+
+    const persisted = loadPersistedAlarmEvents(deviceName);
+    prevActiveRef.current = new Set(
+      persisted.filter(e => e.status === 'active' || e.status === 'acked').map(e => e.alarmId),
+    );
+    setAlarmEvents(persisted);
   }, [deviceName]);
 
   // Compute which alarm conditions are currently satisfied
@@ -247,6 +320,13 @@ export function useAlarms({
     if (autoDosingInfo?.state === 'alarm') active.add('auto_dosing_alarm');
     return active;
   }, [ecMs, wl, sensorStatus, autoDosingInfo, deviceStatus, deviceName, ecThreshold, waterlevelMin]);
+
+  // Live signals load in stages after mount/device-switch (deviceStatus starts
+  // 'connecting', sensorStatus starts null). Until both have reported real
+  // data at least once, activeAlarmIds is a conservative undercount — treat
+  // any hydrated-but-not-yet-reconfirmed alarm as "still open" rather than
+  // resolving it on incomplete information.
+  const dataReady = deviceStatus !== 'connecting' && sensorStatus !== null;
 
   // Handle alarm lifecycle transitions
   useEffect(() => {
@@ -273,7 +353,11 @@ export function useAlarms({
             status: 'active',
           };
 
-          setAlarmEvents(e => [...e, newEvent]);
+          setAlarmEvents(e => {
+            const next = [...e, newEvent];
+            persistAlarmEvents(capturedDevice, next);
+            return next;
+          });
 
           if (capturedDevice && claimAlarmLog(capturedDevice, alarmId, 'triggered')) {
             logActivity({
@@ -284,48 +368,67 @@ export function useAlarms({
               source: 'system',
             });
           }
+
+          const { notificationsEnabled: notifyEnabled, sendNotification: notify } = notifyRef.current;
+          if (notifyEnabled && notify) {
+            notify({
+              title: buildNotificationTitle(alarmId),
+              body: message,
+              tag: alarmId,
+              requireInteraction: getSeverity(alarmId) === 'critical',
+              data: { alarmId, status: 'active' },
+            });
+          }
         }, DEBOUNCE_MS[alarmId]);
 
         pendingTimersRef.current.set(alarmId, timer);
       }
     }
 
-    // Resolved: cancel pending timer or normalize the open event
-    for (const id of prev) {
-      if (!curr.has(id)) {
-        const alarmId = id as AlarmId;
-        const pending = pendingTimersRef.current.get(alarmId);
+    // Resolved: cancel pending timer or normalize the open event.
+    // Skipped until dataReady — otherwise a hydrated alarm whose live signal
+    // just hasn't arrived yet (e.g. device_offline while deviceStatus is
+    // still 'connecting') would look "resolved" on the very first tick.
+    if (dataReady) {
+      for (const id of prev) {
+        if (!curr.has(id)) {
+          const alarmId = id as AlarmId;
+          const pending = pendingTimersRef.current.get(alarmId);
 
-        if (pending !== undefined) {
-          clearTimeout(pending);
-          pendingTimersRef.current.delete(alarmId);
-        } else {
-          const capturedDevice = deviceName;
-          const normalizedAt = Date.now();
+          if (pending !== undefined) {
+            clearTimeout(pending);
+            pendingTimersRef.current.delete(alarmId);
+          } else {
+            const capturedDevice = deviceName;
+            const normalizedAt = Date.now();
 
-          setAlarmEvents(prevEvents =>
-            prevEvents.map(evt => {
-              if (evt.alarmId === alarmId && (evt.status === 'active' || evt.status === 'acked')) {
-                if (capturedDevice && claimAlarmLog(capturedDevice, alarmId, 'normalized')) {
-                  logActivity({
-                    device: capturedDevice,
-                    category: 'alarm',
-                    action: buildLogNormalizedMessage(alarmId),
-                    detail: { alarmId },
-                    source: 'system',
-                  });
+            setAlarmEvents(prevEvents => {
+              const next = prevEvents.map(evt => {
+                if (evt.alarmId === alarmId && (evt.status === 'active' || evt.status === 'acked')) {
+                  if (capturedDevice && claimAlarmLog(capturedDevice, alarmId, 'normalized')) {
+                    logActivity({
+                      device: capturedDevice,
+                      category: 'alarm',
+                      action: buildLogNormalizedMessage(alarmId),
+                      detail: { alarmId },
+                      source: 'system',
+                    });
+                  }
+                  return { ...evt, status: 'normalized' as const, normalizedAt };
                 }
-                return { ...evt, status: 'normalized' as const, normalizedAt };
-              }
-              return evt;
-            }),
-          );
+                return evt;
+              });
+              persistAlarmEvents(capturedDevice, next);
+              return next;
+            });
+          }
         }
       }
+      prevActiveRef.current = new Set(curr);
+    } else {
+      prevActiveRef.current = new Set([...prev, ...curr]);
     }
-
-    prevActiveRef.current = new Set(curr);
-  }, [activeAlarmIds, deviceName]);
+  }, [activeAlarmIds, deviceName, dataReady]);
 
   // Auto-remove normalized events after NORMALIZED_LINGER_MS.
   // Uses a string key so the effect only re-runs when the set of normalized IDs changes.
@@ -342,16 +445,18 @@ export function useAlarms({
         const next = prev.filter(
           e => e.status !== 'normalized' || !e.normalizedAt || e.normalizedAt > cutoff,
         );
-        return next.length === prev.length ? prev : next;
+        if (next.length === prev.length) return prev;
+        persistAlarmEvents(deviceName, next);
+        return next;
       });
     }, NORMALIZED_LINGER_MS);
     return () => clearTimeout(t);
-  }, [normalizedKey]);
+  }, [normalizedKey, deviceName]);
 
   const ackAlarm = useCallback(
     (eventId: string) => {
-      setAlarmEvents(prev =>
-        prev.map(evt => {
+      setAlarmEvents(prev => {
+        const next = prev.map(evt => {
           if (evt.eventId === eventId && evt.status === 'active') {
             const ackedAt = Date.now();
             const ackedByName = currentUserName ?? 'Unknown';
@@ -367,11 +472,13 @@ export function useAlarms({
             return { ...evt, status: 'acked' as const, ackedAt, ackedByName };
           }
           return evt;
-        }),
-      );
+        });
+        persistAlarmEvents(deviceName, next);
+        return next;
+      });
     },
     [deviceName, currentUserName],
   );
 
-  return { alarmEvents, ackAlarm };
+  return { alarmEvents, ackAlarm, dataReady };
 }

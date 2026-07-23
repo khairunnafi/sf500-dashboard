@@ -59,7 +59,6 @@ const Dashboard = () => {
   const [showLoadingAnimation, setShowLoadingAnimation] = useState(false);
   const [ecThreshold, setECThreshold] = useState({ min: 1.2, max: 4.0 });
   const [waterlevelMin, setWaterlevelMin] = useState(50);
-  const [waterlevelMax, setWaterlevelMax] = useState(200);
   const [exportStart, setExportStart] = useState(() => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -822,7 +821,7 @@ const Dashboard = () => {
     };
   }, []);
 
-  const { alarmEvents, ackAlarm } = useAlarms({
+  const { alarmEvents, ackAlarm, dataReady: alarmsDataReady } = useAlarms({
     dataHistory,
     sensorStatus,
     autoDosingInfo,
@@ -833,6 +832,8 @@ const Dashboard = () => {
     maxCapacityLitres,
     deviceName: selectedDeviceName,
     currentUserName: currentProfile?.full_name ?? currentProfile?.name ?? null,
+    notificationsEnabled,
+    sendNotification,
   });
 
   // ─── Dynamic card renderer ────────────────────────────────────────────────────
@@ -949,6 +950,7 @@ const Dashboard = () => {
             key="alarms"
             alarmEvents={alarmEvents}
             onAck={ackAlarm}
+            dataReady={alarmsDataReady}
             onResetAutoDosing={async () => {
               if (!selectedDeviceName) return;
               const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
@@ -1051,65 +1053,6 @@ const Dashboard = () => {
       client.end();
     });
   };
-
-  // Add notification check function
-  const checkAlertsAndNotify = (latestData: any, thresholds: any) => {
-    if (!latestData || !notificationsEnabled) return;
-
-    const ec_ms = latestData.ec_val / 1000;
-    const level = latestData.waterlevel;
-
-    // EC Alerts
-    if (ec_ms < thresholds.ec_min) {
-      sendNotification({
-        title: '🔻 EC Level LOW',
-        body: `EC: ${ec_ms.toFixed(2)} mS/cm (Min: ${thresholds.ec_min} mS/cm)\nNutrient solution may be weak.`,
-        tag: 'ec-low',
-        requireInteraction: false,
-        data: { type: 'ec', status: 'low', value: ec_ms }
-      });
-    } else if (ec_ms > thresholds.ec_max) {
-      sendNotification({
-        title: '🔺 EC Level HIGH',
-        body: `EC: ${ec_ms.toFixed(2)} mS/cm (Max: ${thresholds.ec_max} mS/cm)\nNutrient solution may be too concentrated.`,
-        tag: 'ec-high',
-        requireInteraction: false,
-        data: { type: 'ec', status: 'high', value: ec_ms }
-      });
-    }
-
-    // Water Level Alerts
-    if (level < thresholds.waterlevel_min) {
-      sendNotification({
-        title: '🚨 Water Level CRITICAL',
-        body: `Level: ${level} mmH₂O (Min: ${thresholds.waterlevel_min} mmH₂O)\nRefill reservoir immediately!`,
-        tag: 'water-critical',
-        requireInteraction: false,
-        data: { type: 'waterlevel', status: 'critical', value: level }
-      });
-    } else if (level > thresholds.waterlevel_max) {
-      sendNotification({
-        title: '⚠️ Water Level HIGH',
-        body: `Level: ${level} mmH₂O (Max: ${thresholds.waterlevel_max} mmH₂O)\nRisk of overflow.`,
-        tag: 'water-high',
-        requireInteraction: false,
-        data: { type: 'waterlevel', status: 'high', value: level }
-      });
-    }
-  };
-
-  // Add to your existing useEffect where you fetch sensor data
-  useEffect(() => {
-    if (dataHistory && dataHistory.length > 0 && notificationsEnabled) {
-      const latestData = dataHistory[0];
-      checkAlertsAndNotify(latestData, {
-        ec_min: ecThreshold.min,
-        ec_max: ecThreshold.max,
-        waterlevel_min: waterlevelMin,
-        waterlevel_max: waterlevelMax
-      });
-    }
-  }, [dataHistory, ecThreshold.min, ecThreshold.max, waterlevelMin, waterlevelMax, notificationsEnabled, sendNotification]);
 
   return (
     <>
