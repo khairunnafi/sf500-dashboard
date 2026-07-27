@@ -28,8 +28,15 @@ const ALARM_IDS = [
   'ec_low',
   'ec_high',
   'wl_low',
+  'wl_high',
   'auto_dosing_alarm',
 ] as const;
+
+// Water level "high" has no configurable ceiling (unlike waterlevelMin) —
+// max_thres on the WL sensor is already spoken for by tank height/L
+// calibration, not a spare alarm threshold. Fixed at 99% of tank height
+// per product decision (2026-07-27) rather than adding a new config field.
+const WL_HIGH_FRACTION = 0.99;
 
 type AlarmId = typeof ALARM_IDS[number];
 
@@ -43,6 +50,7 @@ const DEBOUNCE_MS: Record<AlarmId, number> = {
   ec_low:            30_000,
   ec_high:           30_000,
   wl_low:            30_000,
+  wl_high:           30_000,
   auto_dosing_alarm: 30_000,
 };
 
@@ -52,7 +60,7 @@ const NORMALIZED_LINGER_MS = 5 * 60_000;
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function getSeverity(id: AlarmId): 'critical' | 'warning' | 'info' {
-  if (id === 'device_offline' || id === 'ec_low' || id === 'wl_low') return 'critical';
+  if (id === 'device_offline' || id === 'ec_low' || id === 'wl_low' || id === 'wl_high') return 'critical';
   return 'warning';
 }
 
@@ -65,6 +73,16 @@ interface LatestValues {
   wl: number | null;
   ecThreshold: { min: number; max: number };
   waterlevelMin: number;
+  tankHeightMm: number;
+  maxCapacityLitres: number;
+}
+
+export interface WlSensorReading {
+  sensorId: string;
+  sensorName?: string;
+  present: boolean;
+  value: number | null;
+  minThreshold: number;
   tankHeightMm: number;
   maxCapacityLitres: number;
 }
@@ -95,6 +113,14 @@ function buildMessage(id: AlarmId, vals: LatestValues): string {
         ? `Water level low · ${currentL.toFixed(1)} L (min ${minL.toFixed(1)} L)`
         : `Water level low · ${wl ?? '?'} mmH₂O (min ${waterlevelMin})`;
     }
+    case 'wl_high': {
+      const maxMm = tankHeightMm * WL_HIGH_FRACTION;
+      const currentL = wl !== null ? toL(wl) : null;
+      const maxL = toL(maxMm);
+      return currentL !== null && maxL !== null
+        ? `Water level high · ${currentL.toFixed(1)} L (max ${maxL.toFixed(1)} L)`
+        : `Water level high · ${wl ?? '?'} mmH₂O (max ${maxMm.toFixed(0)})`;
+    }
     case 'auto_dosing_alarm':
       return 'Auto-dosing stopped · EC did not respond';
   }
@@ -120,6 +146,14 @@ function buildLogTriggeredMessage(id: AlarmId, vals: LatestValues): string {
         ? `Alarm triggered: Water level low · ${currentL.toFixed(1)} L (min ${minL.toFixed(1)} L)`
         : `Alarm triggered: Water level low · ${wl ?? '?'} mmH₂O (min ${waterlevelMin})`;
     }
+    case 'wl_high': {
+      const maxMm = tankHeightMm * WL_HIGH_FRACTION;
+      const currentL = wl !== null ? toL(wl) : null;
+      const maxL = toL(maxMm);
+      return currentL !== null && maxL !== null
+        ? `Alarm triggered: Water level high · ${currentL.toFixed(1)} L (max ${maxL.toFixed(1)} L)`
+        : `Alarm triggered: Water level high · ${wl ?? '?'} mmH₂O (max ${maxMm.toFixed(0)})`;
+    }
     case 'auto_dosing_alarm':   return 'Alarm triggered: Auto-dosing stopped · EC did not respond';
   }
 }
@@ -135,6 +169,7 @@ function buildNotificationTitle(id: AlarmId): string {
     case 'ec_low':              return '🔻 EC Level LOW';
     case 'ec_high':             return '🔺 EC Level HIGH';
     case 'wl_low':              return '🚨 Water Level CRITICAL';
+    case 'wl_high':             return '🌊 Water Level HIGH';
     case 'auto_dosing_alarm':   return '🛑 Auto-Dosing Stopped';
   }
 }
@@ -147,6 +182,7 @@ function buildLogAckedMessage(id: AlarmId): string {
     case 'ec_low':              return 'EC low alarm acknowledged';
     case 'ec_high':             return 'EC high alarm acknowledged';
     case 'wl_low':              return 'Water level alarm acknowledged';
+    case 'wl_high':             return 'Water level high alarm acknowledged';
     case 'auto_dosing_alarm':   return 'Auto-dosing alarm acknowledged';
   }
 }
@@ -159,6 +195,7 @@ function buildLogNormalizedMessage(id: AlarmId): string {
     case 'ec_low':              return 'Alarm normalized: EC low resolved';
     case 'ec_high':             return 'Alarm normalized: EC high resolved';
     case 'wl_low':              return 'Alarm normalized: Water level restored';
+    case 'wl_high':             return 'Alarm normalized: Water level high resolved';
     case 'auto_dosing_alarm':   return 'Alarm normalized: Auto-dosing alarm cleared';
   }
 }
@@ -175,6 +212,7 @@ const ALARM_LOG_TTL_MS: Record<AlarmId, number> = {
   ec_low:            90_000,
   ec_high:           90_000,
   wl_low:            90_000,
+  wl_high:           90_000,
   auto_dosing_alarm: 90_000,
 };
 
@@ -236,9 +274,7 @@ interface UseAlarmsParams {
   } | null;
   deviceStatus: 'online' | 'offline' | 'connecting';
   ecThreshold: { min: number; max: number };
-  waterlevelMin: number;
-  tankHeightMm: number;
-  maxCapacityLitres: number;
+  waterLevelSensors: WlSensorReading[];
   deviceName: string | null;
   currentUserName?: string | null;
   notificationsEnabled?: boolean;
@@ -251,9 +287,7 @@ export function useAlarms({
   autoDosingInfo,
   deviceStatus,
   ecThreshold,
-  waterlevelMin,
-  tankHeightMm,
-  maxCapacityLitres,
+  waterLevelSensors,
   deviceName,
   currentUserName,
   notificationsEnabled,
@@ -275,7 +309,12 @@ export function useAlarms({
   const loadedDeviceRef = useRef(deviceName);
   const deviceNameRef = useRef(deviceName);
   const latestValuesRef = useRef<LatestValues>({
-    ecMs: null, wl: null, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres,
+    ecMs: null,
+    wl: null,
+    ecThreshold,
+    waterlevelMin: waterLevelSensors[0]?.minThreshold ?? 0,
+    tankHeightMm: waterLevelSensors[0]?.tankHeightMm ?? 0,
+    maxCapacityLitres: waterLevelSensors[0]?.maxCapacityLitres ?? 0,
   });
   const notifyRef = useRef({ notificationsEnabled, sendNotification });
 
@@ -289,8 +328,15 @@ export function useAlarms({
   const wl = latest ? latest.waterlevel : null;
 
   useEffect(() => {
-    latestValuesRef.current = { ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres };
-  }, [ecMs, wl, ecThreshold, waterlevelMin, tankHeightMm, maxCapacityLitres]);
+    latestValuesRef.current = {
+      ecMs,
+      wl,
+      ecThreshold,
+      waterlevelMin: waterLevelSensors[0]?.minThreshold ?? 0,
+      tankHeightMm: waterLevelSensors[0]?.tankHeightMm ?? 0,
+      maxCapacityLitres: waterLevelSensors[0]?.maxCapacityLitres ?? 0,
+    };
+  }, [ecMs, wl, ecThreshold, waterLevelSensors]);
 
   // Reset + rehydrate when the device actually changes (not on initial mount —
   // state above was already hydrated for the initial deviceName).
@@ -316,10 +362,13 @@ export function useAlarms({
     if (sensorStatus !== null && !sensorStatus.wl) active.add('wl_sensor_missing');
     if (ecMs !== null && sensorStatus?.ec !== false && ecMs < ecThreshold.min) active.add('ec_low');
     if (ecMs !== null && sensorStatus?.ec !== false && ecMs > ecThreshold.max) active.add('ec_high');
-    if (wl !== null && sensorStatus?.wl !== false && wl < waterlevelMin) active.add('wl_low');
+    const wlMin = waterLevelSensors[0]?.minThreshold ?? 0;
+    const wlTankHeight = waterLevelSensors[0]?.tankHeightMm ?? 0;
+    if (wl !== null && sensorStatus?.wl !== false && wl < wlMin) active.add('wl_low');
+    if (wl !== null && sensorStatus?.wl !== false && wlTankHeight > 0 && wl > wlTankHeight * WL_HIGH_FRACTION) active.add('wl_high');
     if (autoDosingInfo?.state === 'alarm') active.add('auto_dosing_alarm');
     return active;
-  }, [ecMs, wl, sensorStatus, autoDosingInfo, deviceStatus, deviceName, ecThreshold, waterlevelMin]);
+  }, [ecMs, wl, sensorStatus, autoDosingInfo, deviceStatus, deviceName, ecThreshold, waterLevelSensors]);
 
   // Live signals load in stages after mount/device-switch (deviceStatus starts
   // 'connecting', sensorStatus starts null). Until both have reported real
