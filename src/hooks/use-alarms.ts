@@ -10,6 +10,8 @@ import type { AppNotificationOptions } from './useNotifications';
 export interface AlarmEvent {
   eventId: string;
   alarmId: AlarmId;
+  sensorId?: string;
+  sensorName?: string;
   severity: 'critical' | 'warning' | 'info';
   message: string;
   triggeredAt: number;
@@ -66,6 +68,22 @@ function getSeverity(id: AlarmId): 'critical' | 'warning' | 'info' {
 
 function genId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// Composite key that folds a sensor id into an AlarmId for tracking
+// purposes only (debounce timers, cross-tab dedup, the live activeAlarmIds
+// set). AlarmId itself stays a plain literal union — this key never leaves
+// use-alarms.ts as a public type. Device-level alarms (no sensorId) use the
+// bare alarmId, identical to before this change.
+function trackingKey(alarmId: AlarmId, sensorId?: string): string {
+  return sensorId ? `${alarmId}:${sensorId}` : alarmId;
+}
+
+function parseTrackingKey(key: string): { alarmId: AlarmId; sensorId?: string } {
+  const i = key.indexOf(':');
+  return i === -1
+    ? { alarmId: key as AlarmId }
+    : { alarmId: key.slice(0, i) as AlarmId, sensorId: key.slice(i + 1) };
 }
 
 interface LatestValues {
@@ -247,13 +265,13 @@ function persistAlarmEvents(deviceName: string | null, events: AlarmEvent[]): vo
   }
 }
 
-function claimAlarmLog(device: string, alarmId: string, event: 'triggered' | 'normalized'): boolean {
+function claimAlarmLog(device: string, key: string, alarmId: AlarmId, event: 'triggered' | 'normalized'): boolean {
   try {
-    const key = `${STORAGE_KEYS.ALARM_LOG_PREFIX}${device}_${alarmId}_${event}`;
-    const last = localStorage.getItem(key);
-    const ttl = ALARM_LOG_TTL_MS[alarmId as AlarmId] ?? 90_000;
+    const storageKey = `${STORAGE_KEYS.ALARM_LOG_PREFIX}${device}_${key}_${event}`;
+    const last = localStorage.getItem(storageKey);
+    const ttl = ALARM_LOG_TTL_MS[alarmId] ?? 90_000;
     if (last && Date.now() - Number(last) < ttl) return false;
-    localStorage.setItem(key, String(Date.now()));
+    localStorage.setItem(storageKey, String(Date.now()));
     return true;
   } catch {
     return true; // if localStorage is unavailable, allow the log
