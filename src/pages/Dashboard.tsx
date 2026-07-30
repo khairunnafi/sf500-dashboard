@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger, DialogPortal } from '@/components/ui/dialog';
 import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence, getTasmotaPlugConfig, getDeviceAlertsEnabled, setDeviceAlertsEnabled, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
@@ -22,7 +22,7 @@ import { LayoutEditor } from '@/components/LayoutEditor';
 import type { CardInstance } from '@/lib/card-registry';
 
 import { Button } from '@/components/ui/button';
-import { Download, Bell, BellOff, Settings, Smartphone, Calendar, Plus, Trash2, Circle } from 'lucide-react';
+import { Download, Bell, BellOff, Settings, Calendar, Plus, Trash2, Circle, MoreVertical, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/hooks/use-toast';
 import { useNavigate } from 'react-router-dom';
@@ -82,6 +82,8 @@ const Dashboard = () => {
     () => localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME),
   );
   const [deviceLoading, setDeviceLoading] = useState(true);
+  const [devicePage, setDevicePage] = useState(1);
+  const DEVICE_PAGE_SIZE = 5;
   const [sensorPresence, setSensorPresence] = useState<SensorPresence | null>(null);
   const [isRescanning, setIsRescanning] = useState(false);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
@@ -133,101 +135,125 @@ const Dashboard = () => {
 
   const loadUserDevices = useCallback(async () => {
     setDeviceLoading(true);
-    const { supabase } = await import('@/lib/supabase');
-    
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      setDeviceLoading(false);
-      return;
-    }
+    try {
+      const { supabase } = await import('@/lib/supabase');
 
-    // Use devices from profile if available; fall back to the last selected device
-    // so that a freshly linked device (stored in localStorage) is picked up
-    let allowedDevices: string[] = currentProfile?.device ?? [];
-    if (!allowedDevices || allowedDevices.length === 0) {
-      const savedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
-      if (savedDeviceName) {
-        allowedDevices = [savedDeviceName];
-      }
-    }
-
-    let devices: any[] = [];
-    if (allowedDevices && allowedDevices.length > 0) {
-      const { data, error: devicesError } = await supabase
-        .from('device_management')
-        .select('id, device, mac, status, site_name, updated_at, last_heartbeat_at')
-        .in('device', allowedDevices);
-
-      if (devicesError) {
-        console.error('Error fetching devices:', devicesError);
-      } else {
-        devices = data || [];
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        return;
       }
 
-      // Fetch true "last seen" from sensor_metrics (firmware-only writes) so that
-      // dashboard config changes don't pollute the online/offline timestamp.
-      const lastSeenMap: Record<string, string> = {};
-      const { data: rpcData, error: rpcError } = await supabase.rpc('get_device_last_seen');
-      if (!rpcError && rpcData) {
-        (rpcData as any[]).forEach((row) => { lastSeenMap[row.device] = row.last_seen; });
-      } else {
-        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-        const { data: lsData } = await supabase
-          .from('sensor_metrics')
-          .select('device, updated_at')
-          .in('device', allowedDevices)
-          .gte('updated_at', since)
-          .order('updated_at', { ascending: false })
-          .limit(200);
-        if (lsData) {
-          lsData.forEach((row: { device: string; updated_at: string }) => {
-            if (!lastSeenMap[row.device]) lastSeenMap[row.device] = row.updated_at;
-          });
+      // Query the profile's device list directly rather than trusting the React
+      // Query–cached `currentProfile` — that cache can still be stale for a moment
+      // right after this component mounts (e.g. navigating back from Device
+      // Registration), which was causing a freshly-linked device to go missing
+      // from this list until a manual page reload.
+      const { data: profileRow, error: profileRowError } = await supabase
+        .from('user_profiles')
+        .select('device')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (profileRowError) {
+        console.error('Error fetching profile devices:', profileRowError);
+      }
+
+      // Fall back to the last selected device (localStorage) so that a freshly
+      // linked device is picked up even if the profile row read above fails.
+      let allowedDevices: string[] = Array.isArray(profileRow?.device) ? profileRow.device.filter(Boolean) : [];
+      if (!allowedDevices || allowedDevices.length === 0) {
+        const savedDeviceName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
+        if (savedDeviceName) {
+          allowedDevices = [savedDeviceName];
         }
       }
 
-      // Prefer whichever is more recent: sensor last seen, or last_heartbeat_at.
-      // last_heartbeat_at is written only by firmware's updateDeviceStatus(), never by
-      // config writes, so — unlike updated_at — it's safe to use here too.
-      devices = devices.map((d) => {
-        const sensorLastSeen = lastSeenMap[d.device] || null;
-        const heartbeat = d.last_heartbeat_at || null;
-        const last_seen = sensorLastSeen && heartbeat
-          ? (new Date(sensorLastSeen).getTime() > new Date(heartbeat).getTime() ? sensorLastSeen : heartbeat)
-          : (sensorLastSeen || heartbeat || null);
-        return { ...d, last_seen };
-      });
-    }
+      let devices: any[] = [];
+      if (allowedDevices && allowedDevices.length > 0) {
+        const { data, error: devicesError } = await supabase
+          .from('device_management')
+          .select('id, device, mac, status, site_name, updated_at, last_heartbeat_at')
+          .in('device', allowedDevices);
 
-    setUserDevices(devices || []);
+        if (devicesError) {
+          console.error('Error fetching devices:', devicesError);
+        } else {
+          devices = data || [];
+        }
 
-    if (devices && devices.length > 0) {
-      // Prefer the device previously selected in localStorage, if present
-      const savedMac = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
-      const savedName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
-      const preferred =
-        devices.find((d) => savedMac && d.mac === savedMac) ||
-        devices.find((d) => savedName && d.device === savedName) ||
-        devices[0];
+        // Fetch true "last seen" from sensor_metrics (firmware-only writes) so that
+        // dashboard config changes don't pollute the online/offline timestamp.
+        const lastSeenMap: Record<string, string> = {};
+        const { data: rpcData, error: rpcError } = await supabase.rpc('get_device_last_seen');
+        if (!rpcError && rpcData) {
+          (rpcData as any[]).forEach((row) => { lastSeenMap[row.device] = row.last_seen; });
+        } else {
+          const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+          const { data: lsData } = await supabase
+            .from('sensor_metrics')
+            .select('device, updated_at')
+            .in('device', allowedDevices)
+            .gte('updated_at', since)
+            .order('updated_at', { ascending: false })
+            .limit(200);
+          if (lsData) {
+            lsData.forEach((row: { device: string; updated_at: string }) => {
+              if (!lastSeenMap[row.device]) lastSeenMap[row.device] = row.updated_at;
+            });
+          }
+        }
 
-      if (preferred) {
-        handleDeviceSelect(preferred.mac, preferred.device);
+        // Prefer whichever is more recent: sensor last seen, or last_heartbeat_at.
+        // last_heartbeat_at is written only by firmware's updateDeviceStatus(), never by
+        // config writes, so — unlike updated_at — it's safe to use here too.
+        devices = devices.map((d) => {
+          const sensorLastSeen = lastSeenMap[d.device] || null;
+          const heartbeat = d.last_heartbeat_at || null;
+          const last_seen = sensorLastSeen && heartbeat
+            ? (new Date(sensorLastSeen).getTime() > new Date(heartbeat).getTime() ? sensorLastSeen : heartbeat)
+            : (sensorLastSeen || heartbeat || null);
+          return { ...d, last_seen };
+        });
       }
-    } else {
-      // Truly no devices – clear selection
-      setSelectedDeviceMAC(null);
-      setSelectedDeviceName(null);
-      localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
-      localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
+
+      setUserDevices(devices || []);
+
+      if (devices && devices.length > 0) {
+        // Prefer the device previously selected in localStorage, if present
+        const savedMac = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
+        const savedName = localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
+        const preferred =
+          devices.find((d) => savedMac && d.mac === savedMac) ||
+          devices.find((d) => savedName && d.device === savedName) ||
+          devices[0];
+
+        if (preferred) {
+          handleDeviceSelect(preferred.mac, preferred.device);
+        }
+      } else {
+        // Truly no devices – clear selection
+        setSelectedDeviceMAC(null);
+        setSelectedDeviceName(null);
+        localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_MAC);
+        localStorage.removeItem(STORAGE_KEYS.SELECTED_DEVICE_NAME);
+      }
+    } catch (error) {
+      // Never leave deviceLoading (and therefore the skeleton) stuck on — an
+      // uncaught rejection here used to leave setDeviceLoading(false) unreached.
+      console.error('Failed to load user devices', error);
+    } finally {
+      setDeviceLoading(false);
     }
-    
-    setDeviceLoading(false);
-  }, [currentProfile]);
+  }, []);
 
   useEffect(() => {
-    // Reset loading state when component mounts (navigating back to dashboard)
+    // Reset loading state once, on true mount (navigating back to dashboard) —
+    // must NOT depend on `loadUserDevices` identity, which changes on every
+    // React Query cache patch (e.g. removing a device) and would otherwise
+    // re-trigger this and unmount the dashboard (and any open dialog) back to skeleton.
     setIsInitialLoading(true);
+  }, []);
 
+  useEffect(() => {
     // Only load devices once the profile has finished loading (or failed)
     if (!profileLoading) {
       loadUserDevices();
@@ -238,9 +264,17 @@ const Dashboard = () => {
         loadUserDevices();
       }
     };
+    // DeviceRegistration.tsx dispatches this after linking a new device to the
+    // profile — refresh the list directly instead of relying on the React Query
+    // cache invalidation to win its race against this component's own mount.
+    const handleDeviceRegistered = () => loadUserDevices();
 
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
+    window.addEventListener('device-registered', handleDeviceRegistered);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('device-registered', handleDeviceRegistered);
+    };
   }, [loadUserDevices, profileLoading]);
 
   useEffect(() => {
@@ -315,10 +349,6 @@ const Dashboard = () => {
 
   const handleRemoveDevice = async (deviceName?: string | null) => {
     if (!deviceName) return;
-    const displayName = deviceName.replace(/_/g, '-').toUpperCase();
-    const confirmRemove = window.confirm(`Remove ${displayName} from your account?`);
-    if (!confirmRemove) return;
-
     setDeviceLoading(true);
     try {
       const { supabase } = await import('@/lib/supabase');
@@ -1105,6 +1135,23 @@ const Dashboard = () => {
     });
   };
 
+  // Selected device always surfaces first in the device management dialog list.
+  const sortedUserDevices = useMemo(() => {
+    return [...userDevices].sort((a, b) => {
+      const aSelected = a.mac === selectedDeviceMAC ? 0 : 1;
+      const bSelected = b.mac === selectedDeviceMAC ? 0 : 1;
+      return aSelected - bSelected;
+    });
+  }, [userDevices, selectedDeviceMAC]);
+  const deviceTotalPages = Math.max(1, Math.ceil(sortedUserDevices.length / DEVICE_PAGE_SIZE));
+  const pagedUserDevices = sortedUserDevices.slice(
+    (devicePage - 1) * DEVICE_PAGE_SIZE,
+    devicePage * DEVICE_PAGE_SIZE,
+  );
+  useEffect(() => {
+    if (devicePage > deviceTotalPages) setDevicePage(deviceTotalPages);
+  }, [devicePage, deviceTotalPages]);
+
   return (
     <>
       {/* Loading Animation Overlay */}
@@ -1310,10 +1357,8 @@ const Dashboard = () => {
         <Dialog open={isExportDialogOpen} onOpenChange={setIsExportDialogOpen}>
           <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
             <DialogHeader className="pb-6">
-              <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
-                <span className="text-lg font-semibold text-foreground">Select Date Range for Export</span>
-                <span className="text-sm font-medium text-muted-foreground mt-0.5">Export sensor data to CSV</span>
-              </DialogTitle>
+              <DialogTitle className="text-lg font-semibold text-foreground">Select Date Range for Export</DialogTitle>
+              <DialogDescription className="text-sm font-medium text-muted-foreground mt-0.5">Export sensor data to CSV</DialogDescription>
             </DialogHeader>
             
             <DatePicker
@@ -1349,21 +1394,42 @@ const Dashboard = () => {
         </Dialog>
 
         {/* Device Management Dialog */}
-        <Dialog open={isDeviceSettingsOpen} onOpenChange={setIsDeviceSettingsOpen}>
-          <DialogContent className="sm:max-w-2xl bg-white rounded-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="text-2xl font-bold text-slate-800 flex items-center gap-3">
-                <Smartphone className="h-7 w-7 text-primary" />
+        <Dialog
+          modal={false}
+          open={isDeviceSettingsOpen}
+          onOpenChange={(open) => {
+            setIsDeviceSettingsOpen(open);
+            if (open) setDevicePage(1);
+          }}
+        >
+          {isDeviceSettingsOpen && (
+            <DialogPortal>
+              <div className="fixed inset-0 z-50 bg-black/80 animate-in fade-in-0" />
+            </DialogPortal>
+          )}
+          <DialogContent
+            hideClose
+            onInteractOutside={(event) => {
+              const target = event.target as HTMLElement | null;
+              const originalType = (event as unknown as { detail?: { originalEvent?: Event } }).detail?.originalEvent?.type;
+              if (target?.closest('[data-radix-popper-content-wrapper]') || originalType === 'focusin') {
+                event.preventDefault();
+              }
+            }}
+            className="sm:max-w-xl bg-white rounded-2xl max-h-[90vh] overflow-y-auto"
+          >
+            <DialogHeader className="text-center sm:text-center">
+              <DialogTitle className="text-2xl font-bold text-slate-800">
                 Device
               </DialogTitle>
+              <DialogDescription>Select, add, or remove monitoring devices linked to your account.</DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-6 py-4">
+            <div className="space-y-4 py-3">
               {/* Device Selection */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-semibold text-slate-700 flex items-center gap-2">
-                    <div className="w-2 h-2 bg-primary rounded-full"></div>
+                  <h3 className="text-lg font-semibold text-slate-700">
                     {userDevices.length > 1 ? 'Registered Devices' : 'Current Device'}
                   </h3>
                   <Button
@@ -1378,10 +1444,20 @@ const Dashboard = () => {
                     <Plus className="h-4 w-4" />
                   </Button>
                 </div>
-                
+
                 {deviceLoading ? (
-                  <div className="bg-slate-50 border-2 border-slate-200 rounded-xl p-6 text-center">
-                    <p className="text-slate-600">Loading devices...</p>
+                  <div className="space-y-2">
+                    {[...Array(2)].map((_, i) => (
+                      <div key={i} className="border-2 border-slate-100 rounded-[2rem] px-5 py-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0 space-y-2">
+                            <Skeleton className="h-4 w-32" />
+                            <Skeleton className="h-3 w-20" />
+                          </div>
+                          <Skeleton className="h-8 w-8 rounded-md flex-shrink-0" />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : userDevices.length === 0 ? (
                   <div className="bg-orange-50 border-2 border-orange-200 rounded-xl p-6 text-center">
@@ -1389,42 +1465,33 @@ const Dashboard = () => {
                     <p className="text-sm text-orange-600 mt-1">Add a device to start monitoring</p>
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    {userDevices.map((device) => {
-                      const isSelected = selectedDeviceMAC === device.mac;
-                      const isOnlineDevice = device.last_seen
-                        ? Date.now() - new Date(device.last_seen).getTime() < 5 * 60 * 1000
-                        : false;
-                      const displayName = device.site_name || device.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE';
-                      const subName = device.device?.replace(/_/g, '-').toUpperCase() || '';
-                      const lastSeenText = device.last_seen ? timeAgo(device.last_seen) : null;
+                  <>
+                    <div className="space-y-2">
+                      {pagedUserDevices.map((device) => {
+                        const isSelected = selectedDeviceMAC === device.mac;
+                        const isOnlineDevice = device.last_seen
+                          ? Date.now() - new Date(device.last_seen).getTime() < 5 * 60 * 1000
+                          : false;
+                        const displayName = device.site_name || device.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE';
+                        const lastSeenText = device.last_seen ? timeAgo(device.last_seen) : null;
+                        const alertsOn = deviceAlertsEnabled.has(device.device);
+                        const alertsLabel = alertsOn ? 'Alerts on for this device' : 'Alerts muted for this device';
 
-                      return (
-                        <div
-                          key={device.id}
-                          className={`border-2 rounded-[2rem] px-5 py-4 shadow-sm cursor-pointer transition-all ${
-                            isSelected
-                              ? 'bg-muted border-primary'
-                              : 'bg-card border-border hover:border-primary'
-                          }`}
-                          onClick={() => handleDeviceSelect(device.mac, device.device)}
-                        >
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className={`w-12 h-12 rounded-lg flex-shrink-0 flex items-center justify-center shadow-md ${
-                                isSelected ? 'bg-primary' : 'bg-muted-foreground'
-                              }`}>
-                                <Smartphone className="h-6 w-6 text-white" />
-                              </div>
+                        return (
+                          <div
+                            key={device.id}
+                            className={`border-2 rounded-[2rem] px-5 py-3 shadow-sm cursor-pointer transition-all ${
+                              isSelected
+                                ? 'bg-muted border-primary'
+                                : 'bg-card border-border hover:border-primary'
+                            }`}
+                            onClick={() => handleDeviceSelect(device.mac, device.device)}
+                          >
+                            <div className="flex items-center justify-between gap-3">
                               <div className="min-w-0">
                                 <p className="font-semibold text-slate-800 truncate">
                                   {displayName}
                                 </p>
-                                {device.site_name && (
-                                  <p className="text-xs text-slate-500 truncate mt-0.5">
-                                    {subName}
-                                  </p>
-                                )}
                                 <p className={`text-xs font-medium mt-1 flex items-center gap-1 ${
                                   isOnlineDevice ? 'text-emerald-600' : 'text-red-500'
                                 }`}>
@@ -1436,43 +1503,79 @@ const Dashboard = () => {
                                       : 'Offline'}
                                 </p>
                               </div>
-                            </div>
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className={deviceAlertsEnabled.has(device.device) ? 'text-emerald-600 hover:text-emerald-700' : 'text-slate-400 hover:text-slate-600'}
-                                disabled={togglingDeviceAlert === device.device}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleToggleDeviceAlerts(device.device, !deviceAlertsEnabled.has(device.device));
-                                }}
-                                title={deviceAlertsEnabled.has(device.device) ? 'Alerts on for this device' : 'Alerts muted for this device'}
-                              >
-                                {deviceAlertsEnabled.has(device.device) ? (
-                                  <Bell className="h-4 w-4" />
-                                ) : (
-                                  <BellOff className="h-4 w-4" />
-                                )}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="text-slate-400 hover:text-red-600"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleRemoveDevice(device.device);
-                                }}
-                                title="Remove device"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
+                              <div className="flex-shrink-0">
+                                <DropdownMenu modal={false}>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="text-slate-400 hover:text-slate-600"
+                                      onClick={(event) => event.stopPropagation()}
+                                      title="Device options"
+                                      aria-label="Device options"
+                                    >
+                                      <MoreVertical className="h-4 w-4" aria-hidden="true" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-44">
+                                    <DropdownMenuItem
+                                      disabled={togglingDeviceAlert === device.device}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        handleToggleDeviceAlerts(device.device, !alertsOn);
+                                      }}
+                                      className="cursor-pointer"
+                                      aria-label={alertsLabel}
+                                    >
+                                      {alertsOn ? (
+                                        <BellOff className="h-3.5 w-3.5 mr-2" />
+                                      ) : (
+                                        <Bell className="h-3.5 w-3.5 mr-2" />
+                                      )}
+                                      {alertsOn ? 'Mute alerts' : 'Enable alerts'}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        handleRemoveDevice(device.device);
+                                      }}
+                                      className="cursor-pointer text-red-600 focus:text-red-600"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5 mr-2" />
+                                      Remove device
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
                             </div>
                           </div>
+                        );
+                      })}
+                    </div>
+                    {sortedUserDevices.length > DEVICE_PAGE_SIZE && (
+                      <div className="flex items-center justify-between px-1 pt-1 text-sm text-muted-foreground">
+                        <span>Page {devicePage} of {deviceTotalPages} · {sortedUserDevices.length} devices</span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setDevicePage((p) => p - 1)}
+                            disabled={devicePage === 1}
+                            className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <ChevronLeft className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDevicePage((p) => p + 1)}
+                            disabled={devicePage >= deviceTotalPages}
+                            className="p-1.5 rounded hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <ChevronRight className="h-4 w-4" />
+                          </button>
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
