@@ -3,28 +3,44 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, lazy, Suspense } from "react";
 import { supabase } from "@/lib/supabase";
-import Index from "./pages/Index";
-import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
-import Signup from "./pages/Signup";
-import ForgotPassword from "./pages/ForgotPassword";
-import ResetPassword from "./pages/ResetPassword";
-import NotFound from "./pages/NotFound";
-import Profile from "./pages/Profile";
-import Admin from "./pages/Admin";
-import DeviceRegistration from "./pages/DeviceRegistration";
-import SchedulePage from "./pages/SchedulePage";
-import Helpdesk from "./pages/Helpdesk";
-import Maintenance from "./pages/Maintenance";
-import ActivityPage from "./pages/ActivityPage";
 import InstallPrompt from "./components/InstallPrompt";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { getCurrentUserProfile } from "@/lib/supabase";
 import { STORAGE_KEYS } from "@/lib/storage-keys";
 
-export const queryClient = new QueryClient();
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Signup = lazy(() => import("./pages/Signup"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+const Profile = lazy(() => import("./pages/Profile"));
+const Admin = lazy(() => import("./pages/Admin"));
+const DeviceRegistration = lazy(() => import("./pages/DeviceRegistration"));
+const SchedulePage = lazy(() => import("./pages/SchedulePage"));
+const Helpdesk = lazy(() => import("./pages/Helpdesk"));
+const Maintenance = lazy(() => import("./pages/Maintenance"));
+const ActivityPage = lazy(() => import("./pages/ActivityPage"));
+
+const RouteLoadingSpinner = () => (
+  <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200">
+    <div className="text-center">
+      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-slate-900 mx-auto"></div>
+      <p className="mt-4 text-slate-600">Loading...</p>
+    </div>
+  </div>
+);
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 const APP_BASE_PATH = import.meta.env.PROD ? '/sf500' : '';
 
@@ -132,6 +148,14 @@ const App = () => {
     };
   }, []);
 
+  useEffect(() => {
+    // Speculatively fetch the Dashboard chunk once we know the user is signed in,
+    // so the post-login navigation doesn't wait on a fresh network round trip.
+    if (session) {
+      import("./pages/Dashboard");
+    }
+  }, [session]);
+
   const checkUserDevice = async () => {
     try {
       // Don't check devices if user is on reset-password page
@@ -153,14 +177,7 @@ const App = () => {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-slate-900 mx-auto"></div>
-          <p className="mt-4 text-slate-600">Loading...</p>
-        </div>
-      </div>
-    );
+    return <RouteLoadingSpinner />;
   }
 
   const needsDeviceRegistration =
@@ -175,7 +192,8 @@ const App = () => {
           <Sonner />
           <InstallPrompt />
           <BrowserRouter basename={APP_BASE_PATH ? APP_BASE_PATH + '/' : '/'} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-            <Routes>
+            <Suspense fallback={<RouteLoadingSpinner />}>
+              <Routes>
               {/* Public routes */}
               <Route
                 path="/login"
@@ -275,7 +293,8 @@ const App = () => {
 
               {/* 404 */}
               <Route path="*" element={<NotFound />} />
-            </Routes>
+              </Routes>
+            </Suspense>
           </BrowserRouter>
         </ErrorBoundary>
       </TooltipProvider>
