@@ -1953,12 +1953,20 @@ export async function createTelegramLinkToken(userId: string): Promise<string | 
 }
 
 /**
- * Unlink the current user's Telegram account. telegram_chat_id is
- * column-locked to service_role-only writes (a direct client update would
- * be rejected), so this goes through the unlink_telegram() RPC instead.
+ * Unlink the current user's Telegram account. A BEFORE UPDATE trigger
+ * (enforce_telegram_chat_id_service_role_only) rejects any client write to
+ * telegram_chat_id — only a service-role session (the webhook's /start
+ * handler) can set or clear it — so this goes through the unlink_telegram()
+ * RPC instead, which runs as SECURITY DEFINER.
  */
 export async function unlinkTelegram(): Promise<boolean> {
-  const { error } = await supabase.rpc('unlink_telegram')
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) {
+    console.error('❌ unlinkTelegram error: no authenticated user')
+    return false
+  }
+
+  const { error } = await supabase.rpc('unlink_telegram', { target_user_id: user.id })
   if (error) {
     console.error('❌ unlinkTelegram error:', error)
     return false
