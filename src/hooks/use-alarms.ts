@@ -329,7 +329,7 @@ export function useAlarms({
     new Set(
       loadPersistedAlarmEvents(deviceName)
         .filter(e => e.status === 'active' || e.status === 'acked')
-        .map(e => e.alarmId),
+        .map(e => trackingKey(e.alarmId, e.sensorId)),
     ),
   );
   // Tracks which device the current state was hydrated for, so the
@@ -381,7 +381,9 @@ export function useAlarms({
 
     const persisted = loadPersistedAlarmEvents(deviceName);
     prevActiveRef.current = new Set(
-      persisted.filter(e => e.status === 'active' || e.status === 'acked').map(e => e.alarmId),
+      persisted
+        .filter(e => e.status === 'active' || e.status === 'acked')
+        .map(e => trackingKey(e.alarmId, e.sensorId)),
     );
     setAlarmEvents(persisted);
   }, [deviceName]);
