@@ -1695,8 +1695,6 @@ export interface UserProfile {
   full_name: string | null
   role: 'admin' | 'user' | 'technical'
   avatar_url: string | null
-  phone: string | null
-  wa_notify: boolean
   email?: string
   status?: 'active' | 'inactive' | 'suspended'
   device?: string[] | null
@@ -1705,6 +1703,9 @@ export interface UserProfile {
   created_at?: string
   updated_at?: string
   name?: string | null
+  phone_number?: string | null
+  email_alerts_enabled?: boolean
+  telegram_chat_id?: number | null
 }
 
 /**
@@ -1854,15 +1855,6 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
     payload.role = updates.role
   }
 
-  // Handle phone update (column: phone) - only include if non-empty (column may not exist)
-  if (updates.phone) {
-    payload.phone = updates.phone
-  }
-
-  if (typeof updates.wa_notify !== 'undefined') {
-    payload.wa_notify = updates.wa_notify
-  }
-
   // Only include city and state if they're provided (they may not exist in the table)
   // We'll try to update them, but if they fail, we'll continue with other fields
   if (typeof updates.city !== 'undefined') {
@@ -1871,6 +1863,14 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
   
   if (typeof updates.state !== 'undefined') {
     payload.state = updates.state
+  }
+
+  if (typeof updates.phone_number !== 'undefined') {
+    payload.phone_number = updates.phone_number
+  }
+
+  if (typeof updates.email_alerts_enabled !== 'undefined') {
+    payload.email_alerts_enabled = updates.email_alerts_enabled
   }
 
   // Validate userId
@@ -1888,20 +1888,18 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
 
   // If that fails, check the error type
   if (error) {
-    // Check if error is due to missing columns (city/state/phone)
+    // Check if error is due to missing columns (city/state)
     // PGRST204 = column not found error code
     const isColumnError = error.code === 'PGRST204' ||
       error.message?.includes("Could not find the 'city' column") ||
-      error.message?.includes("Could not find the 'state' column") ||
-      error.message?.includes("Could not find the 'phone' column")
-    
+      error.message?.includes("Could not find the 'state' column")
+
     if (isColumnError) {
       // Remove potentially missing columns from payload and try again
       const payloadWithoutMissingColumns = { ...payload }
       delete payloadWithoutMissingColumns.city
       delete payloadWithoutMissingColumns.state
-      delete payloadWithoutMissingColumns.phone
-      
+
       // Retry with user_id
       const { error: retryError, data: retryData } = await supabase
         .from('user_profiles')
@@ -1929,6 +1927,106 @@ export async function updateUserProfile(userId: string, updates: Partial<UserPro
     }
   }
 
+  return true
+}
+
+/**
+ * Generate a short-lived, single-use token for linking the current user's
+ * Telegram account. The telegram-webhook edge function consumes it via
+ * /start <token> and writes telegram_chat_id server-side — see
+ * docs/telegram-alarms.md.
+ */
+export async function createTelegramLinkToken(userId: string): Promise<string | null> {
+  const token = crypto.randomUUID().replace(/-/g, '')
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString()
+
+  const { error } = await supabase
+    .from('telegram_link_tokens')
+    .insert({ token, user_id: userId, expires_at: expiresAt })
+
+  if (error) {
+    console.error('❌ createTelegramLinkToken error:', error)
+    return null
+  }
+
+  return token
+}
+
+/**
+ * Unlink the current user's Telegram account. A BEFORE UPDATE trigger
+ * (enforce_telegram_chat_id_service_role_only) rejects any client write to
+ * telegram_chat_id — only a service-role session (the webhook's /start
+ * handler) can set or clear it — so this goes through the unlink_telegram()
+ * RPC instead, which runs as SECURITY DEFINER.
+ */
+export async function unlinkTelegram(): Promise<boolean> {
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) {
+    console.error('❌ unlinkTelegram error: no authenticated user')
+    return false
+  }
+
+  const { error } = await supabase.rpc('unlink_telegram', { target_user_id: user.id })
+  if (error) {
+    console.error('❌ unlinkTelegram error:', error)
+    return false
+  }
+  return true
+}
+
+/**
+ * Devices the given user currently has alerts enabled for — one row per
+ * (user_id, device) in device_alert_subscriptions means alerts are ON for
+ * that device across every channel the user has available (email,
+ * Telegram, and any future channel). No row = muted. Toggled via the bell
+ * icon in the header's Device dialog.
+ */
+export async function getDeviceAlertsEnabled(userId: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('device_alert_subscriptions')
+    .select('device')
+    .eq('user_id', userId)
+
+  if (error) {
+    console.error('❌ getDeviceAlertsEnabled error:', error)
+    return []
+  }
+
+  return (data ?? []).map((row: { device: string }) => row.device)
+}
+
+/**
+ * Turn alerts on/off for one device, across every channel. RLS rejects
+ * devices outside the user's own user_profiles.device.
+ */
+export async function setDeviceAlertsEnabled(
+  userId: string,
+  device: string,
+  enabled: boolean,
+): Promise<boolean> {
+  if (enabled) {
+    const { error } = await supabase
+      .from('device_alert_subscriptions')
+      .insert({ user_id: userId, device })
+
+    // 23505 = duplicate key — already enabled, not a real failure.
+    if (error && error.code !== '23505') {
+      console.error('❌ setDeviceAlertsEnabled insert error:', error)
+      return false
+    }
+    return true
+  }
+
+  const { error } = await supabase
+    .from('device_alert_subscriptions')
+    .delete()
+    .eq('user_id', userId)
+    .eq('device', device)
+
+  if (error) {
+    console.error('❌ setDeviceAlertsEnabled delete error:', error)
+    return false
+  }
   return true
 }
 
@@ -1963,11 +2061,10 @@ export async function createNewUser(userData: {
     const { error: profileError } = await supabase
       .from('user_profiles')
       .insert([{
-        id: authData.user.id,
-        full_name: userData.full_name,
+        user_id: authData.user.id,
+        email: userData.email,
         name: userData.full_name,
         role: userData.role,
-        status: userData.status,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       }])
@@ -2356,10 +2453,10 @@ export async function logActivity({
     if (user && source === 'user') {
       const { data: profile } = await supabase
         .from('user_profiles')
-        .select('name, full_name')
+        .select('name')
         .eq('user_id', user.id)
         .maybeSingle()
-      ownerName = (profile as any)?.name ?? (profile as any)?.full_name ?? user.email?.split('@')[0] ?? null
+      ownerName = (profile as any)?.name ?? user.email?.split('@')[0] ?? null
     }
     // For alarm events, skip insert if an identical entry already exists within 5 minutes.
     // This is the server-side backstop against multi-tab race conditions in claimAlarmLog.

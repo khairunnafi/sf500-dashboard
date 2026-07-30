@@ -662,6 +662,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     mqttClient.subscribe(lwtTopic);
     mqttClient.subscribe(powerTopic);
     return () => {
+      if (mqttClient.disconnecting) return;
       mqttClient.unsubscribe(lwtTopic);
       mqttClient.unsubscribe(powerTopic);
     };

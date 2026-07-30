@@ -9,7 +9,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Edit2, Trash2, MoreVertical, Search, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Switch } from '@/components/ui/switch';
 import {
   getAllUserProfiles,
   createNewUser,
@@ -42,8 +41,6 @@ const UserManagement: React.FC = () => {
   const [editUser, setEditUser] = useState({
     full_name: '',
     role: 'user' as 'admin' | 'user' | 'technical',
-    phone: '',
-    wa_notify: false,
   });
 
   useEffect(() => { loadUsers(); }, []);
@@ -87,8 +84,6 @@ const UserManagement: React.FC = () => {
       .update({
         name: editUser.full_name,
         role: editUser.role,
-        phone: editUser.phone || null,
-        wa_notify: editUser.wa_notify,
         updated_at: new Date().toISOString(),
       })
       .eq('user_id', selectedUser.id);
@@ -116,7 +111,7 @@ const UserManagement: React.FC = () => {
 
   const openEditDialog = (user: UserProfile) => {
     setSelectedUser(user);
-    setEditUser({ full_name: user.full_name || user.name || '', role: user.role, phone: user.phone || '', wa_notify: user.wa_notify ?? false });
+    setEditUser({ full_name: user.full_name || user.name || '', role: user.role });
     setIsEditDialogOpen(true);
   };
 
@@ -324,11 +319,6 @@ const UserManagement: React.FC = () => {
               <Input value={editUser.full_name} onChange={(e) => setEditUser({ ...editUser, full_name: e.target.value })} placeholder="Enter full name" />
             </div>
             <div className="space-y-2">
-              <Label>Phone Number</Label>
-              <Input value={editUser.phone} onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })} placeholder="+60123456789" />
-              <p className="text-xs text-muted-foreground">International format — e.g. +60123456789</p>
-            </div>
-            <div className="space-y-2">
               <Label>Role</Label>
               <Select value={editUser.role} onValueChange={(v: 'admin' | 'user' | 'technical') => setEditUser({ ...editUser, role: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
@@ -338,16 +328,6 @@ const UserManagement: React.FC = () => {
                   <SelectItem value="user">User</SelectItem>
                 </SelectContent>
               </Select>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-border p-3 bg-muted/30">
-              <div>
-                <Label className="text-sm font-medium">WhatsApp Alarm Alerts</Label>
-                <p className="text-xs text-muted-foreground mt-0.5">Send alarm notifications to this user via WhatsApp</p>
-              </div>
-              <Switch
-                checked={editUser.wa_notify}
-                onCheckedChange={(v) => setEditUser({ ...editUser, wa_notify: v })}
-              />
             </div>
             <div className="flex gap-3 pt-2">
               <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setIsEditDialogOpen(false)}>Cancel</Button>

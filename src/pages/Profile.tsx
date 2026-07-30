@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { CitySearchInput } from '@/components/CitySearchInput';
+import NotificationSettingsDialog from '@/components/NotificationSettingsDialog';
 import { useToast } from '@/hooks/use-toast';
 import { getCurrentUserProfile, supabase, UserProfile, updateUserProfile, getUserLocation, saveUserLocation, getUserSiteName, saveUserSiteName } from '@/lib/supabase';
 import { userFacingError, logError } from '@/lib/errors';
@@ -22,7 +23,8 @@ import {
   Key,
   LogOut,
   CheckCircle2,
-  Map
+  Map,
+  Phone
 } from 'lucide-react';
 import {
   AlertDialog,
@@ -35,6 +37,14 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 
+// Accepts digits with an optional leading +, spaces, hyphens; 7-15 digits
+// covers real-world international numbers (E.164 max length is 15).
+const PHONE_FORMAT_REGEX = /^\+?[0-9\s-]+$/;
+function isValidPhoneNumber(phone: string): boolean {
+  const digitCount = phone.replace(/[^\d]/g, '').length;
+  return PHONE_FORMAT_REGEX.test(phone) && digitCount >= 7 && digitCount <= 15;
+}
+
 const Profile: React.FC = () => {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,11 +55,13 @@ const Profile: React.FC = () => {
   const [editedCity, setEditedCity] = useState('');
   const [editedState, setEditedState] = useState('');
   const [editedCountry, setEditedCountry] = useState('');
+  const [editedPhoneNumber, setEditedPhoneNumber] = useState('');
 
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [isSendingReset, setIsSendingReset] = useState(false);
+  const [showNotificationSettings, setShowNotificationSettings] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -90,6 +102,7 @@ const Profile: React.FC = () => {
         setEditedCity('');
         setEditedState('');
         setEditedCountry('');
+        setEditedPhoneNumber('');
         setError('User not found.');
         return;
       }
@@ -104,6 +117,7 @@ const Profile: React.FC = () => {
       setEditedCity(city);
       setEditedState(state);
       setEditedCountry(country);
+      setEditedPhoneNumber(data.phone_number || '');
     } catch (err) {
       console.error('loadProfile error', err);
       setProfile(null);
@@ -113,6 +127,7 @@ const Profile: React.FC = () => {
       setEditedCity('');
       setEditedState('');
       setEditedCountry('');
+      setEditedPhoneNumber('');
     } finally {
       setLoading(false);
     }
@@ -131,6 +146,16 @@ const Profile: React.FC = () => {
       return;
     }
 
+    const sanitizedPhone = editedPhoneNumber.trim();
+    if (sanitizedPhone && !isValidPhoneNumber(sanitizedPhone)) {
+      toast({
+        title: 'Invalid Phone Number',
+        description: 'Enter a valid phone number, e.g. +60 12-345 6789.',
+        variant: 'destructive'
+      });
+      return;
+    }
+
     setIsSaving(true);
     
     // Get the current user's ID to ensure we use the correct identifier
@@ -144,9 +169,10 @@ const Profile: React.FC = () => {
       console.error('Error getting user ID:', err);
     }
     
-    // Update profile name
+    // Update profile name and phone number
     const profileSuccess = await updateUserProfile(userIdToUse, {
-      full_name: sanitizedName
+      full_name: sanitizedName,
+      phone_number: sanitizedPhone || null
     });
 
     // Update location for the currently selected device only
@@ -221,8 +247,9 @@ const Profile: React.FC = () => {
       setEditedSiteName(siteNameResult.site_name || '');
     };
     loadData();
-    
+
     setEditedName(profile?.full_name || '');
+    setEditedPhoneNumber(profile?.phone_number || '');
     setIsEditing(false);
   };
 
@@ -496,6 +523,26 @@ const Profile: React.FC = () => {
                 </div>
               </div>
 
+              {/* PHONE NUMBER */}
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Phone className="h-4 w-4 text-slate-600" />
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    Phone Number
+                  </label>
+                </div>
+                {isEditing ? (
+                  <Input
+                    value={editedPhoneNumber}
+                    onChange={(e) => setEditedPhoneNumber(e.target.value)}
+                    placeholder="e.g. +60 12-345 6789"
+                    className="h-10 text-base border-slate-300"
+                  />
+                ) : (
+                  <p className="text-base text-slate-900">{editedPhoneNumber || 'Not set'}</p>
+                )}
+              </div>
+
               {/* ROLE */}
               <div>
                 <div className="flex items-center gap-2 mb-1.5">
@@ -641,6 +688,13 @@ const Profile: React.FC = () => {
                     {isSendingReset ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Sending...</> : 'Reset Password'}
                   </Button>
                   <Button
+                    variant="outline"
+                    className="w-full h-11 border-slate-300"
+                    onClick={() => setShowNotificationSettings(true)}
+                  >
+                    Notifications
+                  </Button>
+                  <Button
                     className="w-full h-11 bg-red-600 text-white hover:bg-red-700"
                     onClick={async () => {
                       // Clear all user data before logout
@@ -684,6 +738,13 @@ const Profile: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <NotificationSettingsDialog
+        open={showNotificationSettings}
+        onOpenChange={setShowNotificationSettings}
+        profile={profile}
+        onProfileUpdate={(updates) => setProfile((prev) => (prev ? { ...prev, ...updates } : prev))}
+      />
     </div>
   );
 };

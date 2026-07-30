@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence, getTasmotaPlugConfig, type SensorPresence } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence, getTasmotaPlugConfig, getDeviceAlertsEnabled, setDeviceAlertsEnabled, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -16,7 +16,7 @@ import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
 import AlarmsCard from '@/components/alarms-card';
 import AnalyticsCard from '@/components/AnalyticsCard';
-import { useAlarms } from '@/hooks/use-alarms';
+import { useAlarms, type WlSensorReading } from '@/hooks/use-alarms';
 import { useLayoutConfig } from '@/hooks/useLayoutConfig';
 import { LayoutEditor } from '@/components/LayoutEditor';
 import type { CardInstance } from '@/lib/card-registry';
@@ -59,7 +59,6 @@ const Dashboard = () => {
   const [showLoadingAnimation, setShowLoadingAnimation] = useState(false);
   const [ecThreshold, setECThreshold] = useState({ min: 1.2, max: 4.0 });
   const [waterlevelMin, setWaterlevelMin] = useState(50);
-  const [waterlevelMax, setWaterlevelMax] = useState(200);
   const [exportStart, setExportStart] = useState(() => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -74,6 +73,8 @@ const Dashboard = () => {
   const [isDeviceSettingsOpen, setIsDeviceSettingsOpen] = useState(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [userDevices, setUserDevices] = useState<any[]>([]);
+  const [deviceAlertsEnabled, setDeviceAlertsEnabledSet] = useState<Set<string>>(new Set());
+  const [togglingDeviceAlert, setTogglingDeviceAlert] = useState<string | null>(null);
   const [selectedDeviceMAC, setSelectedDeviceMAC] = useState<string | null>(
     () => localStorage.getItem(STORAGE_KEYS.SELECTED_DEVICE_MAC),
   );
@@ -279,6 +280,38 @@ const Dashboard = () => {
       loadUserDevices();
     }
   }, [isDeviceSettingsOpen, loadUserDevices]);
+
+  useEffect(() => {
+    if (!isDeviceSettingsOpen || !currentProfile?.id) return;
+    let cancelled = false;
+    getDeviceAlertsEnabled(currentProfile.id).then((devices) => {
+      if (!cancelled) setDeviceAlertsEnabledSet(new Set(devices));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDeviceSettingsOpen, currentProfile?.id]);
+
+  const handleToggleDeviceAlerts = async (device: string, enabled: boolean) => {
+    if (!currentProfile?.id) return;
+    setTogglingDeviceAlert(device);
+    const success = await setDeviceAlertsEnabled(currentProfile.id, device, enabled);
+    if (success) {
+      setDeviceAlertsEnabledSet((prev) => {
+        const next = new Set(prev);
+        if (enabled) next.add(device);
+        else next.delete(device);
+        return next;
+      });
+    } else {
+      toast({
+        title: 'Error',
+        description: 'Could not update alert preference for this device. Please try again.',
+        variant: 'destructive',
+      });
+    }
+    setTogglingDeviceAlert(null);
+  };
 
   const handleRemoveDevice = async (deviceName?: string | null) => {
     if (!deviceName) return;
@@ -822,17 +855,36 @@ const Dashboard = () => {
     };
   }, []);
 
-  const { alarmEvents, ackAlarm } = useAlarms({
+  // Compatibility shim: wraps today's single water-level reading into the
+  // array shape use-alarms.ts now expects. One element until the companion
+  // workstream (firmware + MQTT payload + per-sensor config, tracked
+  // separately) supplies real multi-sensor data — see
+  // docs/superpowers/specs/2026-07-27-multi-wl-sensor-alerts-design.md.
+  const waterLevelSensors = useMemo<WlSensorReading[]>(() => {
+    const wlEntry = sensorPresence?.wl?.[0];
+    const latestWl = dataHistory.length > 0 ? dataHistory[0].waterlevel : null;
+    return [{
+      sensorId: wlEntry?.id ?? 'wl',
+      sensorName: wlEntry?.name || undefined,
+      present: sensorStatus?.wl ?? false,
+      value: latestWl,
+      minThreshold: waterlevelMin,
+      tankHeightMm,
+      maxCapacityLitres,
+    }];
+  }, [sensorPresence, dataHistory, sensorStatus, waterlevelMin, tankHeightMm, maxCapacityLitres]);
+
+  const { alarmEvents, ackAlarm, dataReady: alarmsDataReady } = useAlarms({
     dataHistory,
     sensorStatus,
     autoDosingInfo,
     deviceStatus: deviceStatus.status,
     ecThreshold,
-    waterlevelMin,
-    tankHeightMm,
-    maxCapacityLitres,
+    waterLevelSensors,
     deviceName: selectedDeviceName,
     currentUserName: currentProfile?.full_name ?? currentProfile?.name ?? null,
+    notificationsEnabled,
+    sendNotification,
   });
 
   // ─── Dynamic card renderer ────────────────────────────────────────────────────
@@ -949,6 +1001,7 @@ const Dashboard = () => {
             key="alarms"
             alarmEvents={alarmEvents}
             onAck={ackAlarm}
+            dataReady={alarmsDataReady}
             onResetAutoDosing={async () => {
               if (!selectedDeviceName) return;
               const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
@@ -1051,65 +1104,6 @@ const Dashboard = () => {
       client.end();
     });
   };
-
-  // Add notification check function
-  const checkAlertsAndNotify = (latestData: any, thresholds: any) => {
-    if (!latestData || !notificationsEnabled) return;
-
-    const ec_ms = latestData.ec_val / 1000;
-    const level = latestData.waterlevel;
-
-    // EC Alerts
-    if (ec_ms < thresholds.ec_min) {
-      sendNotification({
-        title: '🔻 EC Level LOW',
-        body: `EC: ${ec_ms.toFixed(2)} mS/cm (Min: ${thresholds.ec_min} mS/cm)\nNutrient solution may be weak.`,
-        tag: 'ec-low',
-        requireInteraction: false,
-        data: { type: 'ec', status: 'low', value: ec_ms }
-      });
-    } else if (ec_ms > thresholds.ec_max) {
-      sendNotification({
-        title: '🔺 EC Level HIGH',
-        body: `EC: ${ec_ms.toFixed(2)} mS/cm (Max: ${thresholds.ec_max} mS/cm)\nNutrient solution may be too concentrated.`,
-        tag: 'ec-high',
-        requireInteraction: false,
-        data: { type: 'ec', status: 'high', value: ec_ms }
-      });
-    }
-
-    // Water Level Alerts
-    if (level < thresholds.waterlevel_min) {
-      sendNotification({
-        title: '🚨 Water Level CRITICAL',
-        body: `Level: ${level} mmH₂O (Min: ${thresholds.waterlevel_min} mmH₂O)\nRefill reservoir immediately!`,
-        tag: 'water-critical',
-        requireInteraction: false,
-        data: { type: 'waterlevel', status: 'critical', value: level }
-      });
-    } else if (level > thresholds.waterlevel_max) {
-      sendNotification({
-        title: '⚠️ Water Level HIGH',
-        body: `Level: ${level} mmH₂O (Max: ${thresholds.waterlevel_max} mmH₂O)\nRisk of overflow.`,
-        tag: 'water-high',
-        requireInteraction: false,
-        data: { type: 'waterlevel', status: 'high', value: level }
-      });
-    }
-  };
-
-  // Add to your existing useEffect where you fetch sensor data
-  useEffect(() => {
-    if (dataHistory && dataHistory.length > 0 && notificationsEnabled) {
-      const latestData = dataHistory[0];
-      checkAlertsAndNotify(latestData, {
-        ec_min: ecThreshold.min,
-        ec_max: ecThreshold.max,
-        waterlevel_min: waterlevelMin,
-        waterlevel_max: waterlevelMax
-      });
-    }
-  }, [dataHistory, ecThreshold.min, ecThreshold.max, waterlevelMin, waterlevelMax, notificationsEnabled, sendNotification]);
 
   return (
     <>
@@ -1443,18 +1437,37 @@ const Dashboard = () => {
                                 </p>
                               </div>
                             </div>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="flex-shrink-0 text-slate-400 hover:text-red-600"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleRemoveDevice(device.device);
-                              }}
-                              title="Remove device"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className={deviceAlertsEnabled.has(device.device) ? 'text-emerald-600 hover:text-emerald-700' : 'text-slate-400 hover:text-slate-600'}
+                                disabled={togglingDeviceAlert === device.device}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleToggleDeviceAlerts(device.device, !deviceAlertsEnabled.has(device.device));
+                                }}
+                                title={deviceAlertsEnabled.has(device.device) ? 'Alerts on for this device' : 'Alerts muted for this device'}
+                              >
+                                {deviceAlertsEnabled.has(device.device) ? (
+                                  <Bell className="h-4 w-4" />
+                                ) : (
+                                  <BellOff className="h-4 w-4" />
+                                )}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="text-slate-400 hover:text-red-600"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleRemoveDevice(device.device);
+                                }}
+                                title="Remove device"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
                           </div>
                         </div>
                       );
