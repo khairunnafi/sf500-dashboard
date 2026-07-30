@@ -82,7 +82,7 @@ const InstallPrompt: React.FC<InstallPromptProps> = () => {
         </button>
 
         <div className="flex items-start gap-4">
-          <img src="/organic.gif" alt="App Icon" className="w-16 h-16 rounded-xl flex-shrink-0" />
+          <img src={`${import.meta.env.BASE_URL}organic.gif`} alt="App Icon" className="w-16 h-16 rounded-xl flex-shrink-0" />
           
           <div className="flex-1">
             <h3 className="font-bold text-lg mb-1">Install REDtone IOT</h3>

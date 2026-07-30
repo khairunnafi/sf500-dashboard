@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
-import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -420,12 +420,15 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
         className="sm:max-w-4xl bg-white rounded-2xl max-h-[90vh] overflow-y-auto font-sans [&_button[aria-label='Close']]:hidden"
         style={{ fontFamily: "'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" }}
       >
+        <DialogDescription className="sr-only">
+          {scheduleToEdit ? 'Edit an automated relay schedule.' : 'Create a new automated relay schedule.'}
+        </DialogDescription>
 
         {/* Create/Edit Schedule Form */}
         <div className="space-y-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
-          <h3 className="font-bold text-lg text-slate-800">
+          <DialogTitle className="font-bold text-lg text-slate-800">
             {scheduleToEdit ? 'Edit Schedule' : 'Create New Schedule'}
-          </h3>
+          </DialogTitle>
 
           {/* Schedule Name */}
           <div>

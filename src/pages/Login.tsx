@@ -65,17 +65,17 @@ const Login: React.FC = () => {
             <div className="flex items-center justify-between">
               {/* REDtone Logo */}
               <div className="flex-1">
-                <img 
-                  src="/sf500/redtone-logo.png" 
-                  alt="REDtone" 
+                <img
+                  src={`${import.meta.env.BASE_URL}redtone-logo.png`}
+                  alt="REDtone"
                   className="h-8 w-auto"
                 />
               </div>
               {/* Organic GIF Logo */}
               <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-lg overflow-hidden">
-                <img 
-                  src="/sf500/organic.gif" 
-                  alt="Logo" 
+                <img
+                  src={`${import.meta.env.BASE_URL}organic.gif`}
+                  alt="Logo"
                   className="w-12 h-12 object-contain"
                 />
               </div>

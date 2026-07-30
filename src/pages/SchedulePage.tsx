@@ -315,6 +315,7 @@ const SchedulePage: React.FC = () => {
                 className="h-8 w-8 rounded-full bg-white text-foreground border-slate-200 hover:bg-emerald-600 hover:text-white transition-colors text-lg"
                 onClick={() => setIsDialogOpen(true)}
                 title="Add schedule"
+                aria-label="Add schedule"
               >
                 +
               </Button>

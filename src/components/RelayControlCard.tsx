@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Power, Sliders, Activity, Droplets, Play, Pause, Square } from 'lucide-react';
@@ -1658,12 +1658,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                   <Button
                     onClick={handlePause}
                     disabled={isManuallyOn} // Disable pause when relay is ON manually
-                    className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 hover:opacity-90 active:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-                    style={{
-                      backgroundColor: isPaused ? '#0900E5' : '#0900E5',
-                      color: 'white',
-                      borderColor: '#4B5563'
-                    }}
+                    className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-amber-500 text-white hover:bg-amber-600 hover:opacity-90 active:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isPaused ? (
                       <Play className="h-5 w-5 mr-2" />
@@ -1755,10 +1750,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       {/* Configuration Dialog */}
       <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
         <DialogHeader className="pb-6">
-          <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
-            <span className="text-lg font-semibold text-foreground">Manual Control</span>
-            <span className="text-sm font-medium text-muted-foreground mt-0.5">Customize control settings</span>
-          </DialogTitle>
+          <DialogTitle className="text-lg font-semibold text-foreground">Manual Control</DialogTitle>
+          <DialogDescription className="text-sm font-medium text-muted-foreground mt-0.5">Customize control settings</DialogDescription>
         </DialogHeader>
         
         <div className="space-y-4 py-4">

@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -271,6 +271,7 @@ const UserManagement: React.FC = () => {
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Add User</DialogTitle>
+            <DialogDescription>Create a new account and assign its role.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-2">
@@ -312,6 +313,7 @@ const UserManagement: React.FC = () => {
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Edit User</DialogTitle>
+            <DialogDescription>Update this user's name or role.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-2">

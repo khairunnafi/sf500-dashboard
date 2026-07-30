@@ -166,6 +166,15 @@ const DashboardHeader = ({
     });
   };
 
+  const deviceStatusLabel =
+    deviceStatus === 'online'
+      ? onDeviceManagementClick ? 'Device online - Click to manage devices' : 'Device online'
+      : deviceStatus === 'connecting'
+      ? onDeviceManagementClick ? 'Connecting to device... - Click to manage devices' : 'Connecting to device...'
+      : onDeviceManagementClick ? 'Device offline - Click to manage devices' : 'Device offline';
+
+  const wifiStatusLabel = wifiInfo ? `WiFi: ${wifiInfo.ssid}` : 'Not connected';
+
   return (
     <header className="bg-foreground text-background p-6 rounded-2xl mb-6 
       shadow border border-border backdrop-blur-sm
@@ -220,20 +229,15 @@ const DashboardHeader = ({
                   : 'bg-red-500 text-white hover:bg-red-600'}
                 transition-all duration-200 hover:scale-105
               `}
-              title={
-                deviceStatus === 'online'
-                  ? onDeviceManagementClick ? 'Device online - Click to manage devices' : 'Device online'
-                  : deviceStatus === 'connecting'
-                  ? onDeviceManagementClick ? 'Connecting to device... - Click to manage devices' : 'Connecting to device...'
-                  : onDeviceManagementClick ? 'Device offline - Click to manage devices' : 'Device offline'
-              }
+              title={deviceStatusLabel}
+              aria-label={deviceStatusLabel}
             >
               {deviceStatus === 'online' ? (
-                <Smartphone className="h-5 w-5" />
+                <Smartphone className="h-5 w-5" aria-hidden="true" />
               ) : deviceStatus === 'connecting' ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
               ) : (
-                <div className="relative">
+                <div className="relative" aria-hidden="true">
                   <Smartphone className="h-5 w-5" />
                   <div className="absolute inset-0 flex items-center justify-center">
                     <div className="h-5 w-0.5 bg-white rotate-45 origin-center" />
@@ -253,12 +257,13 @@ const DashboardHeader = ({
                   : 'bg-red-500 text-white hover:bg-red-600'}
                 transition-all duration-200 hover:scale-105
               `}
-              title={wifiInfo ? `WiFi: ${wifiInfo.ssid}` : 'Not connected'}
+              title={wifiStatusLabel}
+              aria-label={wifiStatusLabel}
             >
               {wifiInfo ? (
-                <Wifi className="h-5 w-5" />
+                <Wifi className="h-5 w-5" aria-hidden="true" />
               ) : (
-                <div className="relative">
+                <div className="relative" aria-hidden="true">
                   <Wifi className="h-5 w-5" />
                   <div className="absolute inset-0 flex items-center justify-center">
                     <div className="h-5 w-0.5 bg-white rotate-45 origin-center" />
@@ -282,8 +287,9 @@ const DashboardHeader = ({
                   size="sm"
                   className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all"
                   title="Settings"
+                  aria-label="Settings"
                 >
-                  <Settings className="h-5 w-5" />
+                  <Settings className="h-5 w-5" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64 bg-card shadow-xl border-border p-2">
@@ -375,8 +381,9 @@ const DashboardHeader = ({
                     size="sm"
                     className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all font-semibold text-sm tracking-wide"
                     title="Account"
+                    aria-label="Account"
                   >
-                    <User className="h-5 w-5" />
+                    <User className="h-5 w-5" aria-hidden="true" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-52 bg-card shadow-xl border-border p-2">
