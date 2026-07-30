@@ -1,7 +1,7 @@
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
 import { CloudSun, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -441,10 +441,8 @@ const AmbientCard = ({
       {/* Chart Range Settings Dialog */}
       <DialogContent className="sm:max-w-sm shadow-2xl border-border bg-card rounded-2xl">
         <DialogHeader className="pb-6">
-          <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
-            <span className="text-lg font-semibold text-foreground">Ambient Settings</span>
-            <span className="text-sm font-medium text-muted-foreground mt-0.5">Configure chart display</span>
-          </DialogTitle>
+          <DialogTitle className="text-lg font-semibold text-foreground">Ambient Settings</DialogTitle>
+          <DialogDescription className="text-sm font-medium text-muted-foreground mt-0.5">Configure chart display</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-6 py-4">

@@ -145,7 +145,7 @@ const Signup: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
             {/* Header */}
             <div className="bg-slate-900 text-white px-8 py-6">
-              <img src="/sf500/redtone-logo.png" alt="REDtone" className="h-8 w-auto" />
+              <img src={`${import.meta.env.BASE_URL}redtone-logo.png`} alt="REDtone" className="h-8 w-auto" />
             </div>
 
             {/* Body */}
@@ -200,7 +200,7 @@ const Signup: React.FC = () => {
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
-            <img src="/sf500/redtone-logo.png" alt="REDtone" className="h-8 w-auto" />
+            <img src={`${import.meta.env.BASE_URL}redtone-logo.png`} alt="REDtone" className="h-8 w-auto" />
           </div>
 
           {/* Form */}

@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from 'react';
 import { Terminal, ClipboardCopy, Trash2, ChevronsDown } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
@@ -42,8 +42,9 @@ const DeviceConsole = ({ lines, deviceName, role }: DeviceConsoleProps) => {
           size="sm"
           className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all duration-200 hover:scale-105"
           title="Device Console"
+          aria-label="Device Console"
         >
-          <Terminal className="h-5 w-5" />
+          <Terminal className="h-5 w-5" aria-hidden="true" />
         </Button>
       </DialogTrigger>
 
@@ -59,6 +60,7 @@ const DeviceConsole = ({ lines, deviceName, role }: DeviceConsoleProps) => {
               {displayLines.length} lines
             </span>
           </DialogTitle>
+          <DialogDescription className="sr-only">Live serial log output from the device.</DialogDescription>
         </DialogHeader>
 
         {/* Toolbar */}

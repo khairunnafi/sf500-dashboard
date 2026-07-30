@@ -70,8 +70,8 @@ export const useNotifications = () => {
         const registration = await navigator.serviceWorker.ready;
         await registration.showNotification(options.title, {
           body: options.body,
-          icon: options.icon || '/organic.gif',
-          badge: options.badge || '/organic.gif',
+          icon: options.icon || `${import.meta.env.BASE_URL}organic.gif`,
+          badge: options.badge || `${import.meta.env.BASE_URL}organic.gif`,
           tag,
           requireInteraction: options.requireInteraction ?? false,
           data: options.data,

@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -241,6 +241,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
         <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Warranty Settings</DialogTitle>
+            <DialogDescription>Set the warranty start date or extend coverage.</DialogDescription>
           </DialogHeader>
           <div className="space-y-5 pt-2">
             <div className="space-y-3">
@@ -302,6 +303,7 @@ function WarrantyCard({ device, isPrivileged }: { device: string; isPrivileged: 
         <DialogContent className="sm:max-w-md rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Warranty Policy</DialogTitle>
+            <DialogDescription>Coverage terms and exclusions for REDtone IOT hardware and sensors.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-1 text-sm text-foreground leading-relaxed">
             <p>REDtone IOT provides a limited warranty covering:</p>
@@ -630,6 +632,7 @@ function CalibrationCard({
         <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Edit Calibration — {editTarget?.sensor_label}</DialogTitle>
+            <DialogDescription>Change the maintenance type or how often it repeats.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-1.5">
@@ -681,6 +684,7 @@ function CalibrationCard({
         <DialogContent className="sm:max-w-sm rounded-2xl shadow-2xl border-border bg-card" onOpenAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Add Sensor to Maintain</DialogTitle>
+            <DialogDescription>Schedule a recurring clean or calibration for a sensor.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-1.5">

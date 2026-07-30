@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { supabase } from '@/lib/supabase';
 import { useToast } from '@/hooks/use-toast';
@@ -858,6 +858,7 @@ const Helpdesk = () => {
         <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold">Open a Case</DialogTitle>
+            <DialogDescription>Submit a support request to the REDtone team.</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 mt-2">

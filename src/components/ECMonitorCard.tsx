@@ -2,7 +2,7 @@ import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceL
 import { Activity, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -498,10 +498,8 @@ const ECMonitorCard = ({
       {/* Threshold Configuration Dialog */}
       <DialogContent className="sm:max-w-lg shadow-2xl border-border bg-card rounded-2xl">
         <DialogHeader className="pb-6">
-          <DialogTitle className="flex flex-col text-xl font-bold text-foreground">
-            <span className="text-lg font-semibold text-foreground">EC Threshold Settings</span>
-            <span className="text-sm font-medium text-muted-foreground mt-0.5">Configure monitoring parameters</span>
-          </DialogTitle>
+          <DialogTitle className="text-lg font-semibold text-foreground">EC Threshold Settings</DialogTitle>
+          <DialogDescription className="text-sm font-medium text-muted-foreground mt-0.5">Configure monitoring parameters</DialogDescription>
         </DialogHeader>
         
         <div className="space-y-6 py-4">

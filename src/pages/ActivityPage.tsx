@@ -6,11 +6,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Calendar } from '@/components/ui/calendar';
 import { ChevronLeft, ChevronRight, Search, CalendarIcon, X } from 'lucide-react';
 import type { DateRange } from 'react-day-picker';
 
-const CATEGORIES = ['relay', 'dosing', 'schedule', 'config', 'alarm', 'system'] as const;
+const CATEGORIES = ['relay', 'dosing', 'schedule', 'config', 'alarm', 'system', 'plug'] as const;
 const PAGE_SIZE = 20;
 
 const CATEGORY_STYLE: Record<string, string> = {
@@ -20,6 +21,7 @@ const CATEGORY_STYLE: Record<string, string> = {
   config:   'bg-amber-100 text-amber-700',
   alarm:    'bg-red-100 text-red-700',
   system:   'bg-slate-100 text-slate-600',
+  plug:     'bg-cyan-100 text-cyan-700',
 };
 
 type DatePreset = 'today' | '7d' | 'custom';
@@ -180,27 +182,29 @@ const ActivityPage = () => {
               </div>
 
               {/* Category */}
-              <select
-                value={categoryFilter}
-                onChange={e => setCategoryFilter(e.target.value)}
-                className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
-              >
-                <option value="all">All Categories</option>
-                {CATEGORIES.map(c => (
-                  <option key={c} value={c}>{c.charAt(0).toUpperCase() + c.slice(1)}</option>
-                ))}
-              </select>
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger className="w-auto gap-2 text-sm border-slate-200 bg-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Categories</SelectItem>
+                  {CATEGORIES.map(c => (
+                    <SelectItem key={c} value={c}>{c.charAt(0).toUpperCase() + c.slice(1)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
               {/* Owner */}
-              <select
-                value={ownerFilter}
-                onChange={e => setOwnerFilter(e.target.value)}
-                className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
-              >
-                <option value="all">All Owners</option>
-                <option value="__device__">Device</option>
-                {owners.map(name => <option key={name} value={name}>{name}</option>)}
-              </select>
+              <Select value={ownerFilter} onValueChange={setOwnerFilter}>
+                <SelectTrigger className="w-auto gap-2 text-sm border-slate-200 bg-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Owners</SelectItem>
+                  <SelectItem value="__device__">Device</SelectItem>
+                  {owners.map(name => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
 
             {/* Row 2: date presets */}
@@ -222,23 +226,36 @@ const ActivityPage = () => {
 
               {/* Custom Range */}
               <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => setDatePreset('custom')}
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg border transition-colors ${
-                      datePreset === 'custom'
-                        ? 'bg-primary text-primary-foreground border-primary'
-                        : 'bg-white text-foreground border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <CalendarIcon className="h-3.5 w-3.5" />
-                    {datePreset === 'custom' ? customRangeLabel() : 'Custom Range'}
-                    {datePreset === 'custom' && customRange?.from && (
-                      <X className="h-3 w-3 opacity-60 hover:opacity-100" onClick={clearCustomRange} />
-                    )}
-                  </button>
-                </PopoverTrigger>
+                <div
+                  className={`inline-flex items-center text-sm rounded-lg border transition-colors ${
+                    datePreset === 'custom'
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : 'bg-white text-foreground border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => setDatePreset('custom')}
+                      className={`inline-flex items-center gap-2 pl-3 py-1.5 ${
+                        datePreset === 'custom' && customRange?.from ? 'pr-1' : 'pr-3'
+                      }`}
+                    >
+                      <CalendarIcon className="h-3.5 w-3.5" />
+                      {datePreset === 'custom' ? customRangeLabel() : 'Custom Range'}
+                    </button>
+                  </PopoverTrigger>
+                  {datePreset === 'custom' && customRange?.from && (
+                    <button
+                      type="button"
+                      onClick={clearCustomRange}
+                      aria-label="Clear custom date range"
+                      className="pl-1 pr-3 py-1.5 opacity-60 hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
                 <PopoverContent className="w-auto p-0" align="start">
                   <Calendar
                     mode="range"
@@ -306,8 +323,9 @@ const ActivityPage = () => {
                         className="h-8 w-8"
                         onClick={() => setPage(p => Math.max(1, p - 1))}
                         disabled={page === 1}
+                        aria-label="Previous page"
                       >
-                        <ChevronLeft className="h-4 w-4" />
+                        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                       </Button>
                       <Button
                         variant="outline"
@@ -315,8 +333,9 @@ const ActivityPage = () => {
                         className="h-8 w-8"
                         onClick={() => setPage(p => Math.min(totalPages, p + 1))}
                         disabled={page === totalPages}
+                        aria-label="Next page"
                       >
-                        <ChevronRight className="h-4 w-4" />
+                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
                       </Button>
                     </div>
                   </div>

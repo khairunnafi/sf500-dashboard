@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import organicGif from '/organic.gif';
+
+const organicGif = `${import.meta.env.BASE_URL}organic.gif`;
 
 interface LoadingAnimationProps {
   isVisible: boolean;

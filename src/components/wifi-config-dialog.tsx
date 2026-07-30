@@ -1,5 +1,5 @@
 import { Wifi, WifiOff } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
 interface WifiInfo {
@@ -39,6 +39,9 @@ const WifiConfigDialog = ({ open, onOpenChange, wifiInfo, onForget, onPortal }: 
           <DialogTitle className="text-lg font-semibold text-foreground font-sans">
             WiFi Configuration
           </DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground font-sans">
+            View signal strength or reset this device's saved WiFi network.
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">

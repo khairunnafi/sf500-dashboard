@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react'
@@ -954,7 +954,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
         <DialogTitle className="text-lg font-semibold text-foreground">
           Analytics Settings
         </DialogTitle>
-        <p className="text-xs text-muted-foreground">Configure visible metrics</p>
+        <DialogDescription className="text-xs text-muted-foreground">Configure visible metrics</DialogDescription>
       </DialogHeader>
 
       <div className="flex flex-col gap-3">

@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
@@ -534,8 +534,8 @@ const AdminDevicePanel: React.FC = () => {
             className="pl-9"
           />
         </div>
-        <Button variant="outline" size="icon" onClick={load} title="Refresh">
-          <RefreshCw className="h-4 w-4" />
+        <Button variant="outline" size="icon" onClick={load} title="Refresh" aria-label="Refresh">
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
         </Button>
         <Button onClick={() => setCreateOpen(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white">
           <Plus className="h-4 w-4" /> Add Device
@@ -1135,6 +1135,7 @@ const AdminDevicePanel: React.FC = () => {
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Add Device</DialogTitle>
+            <DialogDescription>Register a new device and optionally grant a user access to it.</DialogDescription>
           </DialogHeader>
           <div className="space-y-5 pt-2">
             <div className="space-y-2">
@@ -1151,8 +1152,9 @@ const AdminDevicePanel: React.FC = () => {
                     <div className="text-xs text-muted-foreground">{createAssignedUser.email}</div>
                   </div>
                   <Button variant="ghost" size="icon" className="h-7 w-7"
-                    onClick={() => { setCreateAssignedUser(null); setCreateUserSearch(''); }}>
-                    <X className="h-4 w-4" />
+                    onClick={() => { setCreateAssignedUser(null); setCreateUserSearch(''); }}
+                    aria-label="Remove assigned user">
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </Button>
                 </div>
               ) : (
