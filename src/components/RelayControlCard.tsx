@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -115,6 +115,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const isManuallyStoppedRef = useRef(false);
   // Ref to track device-reported expected end time (ET) for robust timer sync
   const expectedEndTimeRef = useRef<number | null>(null);
+  // Ref to always call the latest publishRelayCommand from the long-lived MQTT
+  // message handler below, without making the connection effect depend on it
+  // (publishRelayCommand itself depends on mqttClient, which this effect sets —
+  // depending on it directly would tear down and reconnect the socket on every render).
+  const publishRelayCommandRef = useRef<(relayNum: number, state: boolean, durationSeconds?: number, verifyAck?: boolean) => Promise<boolean>>(async () => false);
   // Update refs when state changes
   useEffect(() => {
     timerStateRef.current = { isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer };
@@ -184,17 +189,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     handleScheduleDisabling();
   }, [deviceName, isAutoDosingEnabled, isMixingPumpEnabled]);
 
-  // Load dosing_time, mixing_pump, smart_dosing, and min_wl_dosing when device changes
-  useEffect(() => {
-    if (deviceName) {
-      loadDosingTime();
-      loadMixingPump();
-      loadSmartDosing();
-      loadMinWlDosing();
-    }
-  }, [deviceName]);
-
-  const loadDosingTime = async (): Promise<number | undefined> => {
+  const loadDosingTime = useCallback(async (): Promise<number | undefined> => {
     if (!deviceName) return;
     setIsLoadingDosingTime(true);
     try {
@@ -208,9 +203,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     } finally {
       setIsLoadingDosingTime(false);
     }
-  };
+  }, [deviceName]);
 
-  const loadMixingPump = async (): Promise<boolean | undefined> => {
+  const loadMixingPump = useCallback(async (): Promise<boolean | undefined> => {
     if (!deviceName) return;
     try {
       const result = await getDeviceMixingPump(deviceName);
@@ -221,9 +216,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     } catch (error) {
       console.error('Error loading mixing pump:', error);
     }
-  };
+  }, [deviceName]);
 
-  const loadSmartDosing = async (): Promise<boolean | undefined> => {
+  const loadSmartDosing = useCallback(async (): Promise<boolean | undefined> => {
     if (!deviceName) return;
     try {
       const result = await getDeviceSmartDosing(deviceName);
@@ -234,9 +229,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     } catch (error) {
       console.error('Error loading smart dosing:', error);
     }
-  };
+  }, [deviceName]);
 
-  const loadMinWlDosing = async (): Promise<number | undefined> => {
+  const loadMinWlDosing = useCallback(async (): Promise<number | undefined> => {
     if (!deviceName) return;
     try {
       const result = await getDeviceMinWlDosing(deviceName);
@@ -257,7 +252,17 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     } catch (error) {
       console.error('Error loading min WL dosing:', error);
     }
-  };
+  }, [deviceName, tankHeightMm]);
+
+  // Load dosing_time, mixing_pump, smart_dosing, and min_wl_dosing when device changes
+  useEffect(() => {
+    if (deviceName) {
+      loadDosingTime();
+      loadMixingPump();
+      loadSmartDosing();
+      loadMinWlDosing();
+    }
+  }, [deviceName, loadDosingTime, loadMixingPump, loadSmartDosing, loadMinWlDosing]);
 
   const handleSaveDosingTime = async () => {
     if (!deviceName) {
@@ -490,7 +495,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     if (isManuallyStoppedRef.current) {
                       return;
                     }
-                    publishRelayCommand(relayNum, false);
+                    publishRelayCommandRef.current(relayNum, false);
                     setIsFertigating(false);
                     setIsPaused(false);
                     setRemainingTime(null);
@@ -603,7 +608,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     }
                     
                     const relayNum = parseInt(timerState.selectedRelay, 10);
-                    publishRelayCommand(relayNum, false);
+                    publishRelayCommandRef.current(relayNum, false);
                     setIsFertigating(false);
                     setIsPaused(false);
                     setRemainingTime(null);
@@ -616,7 +621,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 } else {
                   // Timer expired, turn off relay
                   const relayNum = parseInt(timerState.selectedRelay, 10);
-                  publishRelayCommand(relayNum, false);
+                  publishRelayCommandRef.current(relayNum, false);
                     setRemainingTime(null);
                     setStartTime(null);
                     expectedEndTimeRef.current = null;
@@ -649,7 +654,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         client.end();
       }
     };
-  }, [deviceName]);
+  }, [deviceName, toast]);
 
   // Subscribe to Tasmota plug LWT + POWER topics when enabled
   useEffect(() => {
@@ -722,8 +727,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
         setStartTime(null);
         setCountdown(null);
         expectedEndTimeRef.current = null;
-        if (fertigationTimer) {
-          clearTimeout(fertigationTimer);
+        if (timerStateRef.current.fertigationTimer) {
+          clearTimeout(timerStateRef.current.fertigationTimer);
           setFertigationTimer(null);
         }
       return;
@@ -753,15 +758,15 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             
             // Recreate auto-off timeout if not paused
             if (!state.isPaused && deviceName) {
-              if (fertigationTimer) {
-                clearTimeout(fertigationTimer);
+              if (timerStateRef.current.fertigationTimer) {
+                clearTimeout(timerStateRef.current.fertigationTimer);
               }
               const relayNum = parseInt(state.selectedRelay, 10);
               const timer = setTimeout(() => {
                 if (isManuallyStoppedRef.current) {
                   return;
                 }
-                publishRelayCommand(relayNum, false);
+                publishRelayCommandRef.current(relayNum, false);
                 setIsFertigating(false);
                 setIsPaused(false);
                 setRemainingTime(null);
@@ -807,15 +812,15 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             setCountdown(newRemaining);
             
             if (!state.isPaused && deviceName) {
-              if (fertigationTimer) {
-                clearTimeout(fertigationTimer);
+              if (timerStateRef.current.fertigationTimer) {
+                clearTimeout(timerStateRef.current.fertigationTimer);
               }
               const relayNum = parseInt(state.selectedRelay, 10);
               const timer = setTimeout(() => {
                 if (isManuallyStoppedRef.current) {
                   return;
                 }
-                publishRelayCommand(relayNum, false);
+                publishRelayCommandRef.current(relayNum, false);
                 setIsFertigating(false);
                 setIsPaused(false);
                 setRemainingTime(null);
@@ -843,7 +848,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     } catch (e) {
       console.error('Error loading timer state:', e);
     }
-  }, [deviceName, selectedRelay]);
+  }, [deviceName, selectedRelay, toast]);
 
   // Monitor for manually turned-on relays (persist state)
   // Check BOTH relays and automatically switch to the one that's ON
@@ -881,8 +886,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       // All relays are OFF - only clear if tracked relay is now OFF
       const relayThatWasOn = manuallyOnRelayRef.current;
       if (relayThatWasOn) {
-        const relayKey = `relay${relayThatWasOn}_output` as keyof RelayState;
-        if (!relayState[relayKey]) {
+        const stillOn = relayThatWasOn === '1' ? relayState.relay1_output
+          : relayThatWasOn === '2' ? relayState.relay2_output
+          : relayThatWasOn === '3' ? relayState.relay3_output
+          : false;
+        if (!stillOn) {
           if (!shouldMaintainManualStateRef.current) {
             setIsManuallyOn(false);
             manuallyOnRelayRef.current = null;
@@ -1050,6 +1058,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       });
     });
   };
+  publishRelayCommandRef.current = publishRelayCommand;
 
   const handleRelayToggle = (relayNum: number, state: boolean) => {
     publishRelayCommand(relayNum, state);

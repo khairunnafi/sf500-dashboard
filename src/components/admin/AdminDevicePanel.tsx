@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -152,13 +152,9 @@ const AdminDevicePanel: React.FC = () => {
   const [createAssignedUser, setCreateAssignedUser] = useState<UserRow | null>(null);
   const [creating, setCreating] = useState(false);
 
-  useEffect(() => {
-    load();
-    const interval = setInterval(() => load(true), 30_000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const load = async (silent = false): Promise<DeviceWithMeta[]> => {
+  // No reactive dependencies (fixed table queries + stable setters/toast), so
+  // this identity never changes and the mount-once effect below is unaffected.
+  const load = useCallback(async (silent = false): Promise<DeviceWithMeta[]> => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
@@ -224,7 +220,13 @@ const AdminDevicePanel: React.FC = () => {
     } finally {
       if (!silent) setLoading(false);
     }
-  };
+  }, [toast]);
+
+  useEffect(() => {
+    load();
+    const interval = setInterval(() => load(true), 30_000);
+    return () => clearInterval(interval);
+  }, [load]);
 
   useEffect(() => { setDevPage(1); }, [search, statusFilter, stateFilter]);
 

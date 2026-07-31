@@ -81,7 +81,7 @@ const ActivityPage = () => {
     fetchActivityOwners(selectedDeviceName).then(setOwners);
   }, [selectedDeviceName]);
 
-  const getDateBounds = () => {
+  const getDateBounds = useCallback(() => {
     if (datePreset === 'today') {
       const d = new Date();
       d.setHours(0, 0, 0, 0);
@@ -99,7 +99,7 @@ const ActivityPage = () => {
       return { from: customRange.from.toISOString(), to };
     }
     return { from: undefined, to: undefined };
-  };
+  }, [datePreset, customRange]);
 
   const load = useCallback(async () => {
     if (!selectedDeviceName) { setEntries([]); setCount(0); return; }
@@ -118,7 +118,7 @@ const ActivityPage = () => {
     setEntries(data);
     setCount(count);
     setIsLoading(false);
-  }, [selectedDeviceName, categoryFilter, ownerFilter, searchQuery, datePreset, customRange, page]);
+  }, [selectedDeviceName, categoryFilter, ownerFilter, searchQuery, getDateBounds, page]);
 
   useEffect(() => { load(); }, [load]);
 
