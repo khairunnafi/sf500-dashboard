@@ -106,7 +106,7 @@ const ECMonitorCard = ({
     loadHistory();
     const interval = setInterval(loadHistory, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [deviceName, chartRange]);
+  }, [deviceName, chartRange, sensorId]);
 
   // Refetch function for error state
   const refetch = () => {

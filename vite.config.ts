@@ -9,6 +9,13 @@ export default defineConfig({
   base,
   plugins: [
     react(),
+    {
+      name: 'strip-manifest-link-in-dev',
+      apply: 'serve',
+      transformIndexHtml(html) {
+        return html.replace(/\s*<link rel="manifest"[^>]*>/, '');
+      },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
@@ -75,8 +82,11 @@ export default defineConfig({
             }
           },
           {
-            // Use NetworkFirst for HTML files to always get fresh versions
-            urlPattern: /\.html$/,
+            // Handle all navigations (SPA routes + index.html) with fresh network
+            // content, falling back to the cached app shell when offline. Not using
+            // `navigateFallback` here because it requires index.html to be precached,
+            // which conflicts with globIgnores excluding HTML from precaching.
+            urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',
             options: {
               cacheName: 'html-cache',
@@ -84,12 +94,18 @@ export default defineConfig({
                 maxEntries: 10,
                 maxAgeSeconds: 0 // Don't cache HTML
               },
-              networkTimeoutSeconds: 3
+              networkTimeoutSeconds: 3,
+              // Store/retrieve every navigation under one key so any route
+              // (not just previously-visited ones) can fall back to the app
+              // shell when offline.
+              plugins: [
+                {
+                  cacheKeyWillBeUsed: async () => `${base}index.html`
+                }
+              ]
             }
           }
         ],
-        navigateFallback: `${base}index.html`,
-        navigateFallbackDenylist: [/^\/api/],
         // Enable notification handling
         skipWaiting: true,
         clientsClaim: true

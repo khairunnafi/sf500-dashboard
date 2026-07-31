@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -235,16 +235,23 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     }
   }, [scheduleToEdit, isOpen, autoDosingEnabled, mixingPumpEnabled]);
 
-  // Check schedules every second
+  // Check schedules every second. checkSchedules is re-created every render
+  // (it closes over `schedules`, `toast`, etc.), so it's kept in a ref rather
+  // than the effect's own deps — otherwise the interval would be torn down
+  // and restarted on every render (e.g. from live MQTT updates elsewhere on
+  // the page) and could be starved before ever reaching 1000ms.
+  const checkSchedulesRef = useRef(checkSchedules);
+  checkSchedulesRef.current = checkSchedules;
+
   useEffect(() => {
     const interval = setInterval(() => {
-      checkSchedules();
+      checkSchedulesRef.current();
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [schedules]);
+  }, []);
 
-  const checkSchedules = () => {
+  function checkSchedules() {
     const now = new Date();
     const currentHour = now.getHours();
     const currentMinute = now.getMinutes();
@@ -264,7 +271,7 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
         executeSchedule(schedule);
       }
     });
-  };
+  }
 
   const executeSchedule = (schedule: Schedule) => {
     toast({

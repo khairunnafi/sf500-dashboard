@@ -92,7 +92,7 @@ const WaterLevelCard = ({
     load();
     const interval = setInterval(load, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [deviceName, chartRange]);
+  }, [deviceName, chartRange, sensorId]);
 
   const chartData: WLChartData[] = (() => {
     const { hours: totalHours, slotMinutes: intervalMinutes } = RANGE_CONFIG[chartRange];

@@ -11,7 +11,7 @@ import { QrCode, Radio, FileEdit, ChevronRight, Loader2, Camera, X, Wifi, CheckC
 import { Html5Qrcode } from 'html5-qrcode';
 import { supabase } from '@/lib/supabase';
 import { userFacingError, logError } from '@/lib/errors';
-import { queryClient } from '@/App';
+import { queryClient } from '@/lib/queryClient';
 
 const DeviceRegistration: React.FC = () => {
   const navigate = useNavigate();
@@ -533,7 +533,7 @@ const DeviceRegistration: React.FC = () => {
     if (selectedMethod !== 'qr' && isScanning) {
       stopQRScanner();
     }
-  }, [selectedMethod]);
+  }, [selectedMethod, isScanning]);
 
   return (
     <div className="min-h-screen relative overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200">
