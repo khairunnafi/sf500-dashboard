@@ -22,8 +22,9 @@ import { LayoutEditor } from '@/components/LayoutEditor';
 import type { CardInstance } from '@/lib/card-registry';
 
 import { Button } from '@/components/ui/button';
-import { Download, Bell, BellOff, Settings, Calendar, Plus, Trash2, Circle, MoreVertical, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Download, Bell, BellOff, Settings, Calendar, Plus, Trash2, MoreVertical, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { useNavigate } from 'react-router-dom';
 import { useMqttSensorData, type SensorDataHistory } from '@/hooks/useMQTTSensorData';
@@ -1450,13 +1451,16 @@ const Dashboard = () => {
                 {deviceLoading ? (
                   <div className="space-y-2">
                     {[...Array(2)].map((_, i) => (
-                      <div key={i} className="border-2 border-slate-100 rounded-[2rem] px-5 py-3">
+                      <div key={i} className="p-2.5 rounded-2xl border border-slate-200 bg-white flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0 space-y-2">
+                          <div className="min-w-0 space-y-1.5 pl-1.5 flex-1">
                             <Skeleton className="h-4 w-32" />
-                            <Skeleton className="h-3 w-20" />
+                            <Skeleton className="h-3 w-24" />
                           </div>
-                          <Skeleton className="h-8 w-8 rounded-md flex-shrink-0" />
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Skeleton className="h-5 w-14 rounded-full" />
+                            <Skeleton className="h-4 w-4" />
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1482,42 +1486,42 @@ const Dashboard = () => {
                         return (
                           <div
                             key={device.id}
-                            className={`border-2 rounded-[2rem] px-5 py-3 shadow-sm cursor-pointer transition-all ${
+                            className={`relative p-2.5 rounded-2xl border cursor-pointer transition-all hover:shadow-sm ${
                               isSelected
-                                ? 'bg-muted border-primary'
-                                : 'bg-card border-border hover:border-primary'
+                                ? 'border-primary bg-primary/5'
+                                : 'border-slate-200 bg-white hover:border-slate-300'
                             }`}
                             onClick={() => handleDeviceSelect(device.mac, device.device)}
                           >
                             <div className="flex items-center justify-between gap-3">
-                              <div className="min-w-0">
-                                <p className="font-semibold text-slate-800 truncate">
+                              <div className="min-w-0 space-y-1 pl-1.5 flex-1">
+                                <p className="font-semibold text-foreground text-sm truncate">
                                   {displayName}
                                 </p>
-                                <p className={`text-xs font-medium mt-1 flex items-center gap-1 ${
-                                  isOnlineDevice ? 'text-emerald-600' : 'text-red-500'
-                                }`}>
-                                  <Circle className={`h-2 w-2 fill-current`} />
-                                  {isOnlineDevice
-                                    ? 'Online'
-                                    : lastSeenText
-                                      ? `Offline · Last seen: ${lastSeenText}`
-                                      : 'Offline'}
-                                </p>
+                                {lastSeenText && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Last seen: {lastSeenText}
+                                  </p>
+                                )}
                               </div>
-                              <div className="flex-shrink-0">
+                              <div className="flex items-center gap-2 shrink-0">
+                                <Badge
+                                  variant={isOnlineDevice ? 'default' : 'outline'}
+                                  className={isOnlineDevice ? 'bg-primary text-primary-foreground' : 'border-red-200 text-red-600 bg-red-50'}
+                                >
+                                  {isOnlineDevice ? 'Online' : 'Offline'}
+                                </Badge>
                                 <DropdownMenu modal={false}>
                                   <DropdownMenuTrigger asChild>
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="text-slate-400 hover:text-slate-600"
+                                    <button
+                                      type="button"
+                                      className="inline-flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors"
                                       onClick={(event) => event.stopPropagation()}
                                       title="Device options"
                                       aria-label="Device options"
                                     >
                                       <MoreVertical className="h-4 w-4" aria-hidden="true" />
-                                    </Button>
+                                    </button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end" className="w-44">
                                     <DropdownMenuItem
