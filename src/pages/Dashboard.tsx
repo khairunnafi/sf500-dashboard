@@ -1351,6 +1351,8 @@ const Dashboard = () => {
           autoDosingEnabled={autoDosingEnabled}
           mixingPumpEnabled={mixingPumpEnabled}
           tasmotaPlugEnabled={tasmotaPlugEnabled}
+          tasmotaPlugMode={tasmotaPlugMode}
+          tasmotaPlugName={tasmotaPlugName}
         />
 
         {/* Export Data Dialog */}

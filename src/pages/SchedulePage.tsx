@@ -81,6 +81,8 @@ const SchedulePage: React.FC = () => {
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
+  const [tasmotaPlugMode, setTasmotaPlugMode] = useState<'refill' | 'fertigate' | 'custom'>('custom');
+  const [tasmotaPlugName, setTasmotaPlugName] = useState<string | null>(null);
 
   const [relayNames, setRelayNames] = useState<Record<string, string>>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.RELAY_NAMES);
@@ -89,13 +91,14 @@ const SchedulePage: React.FC = () => {
         const parsed = JSON.parse(saved);
         return {
           '1': parsed['1'] || 'Dosing',
-          '3': parsed['3'] || 'Mixing',
+          '2': parsed['2'] || 'Mixing',
+          '3': parsed['3'] || 'Plug',
         };
       } catch {
-        return { '1': 'Dosing', '3': 'Mixing' };
+        return { '1': 'Dosing', '2': 'Mixing', '3': 'Plug' };
       }
     }
-    return { '1': 'Dosing', '3': 'Mixing' };
+    return { '1': 'Dosing', '2': 'Mixing', '3': 'Plug' };
   });
 
   const loadRelayNames = () => {
@@ -105,7 +108,8 @@ const SchedulePage: React.FC = () => {
         const parsed = JSON.parse(saved);
         setRelayNames({
           '1': parsed['1'] || 'Dosing',
-          '3': parsed['3'] || 'Mixing',
+          '2': parsed['2'] || 'Mixing',
+          '3': parsed['3'] || 'Plug',
         });
       } catch {
         // ignore
@@ -162,6 +166,8 @@ const SchedulePage: React.FC = () => {
 
       if (plugResult.success) {
         setTasmotaPlugEnabled(plugResult.tasmota_plug_enabled ?? false);
+        setTasmotaPlugMode(plugResult.tasmota_plug_mode ?? 'custom');
+        setTasmotaPlugName(plugResult.tasmota_plug_name ?? null);
       }
     } catch (err) {
       console.error('Error loading device auto-dosing / mixing config:', err);
@@ -189,6 +195,14 @@ const SchedulePage: React.FC = () => {
     date.setMinutes(schedule.minute || 0);
     return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   };
+
+  const plugLabel = tasmotaPlugMode === 'refill'
+    ? 'Refill'
+    : tasmotaPlugMode === 'fertigate'
+      ? 'Fertigate'
+      : (tasmotaPlugName || relayNames['3'] || 'Plug');
+
+  const resolvedRelayNames = { ...relayNames, '3': plugLabel };
 
   const totalPages = Math.max(1, Math.ceil(schedules.length / ITEMS_PER_PAGE));
 
@@ -363,7 +377,7 @@ const SchedulePage: React.FC = () => {
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {formatTime(schedule)}, {' '}
-                          {relayNames[schedule.relay.replace(/\D/g, '').replace(/^0+/, '') || ''] ||
+                          {resolvedRelayNames[schedule.relay.replace(/\D/g, '').replace(/^0+/, '') || ''] ||
                             schedule.relay}
                           , {schedule.duration}s, {formatDayDisplay(schedule.day)}
                         </p>
@@ -476,6 +490,8 @@ const SchedulePage: React.FC = () => {
         autoDosingEnabled={autoDosingEnabled}
         mixingPumpEnabled={mixingPumpEnabled}
         tasmotaPlugEnabled={tasmotaPlugEnabled}
+        tasmotaPlugMode={tasmotaPlugMode}
+        tasmotaPlugName={tasmotaPlugName}
       />
     </div>
   );
