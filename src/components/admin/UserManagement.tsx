@@ -129,6 +129,13 @@ const UserManagement: React.FC = () => {
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
   };
 
+  const maskEmail = (email?: string) => {
+    if (!email) return '—';
+    const [local, domain] = email.split('@');
+    if (!domain) return email;
+    return `${local[0]}***@${domain}`;
+  };
+
   const userTotalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
   const pagedUsers = filteredUsers.slice((userPage - 1) * PAGE_SIZE, userPage * PAGE_SIZE);
 
@@ -211,7 +218,7 @@ const UserManagement: React.FC = () => {
               pagedUsers.map((user) => (
                 <TableRow key={user.id} className="hover:bg-muted/40 transition-colors">
                   <TableCell className="font-medium">{user.full_name || user.name || '—'}</TableCell>
-                  <TableCell className="text-muted-foreground">{user.email || '—'}</TableCell>
+                  <TableCell className="text-muted-foreground">{maskEmail(user.email)}</TableCell>
                   <TableCell>
                     <Badge className="bg-slate-200 text-slate-700 border-none text-xs">
                       {user.role === 'admin' ? 'Admin' : user.role === 'technical' ? 'Technical' : 'User'}

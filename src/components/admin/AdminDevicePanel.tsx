@@ -7,10 +7,11 @@ import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { createDeviceSchema } from '@/lib/schemas';
-import { Plus, RefreshCw, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import MalaysiaDeviceMap from './MalaysiaDeviceMap';
 
@@ -110,6 +111,9 @@ const AdminDevicePanel: React.FC = () => {
   const [devices, setDevices] = useState<DeviceWithMeta[]>([]);
   const [allUsers, setAllUsers] = useState<UserRow[]>([]);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<Set<'online' | 'offline'>>(new Set());
+  const [stateFilter, setStateFilter] = useState<Set<string>>(new Set());
+  const [filterOpen, setFilterOpen] = useState(false);
 
   // Drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -222,19 +226,47 @@ const AdminDevicePanel: React.FC = () => {
     }
   };
 
-  useEffect(() => { setDevPage(1); }, [search]);
+  useEffect(() => { setDevPage(1); }, [search, statusFilter, stateFilter]);
+
+  const availableStates = useMemo(() => {
+    const set = new Set<string>();
+    devices.forEach((d) => {
+      const s = extractStateLabel(d.location);
+      if (s !== '—') set.add(s);
+    });
+    return Array.from(set).sort();
+  }, [devices]);
+
+  const activeFilterCount = statusFilter.size + stateFilter.size;
+
+  const toggleInSet = <T,>(setter: React.Dispatch<React.SetStateAction<Set<T>>>, value: T) => {
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(value)) next.delete(value); else next.add(value);
+      return next;
+    });
+  };
 
   const filteredDevices = useMemo(() => {
-    if (!search.trim()) return devices;
-    const q = search.toLowerCase();
-    return devices.filter((d) =>
-      d.device.toLowerCase().includes(q) ||
-      (d.site_name || '').toLowerCase().includes(q) ||
-      d.assignedUsers.some(
-        (u) => u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q)
-      )
-    );
-  }, [devices, search]);
+    let result = devices;
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      result = result.filter((d) =>
+        d.device.toLowerCase().includes(q) ||
+        (d.site_name || '').toLowerCase().includes(q) ||
+        d.assignedUsers.some(
+          (u) => u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q)
+        )
+      );
+    }
+    if (statusFilter.size > 0) {
+      result = result.filter((d) => statusFilter.has(d.isOnline ? 'online' : 'offline'));
+    }
+    if (stateFilter.size > 0) {
+      result = result.filter((d) => stateFilter.has(extractStateLabel(d.location)));
+    }
+    return result;
+  }, [devices, search, statusFilter, stateFilter]);
 
   // Users not yet assigned to the selected device
   const unassignedUsersForDrawer = useMemo(() => {
@@ -534,9 +566,63 @@ const AdminDevicePanel: React.FC = () => {
             className="pl-9"
           />
         </div>
-        <Button variant="outline" size="icon" onClick={load} title="Refresh" aria-label="Refresh">
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
-        </Button>
+        <Popover open={filterOpen} onOpenChange={setFilterOpen}>
+          <PopoverTrigger asChild>
+            <Button variant="outline" size="icon" className="relative border-slate-300" title="Filter" aria-label="Filter">
+              <Filter className="h-4 w-4" aria-hidden="true" />
+              {activeFilterCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-emerald-600 text-[10px] font-semibold text-white flex items-center justify-center">
+                  {activeFilterCount}
+                </span>
+              )}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-44 space-y-4">
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-muted-foreground">Status</Label>
+              <div className="space-y-1.5">
+                {(['online', 'offline'] as const).map((s) => (
+                  <label key={s} className="flex items-center gap-2 text-sm cursor-pointer capitalize">
+                    <input
+                      type="checkbox"
+                      checked={statusFilter.has(s)}
+                      onChange={() => toggleInSet(setStatusFilter, s)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 accent-emerald-600"
+                    />
+                    {s}
+                  </label>
+                ))}
+              </div>
+            </div>
+            {availableStates.length > 0 && (
+              <div className="space-y-2">
+                <Label className="text-xs font-semibold text-muted-foreground">State</Label>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {availableStates.map((s) => (
+                    <label key={s} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={stateFilter.has(s)}
+                        onChange={() => toggleInSet(setStateFilter, s)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 accent-emerald-600"
+                      />
+                      {s}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={() => { setStatusFilter(new Set()); setStateFilter(new Set()); }}
+                className="text-xs text-muted-foreground hover:text-foreground underline"
+              >
+                Clear filters
+              </button>
+            )}
+          </PopoverContent>
+        </Popover>
         <Button onClick={() => setCreateOpen(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white">
           <Plus className="h-4 w-4" /> Add Device
         </Button>
@@ -552,20 +638,19 @@ const AdminDevicePanel: React.FC = () => {
               <TableHead className="font-semibold">Sensors</TableHead>
               <TableHead className="font-semibold">State</TableHead>
               <TableHead className="font-semibold">Status</TableHead>
-              <TableHead className="font-semibold">Last Seen</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
+                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
                   <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
                   Loading devices…
                 </TableCell>
               </TableRow>
             ) : filteredDevices.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
+                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
               </TableRow>
             ) : (
               pagedDevices.map((d) => (
@@ -579,23 +664,17 @@ const AdminDevicePanel: React.FC = () => {
                       <span className="text-xs text-muted-foreground italic">Unassigned</span>
                     ) : (
                       <span className="text-sm text-muted-foreground">
-                        {d.assignedUsers.length} {d.assignedUsers.length === 1 ? 'user' : 'users'}
+                        {d.assignedUsers.length}
                       </span>
                     )}
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
-                      {d.sensors.length === 0 ? (
+                      {d.sensors.filter((s) => s.last_detected_at).length === 0 ? (
                         <span className="text-xs text-muted-foreground italic">None</span>
                       ) : (
-                        d.sensors.map((s) =>
-                          !s.last_detected_at ? (
-                            <Badge key={s.id} variant="secondary"
-                              title="Not confirmed by the most recent scan - may be stale"
-                              className="text-xs font-mono bg-muted/50 border border-dashed border-muted-foreground/40 text-muted-foreground line-through">
-                              {s.sensor_id}
-                            </Badge>
-                          ) : (s.lora_node_id || isLoraSensorType(s.sensor_id)) ? (
+                        d.sensors.filter((s) => s.last_detected_at).map((s) =>
+                          (s.lora_node_id || isLoraSensorType(s.sensor_id)) ? (
                             <Badge key={s.id} variant="secondary"
                               title={!s.lora_node_id ? 'LoRa (inferred from sensor type) - not yet linked to a specific node' : undefined}
                               className="text-xs font-mono bg-blue-50 border border-blue-200 text-blue-700">
@@ -614,15 +693,11 @@ const AdminDevicePanel: React.FC = () => {
                     {extractStateLabel(d.location)}
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-2">
-                      <div className={`w-2 h-2 rounded-full ${d.isOnline ? 'bg-emerald-500' : 'bg-red-400'}`} />
-                      <span className={`text-sm font-medium ${d.isOnline ? 'text-emerald-600' : 'text-red-500'}`}>
-                        {d.isOnline ? 'Online' : 'Offline'}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {d.lastSeen ? timeAgo(d.lastSeen) : '—'}
+                    <Badge variant="secondary" className={d.isOnline
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                      : 'bg-red-50 border border-red-200 text-red-600'}>
+                      {d.isOnline ? 'Online' : 'Offline'}
+                    </Badge>
                   </TableCell>
                 </TableRow>
               ))
