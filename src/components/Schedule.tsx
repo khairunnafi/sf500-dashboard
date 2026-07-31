@@ -33,6 +33,8 @@ interface ScheduleManagerProps {
   autoDosingEnabled?: boolean;
   mixingPumpEnabled?: boolean;
   tasmotaPlugEnabled?: boolean;
+  tasmotaPlugMode?: 'refill' | 'fertigate' | 'custom';
+  tasmotaPlugName?: string | null;
 }
 
 const ScheduleManager: React.FC<ScheduleManagerProps> = ({
@@ -45,6 +47,8 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
   autoDosingEnabled = false,
   mixingPumpEnabled = false,
   tasmotaPlugEnabled = false,
+  tasmotaPlugMode = 'custom',
+  tasmotaPlugName = null,
 }) => {
   const normalizeRelayId = (relayId: string) => {
     const match = relayId?.match(/\d+/);
@@ -138,6 +142,12 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
     return () => window.removeEventListener('storage', updateRelayNames);
   }, [isOpen]);
 
+  const plugLabel = tasmotaPlugMode === 'refill'
+    ? 'Refill'
+    : tasmotaPlugMode === 'fertigate'
+      ? 'Fertigate'
+      : (tasmotaPlugName || relayNames['3'] || 'Plug');
+
   const availableRelays = useMemo(() => {
     const relays: { value: string; label: string }[] = [];
 
@@ -148,11 +158,11 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
       relays.push({ value: 'relay2', label: relayNames['2'] || 'Relay 2' });
     }
     if (tasmotaPlugEnabled) {
-      relays.push({ value: 'relay3', label: relayNames['3'] || 'Plug' });
+      relays.push({ value: 'relay3', label: plugLabel });
     }
 
     return relays;
-  }, [relayNames, autoDosingEnabled, mixingPumpEnabled, tasmotaPlugEnabled]);
+  }, [relayNames, autoDosingEnabled, mixingPumpEnabled, tasmotaPlugEnabled, plugLabel]);
 
   // Load schedules from Supabase
   const loadSchedules = useCallback(async (targetDevice?: string | null) => {
@@ -607,7 +617,9 @@ const ScheduleManager: React.FC<ScheduleManagerProps> = ({
           {/* Live schedule summary */}
           {(() => {
             const displayName = scheduleName.trim() || (scheduleToEdit?.schedule_name ?? 'This schedule');
-            const relayLabel = relayNames[selectedRelay.replace(/\D/g, '')] ?? selectedRelay;
+            const relayLabel = selectedRelay.replace(/\D/g, '') === '3'
+              ? plugLabel
+              : (relayNames[selectedRelay.replace(/\D/g, '')] ?? selectedRelay);
             const h = Math.min(23, Math.max(0, parseInt(hour, 10) || 0));
             const timeStr = `${h % 12 || 12}:${minute.padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
             const dur = parseInt(durationStr, 10) || duration;
