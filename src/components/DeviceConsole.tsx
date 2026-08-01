@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from 'react';
 import { Terminal, ClipboardCopy, Trash2, ChevronsDown } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
@@ -8,12 +8,19 @@ interface DeviceConsoleProps {
   lines: string[];
   deviceName: string | null;
   role: string | undefined;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
-const DeviceConsole = ({ lines, deviceName, role }: DeviceConsoleProps) => {
+const DeviceConsole = ({ lines, deviceName, role, open, onOpenChange }: DeviceConsoleProps) => {
   const [autoScroll, setAutoScroll] = useState(true);
   const [cutoff, setCutoff] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
+  // Whatever opened this dialog (e.g. a DropdownMenuItem) may still be
+  // returning focus to its own trigger for a moment after we open — that
+  // focus-return looks identical to a real "focus moved outside" dismiss.
+  // Ignore outside-focus/interaction for a short grace period after opening.
+  const justOpenedRef = useRef(false);
 
   const displayLines = lines.slice(cutoff);
 
@@ -21,6 +28,15 @@ const DeviceConsole = ({ lines, deviceName, role }: DeviceConsoleProps) => {
   useEffect(() => {
     if (lines.length === 0) setCutoff(0);
   }, [lines.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    justOpenedRef.current = true;
+    const timer = setTimeout(() => {
+      justOpenedRef.current = false;
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [open]);
 
   useEffect(() => {
     if (autoScroll && bottomRef.current) {
@@ -35,20 +51,15 @@ const DeviceConsole = ({ lines, deviceName, role }: DeviceConsoleProps) => {
     : 'No Device';
 
   return (
-    <Dialog modal={false}>
-      <DialogTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all duration-200 hover:scale-105"
-          title="Device Console"
-          aria-label="Device Console"
-        >
-          <Terminal className="h-5 w-5" aria-hidden="true" />
-        </Button>
-      </DialogTrigger>
-
-      <DialogContent className="max-w-xl w-full !bg-black/60 backdrop-blur-md !border-white/10 !rounded-2xl text-white [&>button]:text-white/60 [&>button]:hover:text-white">
+    <Dialog modal={false} open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        onInteractOutside={(e) => {
+          if (justOpenedRef.current) e.preventDefault();
+        }}
+        onFocusOutside={(e) => {
+          if (justOpenedRef.current) e.preventDefault();
+        }}
+        className="max-w-xl w-full !bg-black/60 backdrop-blur-md !border-white/10 !rounded-2xl text-white [&>button]:text-white/60 [&>button]:hover:text-white">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-white">
             <Terminal className="h-4 w-4 text-white/60 shrink-0" />

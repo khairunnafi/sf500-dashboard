@@ -6,14 +6,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import {
   Bell,
   Check,
-  AlertCircle,
-  AlertTriangle,
-  Info,
   RotateCcw,
-  // ChevronLeft and ChevronRight restored here if pagination is brought back
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AlarmEvent } from '@/hooks/use-alarms';
+import { fmtTime } from '@/lib/alarm-display';
 
 interface AlarmsCardProps {
   alarmEvents: AlarmEvent[];
@@ -22,35 +21,7 @@ interface AlarmsCardProps {
   dataReady: boolean;
 }
 
-const ITEMS_PER_PAGE = 5;
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-const severityIcon = {
-  critical: AlertCircle,
-  warning: AlertTriangle,
-  info: Info,
-};
-
-const severityIconColor: Record<string, string> = {
-  critical: 'text-red-500',
-  warning: 'text-amber-500',
-  info: 'text-blue-400',
-};
-
-function fmtTime(ts: number): string {
-  const d = new Date(ts);
-  const now = new Date();
-  const h = d.getHours();
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  const h12 = String(h % 12 || 12).padStart(2, '0');
-  const hm = `${h12}:${mm}${ampm}`;
-  if (d.toDateString() === now.toDateString()) return hm;
-  const day = String(d.getDate()).padStart(2, '0');
-  const mon = d.toLocaleString('default', { month: 'short' });
-  return `${day} ${mon} ${hm}`;
-}
+const ITEMS_PER_PAGE = 4;
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
@@ -81,8 +52,6 @@ function StatusBadge({ status }: { status: AlarmEvent['status'] }) {
 
 function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (id: string) => void; onResetAutoDosing?: () => Promise<void> }) {
   const [resetting, setResetting] = useState(false);
-  const Icon = severityIcon[evt.severity];
-  const iconColor = severityIconColor[evt.severity];
 
   const isActive = evt.status === 'active';
   const isAcked = evt.status === 'acked';
@@ -103,20 +72,19 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (
   return (
     <TableRow className={cn(isAcked && 'opacity-60')}>
       {/* py-2 on all cells = compact rows; remove py-2 to restore default p-4 row height */}
-      <TableCell className="w-8 pl-4 pr-1 py-2">
-        <Icon className={cn('h-4 w-4 shrink-0', iconColor)} />
-      </TableCell>
-      <TableCell className="text-sm py-2">
+      <TableCell className="text-sm pl-4 py-2">
         {evt.message}
       </TableCell>
       <TableCell className="w-[72px] text-xs text-muted-foreground whitespace-nowrap text-center py-2">
         {fmtTime(evt.triggeredAt)}
       </TableCell>
-      <TableCell className="w-[120px] text-center py-2">
-        <StatusBadge status={evt.status} />
-      </TableCell>
-      <TableCell className="w-[72px] text-xs text-muted-foreground whitespace-nowrap text-center py-2">
-        {resolvedTime ?? <span className="italic text-slate-400">—</span>}
+      <TableCell className="w-[120px] py-2">
+        <div className="flex flex-col items-center gap-0.5">
+          <StatusBadge status={evt.status} />
+          {resolvedTime && (
+            <span className="text-[10px] text-muted-foreground">{resolvedTime}</span>
+          )}
+        </div>
       </TableCell>
       <TableCell className="w-[80px] text-xs text-muted-foreground text-center py-2">
         {byName ?? <span className="italic text-slate-400">—</span>}
@@ -157,16 +125,17 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (
 // ─── Card ────────────────────────────────────────────────────────────────────
 
 const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: AlarmsCardProps) => {
-  // Pagination removed — restore with: const [page, setPage] = useState(1);
-  // const totalPages = Math.max(1, Math.ceil(ordered.length / ITEMS_PER_PAGE));
-  // const safePage = Math.min(page, totalPages);
-  // const pageEvents = ordered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
+  const [page, setPage] = useState(1);
 
   const ordered = [
     ...alarmEvents.filter(e => e.status === 'active'),
     ...alarmEvents.filter(e => e.status === 'acked'),
     ...alarmEvents.filter(e => e.status === 'normalized'),
   ];
+
+  const totalPages = Math.max(1, Math.ceil(ordered.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pageEvents = ordered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
 
   const activeCount = alarmEvents.filter(e => e.status === 'active').length;
   // "Clear" claims a completed check — while we're still waiting on the first
@@ -176,7 +145,7 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: Alarms
   const isChecking = activeCount === 0 && !dataReady;
 
   return (
-    <Card className="
+    <Card id="alarms-card" className="
       shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm
       transition-all duration-300 ease-in-out transform hover:scale-[1.02] hover:-translate-y-1
       rounded-2xl overflow-hidden relative group h-full flex flex-col
@@ -218,23 +187,47 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: Alarms
               <Table className="[&_tr]:border-slate-300">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-8 pl-4 pr-1" />
-                    <TableHead>Alarm</TableHead>
+                    <TableHead className="pl-4">Alarm</TableHead>
                     <TableHead className="w-[72px] text-center">Since</TableHead>
                     <TableHead className="w-[120px] text-center">Status</TableHead>
-                    <TableHead className="w-[72px] text-center">Resolved</TableHead>
-                    <TableHead className="w-[64px] text-center">By</TableHead>
+                    <TableHead className="w-[80px] text-center">By</TableHead>
                     <TableHead className="w-[44px]" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {ordered.map(evt => (
+                  {pageEvents.map(evt => (
                     <AlarmRow key={evt.eventId} evt={evt} onAck={onAck} onResetAutoDosing={onResetAutoDosing} />
                   ))}
                 </TableBody>
               </Table>
             </div>
-            {/* Pagination removed — restore the totalPages block above and replace ordered.map with pageEvents.map to bring it back */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between px-4 py-2 border-t border-slate-300 bg-muted/30">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={safePage === 1}
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 mr-1" />
+                  Prev
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  Page {safePage} of {totalPages}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={safePage === totalPages}
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </CardContent>
