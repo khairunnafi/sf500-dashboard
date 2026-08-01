@@ -116,7 +116,7 @@ function buildMessage(id: AlarmId, vals: LatestValues, sensorName?: string): str
 
   switch (id) {
     case 'device_offline':
-      return 'Device offline — no data received';
+      return 'Device offline · no data received';
     case 'ec_sensor_missing':
       return 'Sensor failure: EC';
     case 'wl_sensor_missing':

@@ -1,9 +1,9 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid, RefreshCw } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid, RefreshCw, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { supabase, getUserLocation, getUserSiteName } from '@/lib/supabase';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
@@ -15,6 +15,9 @@ import { useEffect, useState } from 'react';
 import WifiConfigDialog from '@/components/wifi-config-dialog';
 import WeatherAnimation from '@/components/WeatherAnimation';
 import { useWeather } from '@/hooks/useWeather';
+import type { AlarmEvent } from '@/hooks/use-alarms';
+import { severityIcon, severityIconColor, fmtTime } from '@/lib/alarm-display';
+import { useIsMobile } from '@/hooks/use-mobile';
 
 interface WifiInfo {
   ssid: string;
@@ -29,6 +32,9 @@ interface DashboardHeaderProps {
   wifiInfo?: WifiInfo | null;
   onWifiForget?: () => void;
   onWifiPortal?: () => void;
+  alarmEvents?: AlarmEvent[];
+  alarmsCardVisible?: boolean;
+  onAckAlarm?: (eventId: string) => void;
   // Settings dropdown props
   onScheduleClick?: () => void;
   onRescanClick?: () => void;
@@ -47,6 +53,9 @@ const DashboardHeader = ({
   wifiInfo = null,
   onWifiForget,
   onWifiPortal,
+  alarmEvents = [],
+  alarmsCardVisible = true,
+  onAckAlarm,
   onScheduleClick,
   onRescanClick,
   isRescanning = false,
@@ -60,7 +69,10 @@ const DashboardHeader = ({
   const { toast } = useToast();
   const { data: userProfile } = useCurrentUserProfile();
   const selectedDeviceName = useSelectedDevice();
+  const isMobile = useIsMobile();
   const [wifiDialogOpen, setWifiDialogOpen] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [actionsExpanded, setActionsExpanded] = useState(false);
   // Initialize site name and location from localStorage for immediate display, then update from database
   const [siteName, setSiteName] = useState(() => {
     const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_SITE_NAME);
@@ -175,6 +187,24 @@ const DashboardHeader = ({
 
   const wifiStatusLabel = wifiInfo ? `WiFi: ${wifiInfo.ssid}` : 'Not connected';
 
+  const activeAlarms = alarmEvents.filter(a => a.status === 'active');
+  const hasCriticalAlarm = activeAlarms.some(a => a.severity === 'critical');
+  const alarmStatusLabel = activeAlarms.length === 0
+    ? 'No active alarms'
+    : `${activeAlarms.length} active alarm${activeAlarms.length === 1 ? '' : 's'}${hasCriticalAlarm ? ' (critical)' : ''}. Click to view.`;
+
+  const handleViewFullAlarmsCard = () => {
+    const el = document.getElementById('alarms-card');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      toast({
+        title: 'Alarms card is hidden',
+        description: 'Enable it from the Layout menu to see full alarm details.',
+      });
+    }
+  };
+
   return (
     <header className="bg-foreground text-background p-6 rounded-2xl mb-6 
       shadow border border-border backdrop-blur-sm
@@ -214,7 +244,8 @@ const DashboardHeader = ({
         
         <div className="flex flex-col sm:items-end gap-3">
           <TooltipProvider>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-5">
+            <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -272,6 +303,96 @@ const DashboardHeader = ({
               )}
             </Button>
 
+            {alarmsCardVisible ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleViewFullAlarmsCard}
+                className={`
+                  w-10 h-10 p-0 rounded-lg border-0 relative
+                  ${hasCriticalAlarm
+                    ? 'bg-red-500 text-white hover:bg-red-600'
+                    : activeAlarms.length > 0
+                    ? 'bg-amber-500 text-white hover:bg-amber-600'
+                    : 'bg-background/10 hover:bg-background/20 text-background'}
+                  transition-all duration-200 hover:scale-105
+                `}
+                title={alarmStatusLabel}
+                aria-label={alarmStatusLabel}
+              >
+                <Bell className="h-5 w-5" aria-hidden="true" />
+                {activeAlarms.length > 0 && (
+                  <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-white text-red-600 text-[10px] font-bold flex items-center justify-center">
+                    {activeAlarms.length}
+                  </span>
+                )}
+              </Button>
+            ) : (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={`
+                      w-10 h-10 p-0 rounded-lg border-0 relative
+                      ${hasCriticalAlarm
+                        ? 'bg-red-500 text-white hover:bg-red-600'
+                        : activeAlarms.length > 0
+                        ? 'bg-amber-500 text-white hover:bg-amber-600'
+                        : 'bg-background/10 hover:bg-background/20 text-background'}
+                      transition-all duration-200 hover:scale-105
+                    `}
+                    title={alarmStatusLabel}
+                    aria-label={alarmStatusLabel}
+                  >
+                    <Bell className="h-5 w-5" aria-hidden="true" />
+                    {activeAlarms.length > 0 && (
+                      <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-white text-red-600 text-[10px] font-bold flex items-center justify-center">
+                        {activeAlarms.length}
+                      </span>
+                    )}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align={isMobile ? 'start' : 'end'} collisionPadding={12} className="w-80 max-w-[calc(100vw-24px)] bg-card shadow-xl border-border p-2">
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <p className="text-sm font-semibold text-foreground">Alarms</p>
+                    {activeAlarms.length > 0 && onAckAlarm && (
+                      <button
+                        type="button"
+                        onClick={() => activeAlarms.forEach((a) => onAckAlarm(a.eventId))}
+                        title="Acknowledge all"
+                        aria-label="Acknowledge all"
+                        className="h-6 w-6 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                      >
+                        <Check className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  {activeAlarms.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-sm text-muted-foreground">No active alarms</div>
+                  ) : (
+                    <div className="max-h-[260px] overflow-y-auto space-y-1">
+                      {activeAlarms.map((a) => {
+                        const Icon = severityIcon[a.severity];
+                        return (
+                          <div key={a.eventId} className="flex items-start gap-2 px-3 py-2 rounded-lg hover:bg-muted transition-colors">
+                            <Icon className={`h-4 w-4 mt-0.5 shrink-0 ${severityIconColor[a.severity]}`} aria-hidden="true" />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm text-foreground break-words">
+                                {a.message.replace(/\s*\((?:min|max)[^)]*\)$/i, '')}
+                              </p>
+                              <p className="text-xs text-muted-foreground">{fmtTime(a.triggeredAt)}</p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            </div>
+
             <WifiConfigDialog
               open={wifiDialogOpen}
               onOpenChange={setWifiDialogOpen}
@@ -280,7 +401,8 @@ const DashboardHeader = ({
               onPortal={onWifiPortal ?? (() => {})}
             />
 
-            <DropdownMenu modal={false}>
+            <div className="flex items-center gap-2">
+            <DropdownMenu modal={false} onOpenChange={(open) => { if (!open) setActionsExpanded(false); }}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
@@ -292,16 +414,44 @@ const DashboardHeader = ({
                   <Settings className="h-5 w-5" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64 bg-card shadow-xl border-border p-2">
-                {/* Admin (only for admin users) */}
-                {userProfile?.role === 'admin' && (
-                  <DropdownMenuItem
-                    onClick={() => navigate('/admin')}
-                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
-                  >
-                    <Shield className="h-5 w-5 mr-3 text-destructive" />
-                    <span className="font-medium text-foreground">Admin</span>
-                  </DropdownMenuItem>
+              <DropdownMenuContent
+                align="end"
+                className="w-64 bg-card shadow-xl border-border p-2 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+              >
+                {/* Admin section: Admin page (admin only) + Device Console (admin/technical) */}
+                {(userProfile?.role === 'admin' || userProfile?.role === 'technical') && (
+                  <>
+                    <DropdownMenuLabel className="px-3 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
+                      Admin
+                    </DropdownMenuLabel>
+
+                    {userProfile?.role === 'admin' && (
+                      <DropdownMenuItem
+                        onClick={() => navigate('/admin')}
+                        className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                      >
+                        <Shield className="h-5 w-5 mr-3 text-destructive" />
+                        <span className="font-medium text-foreground">Admin</span>
+                      </DropdownMenuItem>
+                    )}
+
+                    <DropdownMenuItem
+                      onClick={() => setConsoleOpen(true)}
+                      className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                    >
+                      <Terminal className="h-5 w-5 mr-3 text-muted-foreground" />
+                      <span className="font-medium text-foreground">Device Console</span>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuSeparator className="my-1" />
+                  </>
+                )}
+
+                {/* Views section */}
+                {(onEditLayoutClick || onActivityClick || onScheduleClick) && (
+                  <DropdownMenuLabel className="px-3 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
+                    Views
+                  </DropdownMenuLabel>
                 )}
 
                 {/* Edit Layout */}
@@ -337,33 +487,61 @@ const DashboardHeader = ({
                   </DropdownMenuItem>
                 )}
 
-                {/* Rescan Sensors */}
-                {onRescanClick && (
-                  <DropdownMenuItem
-                    onClick={onRescanClick}
-                    disabled={isRescanning}
-                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed"
-                  >
-                    {isRescanning ? (
-                      <Loader2 className="h-5 w-5 mr-3 text-muted-foreground animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-5 w-5 mr-3 text-muted-foreground" />
-                    )}
-                    <span className="font-medium text-foreground">
-                      {isRescanning ? 'Rescanning...' : 'Rescan Sensors'}
-                    </span>
-                  </DropdownMenuItem>
-                )}
+                {/* Actions section: collapsed behind a chevron toggle to keep the menu short by default */}
+                {(onRescanClick || onExportClick) && (
+                  <>
+                    {actionsExpanded && (
+                      <>
+                        <DropdownMenuSeparator className="my-1" />
+                        <DropdownMenuLabel className="px-3 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
+                          Actions
+                        </DropdownMenuLabel>
 
-                {/* Export Data */}
-                {onExportClick && (
-                  <DropdownMenuItem
-                    onClick={onExportClick}
-                    className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
-                  >
-                    <Download className="h-5 w-5 mr-3 text-muted-foreground" />
-                    <span className="font-medium text-foreground">Export Data</span>
-                  </DropdownMenuItem>
+                        {/* Rescan Sensors */}
+                        {onRescanClick && (
+                          <DropdownMenuItem
+                            onClick={onRescanClick}
+                            disabled={isRescanning}
+                            className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed"
+                          >
+                            {isRescanning ? (
+                              <Loader2 className="h-5 w-5 mr-3 text-muted-foreground animate-spin" />
+                            ) : (
+                              <RefreshCw className="h-5 w-5 mr-3 text-muted-foreground" />
+                            )}
+                            <span className="font-medium text-foreground">
+                              {isRescanning ? 'Rescanning...' : 'Rescan Sensors'}
+                            </span>
+                          </DropdownMenuItem>
+                        )}
+
+                        {/* Export Data */}
+                        {onExportClick && (
+                          <DropdownMenuItem
+                            onClick={onExportClick}
+                            className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors"
+                          >
+                            <Download className="h-5 w-5 mr-3 text-muted-foreground" />
+                            <span className="font-medium text-foreground">Export Data</span>
+                          </DropdownMenuItem>
+                        )}
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setActionsExpanded((v) => !v)}
+                      aria-expanded={actionsExpanded}
+                      aria-label={actionsExpanded ? 'Show fewer options' : 'Show more options'}
+                      className="w-full flex items-center justify-center py-1.5 mt-0.5 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    >
+                      {actionsExpanded ? (
+                        <ChevronsUp className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronsDown className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
@@ -372,6 +550,8 @@ const DashboardHeader = ({
               lines={logLines}
               deviceName={selectedDeviceName}
               role={userProfile?.role}
+              open={consoleOpen}
+              onOpenChange={setConsoleOpen}
             />
 
               <DropdownMenu>
@@ -429,6 +609,7 @@ const DashboardHeader = ({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+          </div>
           </div>
           </TooltipProvider>
         </div>

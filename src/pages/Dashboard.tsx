@@ -1324,6 +1324,9 @@ const Dashboard = () => {
               toast({ title: "WiFi Reset", description: "Device is restarting into setup mode." });
             }}
             onWifiPortal={() => publishWifiCommand('portal')}
+            alarmEvents={alarmEvents}
+            alarmsCardVisible={visibleCards.some(c => c.definitionId === 'alarms')}
+            onAckAlarm={ackAlarm}
             onScheduleClick={() => navigate('/schedule')}
             onRescanClick={handleRescanClick}
             isRescanning={isRescanning}
