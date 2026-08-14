@@ -51,11 +51,13 @@ export const scheduleFormSchema = z
     { message: 'Select at least one day for Custom schedule', path: ['customDays'] },
   );
 
-// Admin panel: create a new device row
+// Admin panel: create a new device row.
+// Caller normalizes the raw input first (trim, lowercase, dashes -> underscores),
+// so this regex is the canonical stored format, not a live-typing restriction.
 export const createDeviceSchema = z.object({
   name: z
     .string()
     .min(1, 'Device name is required')
     .max(60, 'Name must be 60 characters or fewer')
-    .regex(/^[a-z0-9_]+$/, 'Use only lowercase letters, numbers, and underscores'),
+    .regex(/^[a-z0-9_]+$/, 'Use only letters, numbers, underscores, or dashes'),
 });
