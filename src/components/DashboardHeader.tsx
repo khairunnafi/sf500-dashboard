@@ -35,6 +35,7 @@ interface DashboardHeaderProps {
   alarmEvents?: AlarmEvent[];
   alarmsCardVisible?: boolean;
   onAckAlarm?: (eventId: string) => void;
+  onResetAutoDosing?: () => Promise<void>;
   // Settings dropdown props
   onScheduleClick?: () => void;
   onRescanClick?: () => void;
@@ -56,6 +57,7 @@ const DashboardHeader = ({
   alarmEvents = [],
   alarmsCardVisible = true,
   onAckAlarm,
+  onResetAutoDosing,
   onScheduleClick,
   onRescanClick,
   isRescanning = false,
@@ -73,6 +75,7 @@ const DashboardHeader = ({
   const [wifiDialogOpen, setWifiDialogOpen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [actionsExpanded, setActionsExpanded] = useState(false);
+  const [acking, setAcking] = useState(false);
   // Initialize site name and location from localStorage for immediate display, then update from database
   const [siteName, setSiteName] = useState(() => {
     const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_SITE_NAME);
@@ -203,6 +206,16 @@ const DashboardHeader = ({
         description: 'Enable it from the Layout menu to see full alarm details.',
       });
     }
+  };
+
+  const handleAckAll = async () => {
+    if (acking || !onAckAlarm) return;
+    setAcking(true);
+    if (activeAlarms.some(a => a.alarmId === 'auto_dosing_alarm') && onResetAutoDosing) {
+      await onResetAutoDosing();
+    }
+    activeAlarms.forEach(a => onAckAlarm(a.eventId));
+    setAcking(false);
   };
 
   return (
@@ -359,10 +372,11 @@ const DashboardHeader = ({
                     {activeAlarms.length > 0 && onAckAlarm && (
                       <button
                         type="button"
-                        onClick={() => activeAlarms.forEach((a) => onAckAlarm(a.eventId))}
+                        onClick={handleAckAll}
+                        disabled={acking}
                         title="Acknowledge all"
                         aria-label="Acknowledge all"
-                        className="h-6 w-6 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        className="h-6 w-6 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Check className="h-4 w-4" aria-hidden="true" />
                       </button>
