@@ -1355,6 +1355,7 @@ const Dashboard = () => {
             alarmEvents={alarmEvents}
             alarmsCardVisible={visibleCards.some(c => c.definitionId === 'alarms')}
             onAckAlarm={ackAlarm}
+            onResetAutoDosing={handleResetAutoDosing}
             onScheduleClick={() => navigate('/schedule')}
             onRescanClick={handleRescanClick}
             isRescanning={isRescanning}
