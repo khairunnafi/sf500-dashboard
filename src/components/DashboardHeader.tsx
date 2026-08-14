@@ -211,11 +211,14 @@ const DashboardHeader = ({
   const handleAckAll = async () => {
     if (acking || !onAckAlarm) return;
     setAcking(true);
-    if (activeAlarms.some(a => a.alarmId === 'auto_dosing_alarm') && onResetAutoDosing) {
-      await onResetAutoDosing();
+    try {
+      if (activeAlarms.some(a => a.alarmId === 'auto_dosing_alarm') && onResetAutoDosing) {
+        await onResetAutoDosing();
+      }
+      activeAlarms.forEach(a => onAckAlarm(a.eventId));
+    } finally {
+      setAcking(false);
     }
-    activeAlarms.forEach(a => onAckAlarm(a.eventId));
-    setAcking(false);
   };
 
   return (
