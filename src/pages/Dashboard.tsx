@@ -822,6 +822,7 @@ const Dashboard = () => {
     if (result.success) {
       setAutoDosingEnabled(false);
       logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Auto-dosing reset after alarm. Re-enable manually when ready.', source: 'user' });
+      toast({ title: 'Auto-dosing turned off', description: 'Re-enable it manually when ready.' });
     } else {
       toast({ title: 'Reset failed', description: result.error || 'Could not turn off auto-dosing', variant: 'destructive' });
     }
