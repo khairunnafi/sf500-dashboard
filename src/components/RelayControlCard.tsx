@@ -734,119 +734,20 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       return;
     }
 
-    // Load timer state from localStorage
+    // Deliberately not restoring a "timer is active" display from localStorage
+    // on mount/device-switch: this cache isn't reconciled against the device's
+    // actual current state before being shown, so a stale entry (e.g. for a
+    // device that rarely reports) renders a countdown that looks live but
+    // isn't confirmed by anything. The live 'relay_status' MQTT handler above
+    // is fully self-sufficient — it sets isFertigating/countdown/the auto-off
+    // timer from a real message alone — so once the device actually reports
+    // in, the correct state appears on its own. Until then, showing nothing
+    // is the honest state: we don't know.
+    if (!deviceName) return;
     try {
-      const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-      if (saved) {
-        const state = JSON.parse(saved);
-        
-        // If we have expectedEndTime, use it to calculate remaining time (device is source of truth)
-        if (state.expectedEndTime) {
-          const now = Date.now();
-          const remainingFromEt = state.expectedEndTime - now;
-          
-          if (remainingFromEt > 0) {
-            // Timer is still valid, restore state using et
-            setIsFertigating(true);
-            setIsPaused(state.isPaused || false);
-            setSelectedRelay(state.selectedRelay);
-            const now = Date.now();
-            setStartTime(now);
-            setRemainingTime(remainingFromEt);
-            setCountdown(remainingFromEt);
-            expectedEndTimeRef.current = state.expectedEndTime;
-            
-            // Recreate auto-off timeout if not paused
-            if (!state.isPaused && deviceName) {
-              if (timerStateRef.current.fertigationTimer) {
-                clearTimeout(timerStateRef.current.fertigationTimer);
-              }
-              const relayNum = parseInt(state.selectedRelay, 10);
-              const timer = setTimeout(() => {
-                if (isManuallyStoppedRef.current) {
-                  return;
-                }
-                publishRelayCommandRef.current(relayNum, false);
-                setIsFertigating(false);
-                setIsPaused(false);
-                setRemainingTime(null);
-                setStartTime(null);
-                setCountdown(null);
-                expectedEndTimeRef.current = null;
-                localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                toast({
-                  title: "Timer Complete",
-                  description: `Timer cycle finished`,
-                });
-              }, remainingFromEt);
-              setFertigationTimer(timer);
-            }
-          } else {
-            // Timer expired, clear it
-            setIsFertigating(false);
-            setIsPaused(false);
-            setRemainingTime(null);
-            setStartTime(null);
-            setCountdown(null);
-            expectedEndTimeRef.current = null;
-            localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-          }
-        } else if (state.startTime && state.remainingTime) {
-          // Fallback: Use old calculation method if expectedEndTime not available
-          let newRemaining: number;
-          
-          if (state.isPaused) {
-            newRemaining = state.remainingTime;
-          } else {
-            const elapsed = Date.now() - state.startTime;
-            newRemaining = state.remainingTime - elapsed;
-          }
-          
-          if (newRemaining > 0) {
-            setIsFertigating(true);
-            setIsPaused(state.isPaused || false);
-            setSelectedRelay(state.selectedRelay);
-            const now = Date.now();
-            setStartTime(now);
-            setRemainingTime(newRemaining);
-            setCountdown(newRemaining);
-            
-            if (!state.isPaused && deviceName) {
-              if (timerStateRef.current.fertigationTimer) {
-                clearTimeout(timerStateRef.current.fertigationTimer);
-              }
-              const relayNum = parseInt(state.selectedRelay, 10);
-              const timer = setTimeout(() => {
-                if (isManuallyStoppedRef.current) {
-                  return;
-                }
-                publishRelayCommandRef.current(relayNum, false);
-                setIsFertigating(false);
-                setIsPaused(false);
-                setRemainingTime(null);
-                setStartTime(null);
-                setCountdown(null);
-                expectedEndTimeRef.current = null;
-                localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                toast({
-                  title: "Timer Complete",
-                  description: `Timer cycle finished`,
-                });
-              }, newRemaining);
-              setFertigationTimer(timer);
-            }
-          } else {
-            setIsFertigating(false);
-            setIsPaused(false);
-            setRemainingTime(null);
-            setStartTime(null);
-            setCountdown(null);
-            localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-          }
-        }
-      }
+      localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
     } catch (e) {
-      console.error('Error loading timer state:', e);
+      console.error('Error clearing stale timer state:', e);
     }
   }, [deviceName, selectedRelay, toast]);
 

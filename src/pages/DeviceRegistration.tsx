@@ -159,11 +159,13 @@ const DeviceRegistration: React.FC = () => {
 
       setDeviceNotFound(false);
 
-      // Since we no longer maintain a user_device table, persist selection locally
-      localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_MAC, existingDevice.mac);
-      localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_NAME, existingDevice.device);
-
-      // Link device to user profile (user_profiles.device array)
+      // Link device to user profile (user_profiles.device array). Determine
+      // whether this is genuinely the user's FIRST device before touching
+      // anything — that's what decides whether it's safe to hijack their
+      // active device selection below. Default to "has devices" (the safe,
+      // no-switch branch) if the profile fetch fails, since we can't be
+      // certain otherwise.
+      let hadDevicesBefore = true;
       try {
         const { data: profileData, error: profileError } = await supabase
           .from('user_profiles')
@@ -175,6 +177,7 @@ const DeviceRegistration: React.FC = () => {
           console.error('❌ Failed to load user profile devices:', profileError);
         } else {
           const currentDevices: string[] = Array.isArray(profileData?.device) ? profileData?.device.filter(Boolean) : [];
+          hadDevicesBefore = currentDevices.length > 0;
           const deviceName = existingDevice.device?.trim();
           const alreadyLinked = deviceName
             ? currentDevices.some((name) => typeof name === 'string' && name.toLowerCase() === deviceName.toLowerCase())
@@ -202,18 +205,35 @@ const DeviceRegistration: React.FC = () => {
 
       queryClient.invalidateQueries({ queryKey: ['currentUserProfile'] });
       window.dispatchEvent(new Event('device-registered'));
-      window.dispatchEvent(new Event('device-selected'));
 
-      toast({
-        title: 'Device Selected',
-        description: `${existingDevice.device?.replace(/_/g, '-')} is ready to use on the dashboard.`,
-      });
+      if (!hadDevicesBefore) {
+        // First device ever for this user — safe to make it their active
+        // selection and take them straight into the dashboard.
+        localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_MAC, existingDevice.mac);
+        localStorage.setItem(STORAGE_KEYS.SELECTED_DEVICE_NAME, existingDevice.device);
+        window.dispatchEvent(new Event('device-selected'));
 
-      // Use React Router navigation so it respects the /sf500 basename in production
-      // and avoids hard-refreshing to the wrong path.
-      setTimeout(() => {
-        navigate('/dashboard');
-      }, 1200);
+        toast({
+          title: 'Device Selected',
+          description: `${existingDevice.device?.replace(/_/g, '-')} is ready to use on the dashboard.`,
+        });
+
+        // Use React Router navigation so it respects the /sf500 basename in production
+        // and avoids hard-refreshing to the wrong path.
+        setTimeout(() => {
+          navigate('/dashboard');
+        }, 1200);
+      } else {
+        // User already has at least one other device — linking a new one
+        // must never silently switch them away from whatever they're
+        // actively viewing/operating. Just confirm the link; they can
+        // switch to it themselves from the device list when ready.
+        toast({
+          title: 'Device Linked',
+          description: `${existingDevice.device?.replace(/_/g, '-')} was added to your account. Switch to it from your device list when you're ready.`,
+        });
+        setLoading(false);
+      }
 
     } catch (error: any) {
       logError('DeviceRegistration', error);

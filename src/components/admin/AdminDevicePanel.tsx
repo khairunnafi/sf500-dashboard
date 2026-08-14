@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
+import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { createDeviceSchema } from '@/lib/schemas';
 import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
@@ -107,6 +108,7 @@ function timeAgo(isoString: string): string {
 
 const AdminDevicePanel: React.FC = () => {
   const { toast } = useToast();
+  const { data: currentUserProfile } = useCurrentUserProfile();
   const [loading, setLoading] = useState(true);
   const [devices, setDevices] = useState<DeviceWithMeta[]>([]);
   const [allUsers, setAllUsers] = useState<UserRow[]>([]);
@@ -293,7 +295,8 @@ const AdminDevicePanel: React.FC = () => {
 
   // ── Create Device ──────────────────────────────────────────────────────────
   const handleCreate = async () => {
-    const validation = createDeviceSchema.safeParse({ name: createName.trim().toLowerCase() });
+    const normalizedName = createName.trim().toLowerCase().replace(/-/g, '_');
+    const validation = createDeviceSchema.safeParse({ name: normalizedName });
     if (!validation.success) {
       toast({ title: 'Invalid device name', description: validation.error.issues[0]?.message, variant: 'destructive' });
       return;
@@ -625,7 +628,16 @@ const AdminDevicePanel: React.FC = () => {
             )}
           </PopoverContent>
         </Popover>
-        <Button onClick={() => setCreateOpen(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white">
+        <Button
+          onClick={() => {
+            const self = currentUserProfile
+              ? allUsers.find((u) => u.user_id === currentUserProfile.id) ?? null
+              : null;
+            setCreateAssignedUser(self);
+            setCreateOpen(true);
+          }}
+          className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white"
+        >
           <Plus className="h-4 w-4" /> Add Device
         </Button>
       </div>
@@ -1218,7 +1230,7 @@ const AdminDevicePanel: React.FC = () => {
             <div className="space-y-2">
               <Label>Device Name</Label>
               <Input placeholder="e.g. sf500_1078bc" value={createName} onChange={(e) => setCreateName(e.target.value)} />
-              <p className="text-xs text-muted-foreground">Lowercase with underscores (e.g. sf500_1078bc)</p>
+              <p className="text-xs text-muted-foreground">e.g. sf500_1078bc — dashes are converted to underscores automatically</p>
             </div>
             <div className="space-y-2">
               <Label>Grant access to user <span className="text-muted-foreground font-normal">(optional)</span></Label>

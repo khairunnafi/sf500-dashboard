@@ -28,7 +28,7 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { useNavigate } from 'react-router-dom';
 import { useMqttSensorData, type SensorDataHistory } from '@/hooks/useMQTTSensorData';
-import { deriveDeviceSuffix } from '@/lib/device-utils';
+import { deriveDeviceSuffix, supportsInstantAutoDosingReset } from '@/lib/device-utils';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useQueryClient } from '@tanstack/react-query';
@@ -790,6 +790,44 @@ const Dashboard = () => {
     client.once('error', () => client.end());
   };
 
+  const handleResetAutoDosing = async () => {
+    if (!selectedDeviceName) return;
+    const suffix = deriveDeviceSuffix(selectedDeviceName);
+
+    if (suffix && supportsInstantAutoDosingReset(fwVersion)) {
+      const topic = `sf500/${suffix}/device_cmd`;
+      const client = mqtt.connect(MQTT_BROKER, {
+        clientId: 'dash_autoreset_' + Math.random().toString(16).slice(2, 8),
+        clean: true,
+        ...MQTT_CREDENTIALS,
+      });
+      client.once('connect', () => {
+        client.publish(topic, JSON.stringify({ cmd: 'reset_auto_dosing' }), { qos: 1 }, () => {
+          client.end();
+        });
+      });
+      client.once('error', () => client.end());
+
+      logActivity({
+        device: selectedDeviceName,
+        category: 'dosing',
+        action: 'Auto-dosing alarm reset',
+        source: 'user',
+      });
+      return;
+    }
+
+    // Fallback for firmware < 1.2.1: today's off-only behavior
+    const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
+    if (result.success) {
+      setAutoDosingEnabled(false);
+      logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Auto-dosing reset after alarm. Re-enable manually when ready.', source: 'user' });
+      toast({ title: 'Auto-dosing turned off', description: 'Re-enable it manually when ready.' });
+    } else {
+      toast({ title: 'Reset failed', description: result.error || 'Could not turn off auto-dosing', variant: 'destructive' });
+    }
+  };
+
   const RESCAN_BUSY_STATES = ['pre_mix', 'dosing', 'post_mix', 'cooldown', 'stabilising', 'alarm'];
 
   const handleRescanClick = () => {
@@ -1033,16 +1071,7 @@ const Dashboard = () => {
             alarmEvents={alarmEvents}
             onAck={ackAlarm}
             dataReady={alarmsDataReady}
-            onResetAutoDosing={async () => {
-              if (!selectedDeviceName) return;
-              const result = await saveDeviceAutoDosingConfig(selectedDeviceName, false, ecTarget);
-              if (result.success) {
-                setAutoDosingEnabled(false);
-                logActivity({ device: selectedDeviceName, category: 'dosing', action: 'Auto-dosing reset after alarm. Re-enable manually when ready.', source: 'user' });
-              } else {
-                toast({ title: 'Reset failed', description: result.error || 'Could not turn off auto-dosing', variant: 'destructive' });
-              }
-            }}
+            onResetAutoDosing={handleResetAutoDosing}
           />
         );
 
@@ -1327,6 +1356,7 @@ const Dashboard = () => {
             alarmEvents={alarmEvents}
             alarmsCardVisible={visibleCards.some(c => c.definitionId === 'alarms')}
             onAckAlarm={ackAlarm}
+            onResetAutoDosing={handleResetAutoDosing}
             onScheduleClick={() => navigate('/schedule')}
             onRescanClick={handleRescanClick}
             isRescanning={isRescanning}
