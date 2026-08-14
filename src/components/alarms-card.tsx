@@ -97,9 +97,12 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (
             disabled={resetting}
             onClick={async () => {
               setResetting(true);
-              await onResetAutoDosing();
-              setResetting(false);
-              onAck(evt.eventId);
+              try {
+                await onResetAutoDosing();
+                onAck(evt.eventId);
+              } finally {
+                setResetting(false);
+              }
             }}
             className="h-6 w-6 p-0 rounded-full text-muted-foreground hover:text-foreground"
             title="Reset auto-dosing"
