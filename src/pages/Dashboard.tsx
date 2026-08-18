@@ -929,8 +929,15 @@ const Dashboard = () => {
   // workstream (firmware + MQTT payload + per-sensor config, tracked
   // separately) supplies real multi-sensor data — see
   // docs/superpowers/specs/2026-07-27-multi-wl-sensor-alerts-design.md.
+  //
+  // Empty until sensorPresence resolves at least once: sensorPresence starts
+  // null on mount/device-switch, and falling back to a synthetic 'wl' id
+  // during that window used to fire wl_sensor_missing under a different
+  // trackingKey than the real sensorId (e.g. 'wl_13') moments later —
+  // duplicate alarm rows + duplicate notifications for one real condition.
   const waterLevelSensors = useMemo<WlSensorReading[]>(() => {
-    const wlEntry = sensorPresence?.wl?.[0];
+    if (sensorPresence === null) return [];
+    const wlEntry = sensorPresence.wl?.[0];
     const latestWl = dataHistory.length > 0 ? dataHistory[0].waterlevel : null;
     return [{
       sensorId: wlEntry?.id ?? 'wl',
