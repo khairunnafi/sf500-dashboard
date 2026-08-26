@@ -11,7 +11,7 @@ import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
   Tooltip as RechartsTooltip, ReferenceArea,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, getDeviceDosingTime } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
 import { STORAGE_KEYS } from '@/lib/storage-keys'
 
@@ -34,6 +34,8 @@ const MAX_PANEL_W      = 260   // px — caps cell size to match original grid
 const SLIDE_PX         = 44    // px gap between carousel panels (visible space between months)
 const DAY_LABELS       = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
 const MAX_DAILY_DOSES  = 10    // doses/day → 100 % colour intensity
+const PUMP_FLOW_RATE_L_PER_MIN = 0.75  // combined A+B flow rate, both fire simultaneously on relay_01
+const DEFAULT_DOSING_TIME_SEC  = 60    // fallback until the device's actual dosing_time loads
 
 // ─── Metric config ────────────────────────────────────────────────────────────
 
@@ -537,6 +539,17 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
   const [nextData, setNextData] = useState<HeatmapDay[]>([])
   const [loading,  setLoading]  = useState(false)
 
+  // Device's actual dosing_time (seconds) — drives the nutrient-usage volume-per-dose calc
+  const [dosingTimeSec, setDosingTimeSec] = useState(DEFAULT_DOSING_TIME_SEC)
+  useEffect(() => {
+    if (!deviceName) return
+    let cancelled = false
+    getDeviceDosingTime(deviceName).then(res => {
+      if (!cancelled && res.success && res.dosing_time) setDosingTimeSec(res.dosing_time)
+    })
+    return () => { cancelled = true }
+  }, [deviceName])
+
   // Carousel geometry
   const containerRef = useRef<HTMLDivElement>(null)
   const [containerW, setContainerW] = useState(0)
@@ -678,8 +691,9 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
       return fetchWaterUsageHeatmap(deviceName, y, m)
     }
     if (metricId === 'nutrient_usage') {
+      const litresPerDose = PUMP_FLOW_RATE_L_PER_MIN * (dosingTimeSec / 60)
       return fetchDosingFrequencyHeatmap(deviceName, y, m).then(rows =>
-        rows.map(d => ({ ...d, stability_pct: Math.round(d.stability_pct * 0.75 * 10) / 10 }))
+        rows.map(d => ({ ...d, stability_pct: Math.round(d.stability_pct * litresPerDose * 10) / 10 }))
       )
     }
     // ec_stability (default)
@@ -724,7 +738,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
       .finally(() => setLoading(false))
   // navYear / navMonth intentionally omitted — navigation handled by handleTransitionEnd
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deviceName, sensorPresence, ecThreshold.min, ecThreshold.max, selectedMetric])
+  }, [deviceName, sensorPresence, ecThreshold.min, ecThreshold.max, selectedMetric, dosingTimeSec])
 
   // ── Background fetch of ONE adjacent month after navigation ──
   const fetchAdjacent = (year: number, month: number, setFn: (d: HeatmapDay[]) => void) => {
