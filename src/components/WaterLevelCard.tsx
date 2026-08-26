@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceArea } from 'recharts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { fetchWaterLevelHistory, History24hData, logActivity } from '@/lib/supabase';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
@@ -114,6 +114,7 @@ const WaterLevelCard = ({
     const lastSlotMs = Math.floor(now.getTime() / slotDurationMs) * slotDurationMs;
     const startMs = lastSlotMs - totalHours * 60 * 60 * 1000;
 
+    const hourTickStep = chartRange === '6h' ? 1 : chartRange === '12h' ? 2 : 4;
     const points: WLChartData[] = [];
     for (let i = 0; i <= totalSlots; i++) {
       const slotMs = startMs + i * slotDurationMs;
@@ -121,9 +122,9 @@ const WaterLevelCard = ({
       const entry = slotMap.get(slotMs);
       points.push({
         timestamp: slotMs,
-        timeLabel: intervalMinutes < 60
+        timeLabel: slotTime.getMinutes() === 0 && slotTime.getHours() % hourTickStep === 0
           ? slotTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
-          : (slotTime.getMinutes() === 0 ? slotTime.toLocaleTimeString('en-US', { hour: 'numeric' }) : ''),
+          : '',
         value: entry ? parseFloat(calcVolume(entry.value, maxCapacityLitres, tankHeightMm).toFixed(2)) : null,
       });
     }
@@ -300,7 +301,6 @@ const WaterLevelCard = ({
                 </div>
               ) : (
                 (() => {
-                  const { slotMinutes: intervalMinutes } = RANGE_CONFIG[chartRange];
                   const wlValues = chartData.map(d => d.value).filter((v): v is number => v !== null);
                   const wlMin = wlValues.length > 0 ? Math.min(...wlValues) : 0;
                   const wlMax = wlValues.length > 0 ? Math.max(...wlValues) : vol(tankHeightMm);
@@ -320,14 +320,10 @@ const WaterLevelCard = ({
                           dataKey="timestamp"
                           type="number"
                           domain={['dataMin', 'dataMax']}
-                          ticks={(() => {
-                            const labeled = chartData.filter(d => d.timeLabel);
-                            const step = intervalMinutes < 60 ? 3 : 1;
-                            return labeled.filter((_, i) => i % step === 0).map(d => d.timestamp);
-                          })()}
+                          ticks={chartData.filter(d => d.timeLabel).map(d => d.timestamp)}
                           axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
                           tickLine={false}
-                          tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
+                          tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
                           tickFormatter={(v: number) => chartData.find(d => d.timestamp === v)?.timeLabel || ''}
                         />
                         <YAxis
@@ -335,10 +331,18 @@ const WaterLevelCard = ({
                           ticks={yTicks}
                           axisLine={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
                           tickLine={false}
-                          tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
+                          tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
                           tickFormatter={(v: number) => v >= 1000 ? `${+(v / 1000).toFixed(1)}k` : v < 10 ? v.toFixed(1) : String(Math.round(v))}
-                          width={42}
+                          width={45}
                         />
+                        {(() => {
+                          const todayStartMs = new Date().setHours(0, 0, 0, 0);
+                          const firstTs = chartData[0]?.timestamp;
+                          if (firstTs === undefined || firstTs >= todayStartMs) return null;
+                          return (
+                            <ReferenceArea x1={firstTs} x2={todayStartMs} fill="#000000" fillOpacity={0.06} stroke="none" />
+                          );
+                        })()}
                         <Tooltip
                           content={({ active, payload, label }) => {
                             if (active && payload && payload.length) {
@@ -353,7 +357,7 @@ const WaterLevelCard = ({
                                     {Number(val).toFixed(1)} L
                                   </div>
                                   <div style={{ color: '#6b7280', fontSize: '11px', marginTop: '1px' }}>
-                                    {label ? new Date(label).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}
+                                    {label ? new Date(label).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}
                                   </div>
                                 </div>
                               );

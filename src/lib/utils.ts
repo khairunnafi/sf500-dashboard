@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 import { STORAGE_KEYS } from './storage-keys'
+import { queryClient } from './queryClient'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -67,25 +68,7 @@ export function clearUserLocalStorage() {
 /**
  * Clear React Query cache - call this when user changes or logs out
  * This prevents cached user data from showing for the next user
- * @param queryClient - The React Query client instance (optional, will import if not provided)
  */
-export async function clearReactQueryCache(queryClient?: any) {
-  let client = queryClient;
-  
-  // If no client provided, try to import it
-  if (!client) {
-    try {
-      const appModule = await import('../App');
-      client = appModule.queryClient;
-    } catch (error) {
-      console.warn('⚠️ Could not import queryClient, cache may not be cleared');
-      return;
-    }
-  }
-  
-  if (client) {
-    // Clear all queries to prevent data mixing
-    client.clear();
-    console.log('✅ React Query cache cleared');
-  }
+export function clearReactQueryCache() {
+  queryClient.clear();
 }

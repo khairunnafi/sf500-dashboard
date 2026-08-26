@@ -9,6 +9,7 @@ import { supabase, getUserLocation, getUserSiteName } from '@/lib/supabase';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useSelectedDevice } from '@/hooks/useSelectedDevice';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
+import { clearUserLocalStorage, clearReactQueryCache } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import { useEffect, useState } from 'react';
@@ -133,9 +134,8 @@ const DashboardHeader = ({
 
   const handleLogout = async () => {
     // Clear all user data before logout
-    const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
     clearUserLocalStorage();
-    await clearReactQueryCache(); // Will import queryClient internally
+    clearReactQueryCache();
     
     const { error } = await supabase.auth.signOut();
     

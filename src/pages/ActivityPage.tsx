@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelectedDevice } from '@/hooks/useSelectedDevice';
-import { fetchActivityLog, fetchActivityOwners, type ActivityLogEntry } from '@/lib/supabase';
+import { fetchActivityLog, fetchActivityOwners, type ActivityLogEntry, type ActivityOwner } from '@/lib/supabase';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -57,7 +57,7 @@ const ActivityPage = () => {
 
   const [entries, setEntries] = useState<ActivityLogEntry[]>([]);
   const [count, setCount] = useState(0);
-  const [owners, setOwners] = useState<string[]>([]);
+  const [owners, setOwners] = useState<ActivityOwner[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -202,7 +202,7 @@ const ActivityPage = () => {
                 <SelectContent>
                   <SelectItem value="all">All Owners</SelectItem>
                   <SelectItem value="__device__">Device</SelectItem>
-                  {owners.map(name => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                  {owners.map(o => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>

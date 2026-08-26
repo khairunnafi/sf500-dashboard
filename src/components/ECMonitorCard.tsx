@@ -1,4 +1,4 @@
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceLine } from 'recharts';
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceLine, ReferenceArea } from 'recharts';
 import { Activity, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -151,6 +151,7 @@ const ECMonitorCard = ({
     const lastSlotMs = Math.floor(now.getTime() / slotDurationMs) * slotDurationMs;
     const startMs = lastSlotMs - totalHours * 60 * 60 * 1000;
 
+    const hourTickStep = chartRange === '6h' ? 1 : chartRange === '12h' ? 2 : 4;
     const points: ECData[] = [];
     for (let i = 0; i <= totalSlots; i++) {
       const slotMs = startMs + i * slotDurationMs;
@@ -158,8 +159,8 @@ const ECMonitorCard = ({
       const entry = slotMap.get(slotMs);
       points.push({
         timestamp: slotMs,
-        timeLabel: slotTime.getMinutes() === 0
-          ? slotTime.toLocaleTimeString('en-US', { hour: 'numeric' })
+        timeLabel: slotTime.getMinutes() === 0 && slotTime.getHours() % hourTickStep === 0
+          ? slotTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
           : '',
         value: entry ? Number(entry.value.toFixed(2)) : null,
       });
@@ -427,6 +428,14 @@ const ECMonitorCard = ({
                 })()}
                 width={45}
               />
+              {(() => {
+                const todayStartMs = new Date().setHours(0, 0, 0, 0);
+                const firstTs = chartData[0]?.timestamp;
+                if (firstTs === undefined || firstTs >= todayStartMs) return null;
+                return (
+                  <ReferenceArea x1={firstTs} x2={todayStartMs} fill="#000000" fillOpacity={0.06} stroke="none" />
+                );
+              })()}
               <Tooltip
                 contentStyle={{
                   backgroundColor: 'white',
@@ -438,17 +447,18 @@ const ECMonitorCard = ({
                 }}
                 content={({ active, payload, label }) => {
                   if (active && payload && payload.length) {
-                    const value = typeof payload[0].value === 'number' 
-                      ? payload[0].value 
+                    const value = typeof payload[0].value === 'number'
+                      ? payload[0].value
                       : parseFloat(payload[0].value as string) || 0;
                     const formattedTime = label
                       ? new Date(label).toLocaleTimeString('en-US', {
-                          hour: 'numeric',
-                          minute: '2-digit'
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: false
                         })
                       : '';
                     return (
-                      <div style={{ 
+                      <div style={{
                         backgroundColor: 'white',
                         border: '1px solid #e5e7eb',
                         borderRadius: '12px',
@@ -467,7 +477,7 @@ const ECMonitorCard = ({
                   return null;
                 }}
               />
-              <ReferenceLine 
+              <ReferenceLine
                 y={currentTarget} 
                 stroke="#ef4444" 
                 strokeWidth={1}
