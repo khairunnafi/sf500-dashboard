@@ -351,6 +351,15 @@ const Profile: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Phone Number */}
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Skeleton className="h-4 w-4 rounded" />
+                    <Skeleton className="h-3 w-24" />
+                  </div>
+                  <Skeleton className="h-5 w-40" />
+                </div>
+
                 {/* Role */}
                 <div>
                   <div className="flex items-center gap-2 mb-1.5">
