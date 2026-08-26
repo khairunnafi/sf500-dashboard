@@ -60,4 +60,10 @@ export const createDeviceSchema = z.object({
     .min(1, 'Device name is required')
     .max(60, 'Name must be 60 characters or fewer')
     .regex(/^[a-z0-9_]+$/, 'Use only letters, numbers, underscores, or dashes'),
+  // Required: a device row created here without a MAC is never adopted by the firmware's
+  // own self-registration (it finds the row already exists and skips setting mac forever).
+  mac: z
+    .string()
+    .min(1, 'MAC address is required')
+    .regex(/^([0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}$/, 'Enter a valid MAC address, e.g. 34:EA:E7:F0:70:1C'),
 });

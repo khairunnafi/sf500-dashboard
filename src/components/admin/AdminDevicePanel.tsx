@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useToast } from '@/hooks/use-toast';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { createDeviceSchema } from '@/lib/schemas';
+import { formatMacAddress, unformatMacAddress } from '@/lib/deviceApi';
 import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import MalaysiaDeviceMap from './MalaysiaDeviceMap';
@@ -150,7 +151,7 @@ const AdminDevicePanel: React.FC = () => {
   // Create dialog
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState('');
-  const [createUserSearch, setCreateUserSearch] = useState('');
+  const [createMac, setCreateMac] = useState('');
   const [createAssignedUser, setCreateAssignedUser] = useState<UserRow | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -282,12 +283,6 @@ const AdminDevicePanel: React.FC = () => {
     return pool.filter((u) => !assignedIds.has(u.user_id));
   }, [allUsers, selected, userSearch]);
 
-  const filteredUsersForCreate = useMemo(() => {
-    if (!createUserSearch.trim()) return allUsers;
-    const q = createUserSearch.toLowerCase();
-    return allUsers.filter((u) => u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q));
-  }, [allUsers, createUserSearch]);
-
   const devTotalPages = Math.max(1, Math.ceil(filteredDevices.length / PAGE_SIZE));
   const pagedDevices = filteredDevices.slice((devPage - 1) * PAGE_SIZE, devPage * PAGE_SIZE);
 
@@ -296,16 +291,17 @@ const AdminDevicePanel: React.FC = () => {
   // ── Create Device ──────────────────────────────────────────────────────────
   const handleCreate = async () => {
     const normalizedName = createName.trim().toLowerCase().replace(/-/g, '_');
-    const validation = createDeviceSchema.safeParse({ name: normalizedName });
+    const normalizedMac = formatMacAddress(unformatMacAddress(createMac.trim()));
+    const validation = createDeviceSchema.safeParse({ name: normalizedName, mac: normalizedMac });
     if (!validation.success) {
-      toast({ title: 'Invalid device name', description: validation.error.issues[0]?.message, variant: 'destructive' });
+      toast({ title: 'Invalid device', description: validation.error.issues[0]?.message, variant: 'destructive' });
       return;
     }
     setCreating(true);
     try {
       const { data: newDevice, error: devErr } = await supabase
         .from('device_management')
-        .insert({ device: validation.data.name })
+        .insert({ device: validation.data.name, mac: validation.data.mac })
         .select('id, device, mac, site_name, location')
         .single();
       if (devErr) throw devErr;
@@ -320,7 +316,7 @@ const AdminDevicePanel: React.FC = () => {
 
       toast({ title: 'Device created', description: newDevice.device });
       setCreateOpen(false);
-      setCreateName(''); setCreateAssignedUser(null); setCreateUserSearch('');
+      setCreateName(''); setCreateMac(''); setCreateAssignedUser(null);
       load();
     } catch (err: any) {
       toast({ title: 'Create failed', description: err.message, variant: 'destructive' });
@@ -1224,54 +1220,28 @@ const AdminDevicePanel: React.FC = () => {
         <DialogContent className="sm:max-w-md bg-card rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Add Device</DialogTitle>
-            <DialogDescription>Register a new device and optionally grant a user access to it.</DialogDescription>
+            <DialogDescription>Register a new device.</DialogDescription>
           </DialogHeader>
           <div className="space-y-5 pt-2">
             <div className="space-y-2">
               <Label>Device Name</Label>
               <Input placeholder="e.g. sf500_1078bc" value={createName} onChange={(e) => setCreateName(e.target.value)} />
-              <p className="text-xs text-muted-foreground">e.g. sf500_1078bc — dashes are converted to underscores automatically</p>
+              <p className="text-xs text-muted-foreground">Dashes are converted to underscores automatically</p>
             </div>
             <div className="space-y-2">
-              <Label>Grant access to user <span className="text-muted-foreground font-normal">(optional)</span></Label>
-              {createAssignedUser ? (
-                <div className="flex items-center justify-between p-2.5 bg-muted rounded-lg border border-border">
-                  <div>
-                    <div className="text-sm font-medium">{createAssignedUser.name || '—'}</div>
-                    <div className="text-xs text-muted-foreground">{createAssignedUser.email}</div>
-                  </div>
-                  <Button variant="ghost" size="icon" className="h-7 w-7"
-                    onClick={() => { setCreateAssignedUser(null); setCreateUserSearch(''); }}
-                    aria-label="Remove assigned user">
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                    <Input placeholder="Search by name or email…" value={createUserSearch}
-                      onChange={(e) => setCreateUserSearch(e.target.value)} className="pl-8" />
-                  </div>
-                  {createUserSearch.trim() && (
-                    <div className="border border-border rounded-lg overflow-hidden max-h-36 overflow-y-auto">
-                      {filteredUsersForCreate.length === 0 ? (
-                        <div className="p-3 text-sm text-muted-foreground text-center">No users found</div>
-                      ) : (
-                        filteredUsersForCreate.map((u) => (
-                          <button key={u.user_id} type="button"
-                            onClick={() => { setCreateAssignedUser(u); setCreateUserSearch(''); }}
-                            className="w-full text-left px-3 py-2.5 hover:bg-muted transition-colors border-b border-border last:border-0">
-                            <div className="text-sm font-medium">{u.name || '—'}</div>
-                            <div className="text-xs text-muted-foreground">{u.email}</div>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+              <Label>MAC Address</Label>
+              <Input placeholder="e.g. 34:EA:E7:F0:70:1C" value={createMac} onChange={(e) => setCreateMac(e.target.value)} />
+              <p className="text-xs text-muted-foreground">From the device label or serial WIFIINFO output</p>
             </div>
+            {createAssignedUser && (
+              <div className="space-y-2">
+                <Label>Grant access to user</Label>
+                <div className="p-2.5 bg-muted rounded-lg border border-border">
+                  <div className="text-sm font-medium">{createAssignedUser.name || '—'}</div>
+                  <div className="text-xs text-muted-foreground">{createAssignedUser.email}</div>
+                </div>
+              </div>
+            )}
             <div className="flex gap-3 pt-2">
               <Button variant="outline" className="flex-1 border-slate-300" onClick={() => setCreateOpen(false)}>Cancel</Button>
               <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={handleCreate} disabled={creating}>
