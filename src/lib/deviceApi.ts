@@ -271,6 +271,7 @@ export function formatMacAddress(mac: string): string {
 }
 
 export function unformatMacAddress(mac: string): string {
-  // Convert 34:EA:E7:F0:70:1C → 34EAE7F0701C
-  return mac.replace(/:/g, '').toUpperCase();
+  // Convert 34:EA:E7:F0:70:1C or 34-EA-E7-F0-70-1C → 34EAE7F0701C
+  // Must strip both separators — the MAC schema (schemas.ts) accepts either.
+  return mac.replace(/[:-]/g, '').toUpperCase();
 }

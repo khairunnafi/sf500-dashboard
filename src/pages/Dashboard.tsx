@@ -1229,7 +1229,18 @@ const Dashboard = () => {
                 </div>
               </header>
 
-              {/* ── Row 1: EC + Water Level cards (2-col grid, same as real layout) ── */}
+              {/*
+                Card grid skeleton — single grid matching the real dashboard's
+                `grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr` container.
+                Cards can't be ordered/filtered to match a user's actual saved
+                layout here (visibleCards depends on sensorPresence, which
+                itself isn't known until the same data this skeleton is
+                covering for has loaded) — this uses the renderCard() switch's
+                default order as a reasonable stand-in. Keep this list in sync
+                with the `case` list in renderCard() when a new card type is
+                added, so it can't go stale the way it did before (Ambient,
+                Rain, and Analytics were previously missing entirely).
+              */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
 
                 {/* EC Monitor Card Skeleton */}
@@ -1288,10 +1299,50 @@ const Dashboard = () => {
                     </div>
                   </div>
                 </div>
-              </div>
 
-              {/* ── Row 2: Manual Control + Alarms (2-col grid, same as real layout) ── */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8" style={{ gridAutoRows: '1fr' }}>
+                {/* Ambient Card Skeleton — icon+title+subtitle, metric pill selector, hero value, chart, footer */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />
+                      <Skeleton className="h-6 w-24" />               {/* "Ambient" */}
+                    </div>
+                    <Skeleton className="h-7 w-28 rounded-full" />    {/* Temp / Humid / Lux pill selector */}
+                  </div>
+                  <div className="px-6 py-5 space-y-5 flex-1">
+                    <div className="flex items-baseline gap-3 mt-2">
+                      <Skeleton className="h-9 w-16" />               {/* e.g. "28.4" */}
+                      <Skeleton className="h-5 w-10" />               {/* °C / % / lux */}
+                    </div>
+                    <Skeleton className="h-48 w-full rounded-lg" />
+                    <div className="flex items-center justify-between">
+                      <Skeleton className="h-4 w-36" />               {/* other-metrics footer text */}
+                      <Skeleton className="h-4 w-16" />               {/* range */}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Rainfall Card Skeleton — icon+title+subtitle, dry-days badge, hero value, chart, footer */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />
+                      <Skeleton className="h-6 w-24" />               {/* "Rainfall" */}
+                    </div>
+                    <Skeleton className="h-7 w-24 rounded-full" />    {/* "Dry: N days" badge */}
+                  </div>
+                  <div className="px-6 py-5 space-y-5 flex-1">
+                    <div className="flex items-baseline gap-3 mt-2">
+                      <Skeleton className="h-9 w-16" />               {/* e.g. "3.2" */}
+                      <Skeleton className="h-5 w-10" />               {/* "mm" */}
+                    </div>
+                    <Skeleton className="h-48 w-full rounded-lg" />
+                    <div className="flex items-center justify-between">
+                      <Skeleton className="h-4 w-32" />               {/* "This week: X mm" */}
+                      <Skeleton className="h-4 w-16" />               {/* "Range: 7d" */}
+                    </div>
+                  </div>
+                </div>
 
                 {/* Manual Control Card Skeleton */}
                 <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
@@ -1343,6 +1394,34 @@ const Dashboard = () => {
                         <Skeleton className="h-7 w-7 rounded-md shrink-0" />     {/* ack button */}
                       </div>
                     ))}
+                  </div>
+                </div>
+
+                {/* Analytics Card Skeleton — icon+title+subtitle, month nav, stat+dropdown row, heatmap */}
+                <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                  <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-12 w-12 rounded-xl" />
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-5 w-20" />             {/* "Analytics" */}
+                        <Skeleton className="h-3 w-24" />             {/* metric label */}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="h-8 w-8 rounded-md" />     {/* prev month */}
+                      <Skeleton className="h-4 w-16" />               {/* month label */}
+                      <Skeleton className="h-8 w-8 rounded-md" />     {/* next month */}
+                    </div>
+                  </div>
+                  <div className="px-6 py-5 space-y-4 flex-1">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-baseline gap-1.5">
+                        <Skeleton className="h-7 w-14" />             {/* summary stat */}
+                        <Skeleton className="h-4 w-20" />             {/* sub label */}
+                      </div>
+                      <Skeleton className="h-8 w-32 rounded-md" />    {/* metric dropdown */}
+                    </div>
+                    <Skeleton className="h-48 w-full rounded-lg" />   {/* heatmap grid */}
                   </div>
                 </div>
               </div>
