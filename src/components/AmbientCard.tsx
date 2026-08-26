@@ -1,4 +1,4 @@
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceArea } from 'recharts';
 import { CloudSun, AlertTriangle, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
@@ -143,6 +143,7 @@ const AmbientCard = ({
     const lastSlotMs = Math.floor(now.getTime() / slotDurationMs) * slotDurationMs;
     const startMs = lastSlotMs - totalHours * 60 * 60 * 1000;
 
+    const hourTickStep = chartRange === '6h' ? 1 : chartRange === '12h' ? 2 : 4;
     const points: Omit<ChartPoint, 'trend'>[] = [];
     for (let i = 0; i <= totalSlots; i++) {
       const slotMs = startMs + i * slotDurationMs;
@@ -150,8 +151,8 @@ const AmbientCard = ({
       const entry = slotMap.get(slotMs);
       points.push({
         timestamp: slotMs,
-        timeLabel: slotTime.getMinutes() === 0
-          ? slotTime.toLocaleTimeString('en-US', { hour: 'numeric' })
+        timeLabel: slotTime.getMinutes() === 0 && slotTime.getHours() % hourTickStep === 0
+          ? slotTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
           : '',
         value: entry ? Number(entry.value.toFixed(selectedMetric === 'lux' ? 0 : 1)) : null,
       });
@@ -371,6 +372,14 @@ const AmbientCard = ({
                   })()}
                   width={45}
                 />
+                {(() => {
+                  const todayStartMs = new Date().setHours(0, 0, 0, 0);
+                  const firstTs = chartData[0]?.timestamp;
+                  if (firstTs === undefined || firstTs >= todayStartMs) return null;
+                  return (
+                    <ReferenceArea x1={firstTs} x2={todayStartMs} fill="#000000" fillOpacity={0.06} stroke="none" />
+                  );
+                })()}
                 <Tooltip
                   contentStyle={{
                     backgroundColor: 'white',
@@ -394,7 +403,7 @@ const AmbientCard = ({
                         display = `${raw.toFixed(1)} °C`;
                       }
                       const formattedTime = label
-                        ? new Date(label).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+                        ? new Date(label).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
                         : '';
                       return (
                         <div style={{
