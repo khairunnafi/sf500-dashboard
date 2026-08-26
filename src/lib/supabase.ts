@@ -2511,15 +2511,19 @@ export async function fetchActivityLog({
     .from('activity_log')
     .select('*', { count: 'exact' })
     .eq('device', device)
+    // Firmware logs these on every rejected EC probe read (throttled to 1/min, but
+    // can still fire for hours during a glitching/uncalibrated probe) — too noisy
+    // to surface in the log; the "EC sensor glitching" alarm already covers it.
+    .not('action', 'ilike', '%implausible%')
     .order('created_at', { ascending: false })
     .range((page - 1) * pageSize, page * pageSize - 1)
 
   if (category && category !== 'all') query = query.eq('category', category)
   if (ownerFilter && ownerFilter !== 'all') {
     if (ownerFilter === '__device__') {
-      query = query.is('owner_name', null)
+      query = query.is('owner_id', null)
     } else {
-      query = query.eq('owner_name', ownerFilter)
+      query = query.eq('owner_id', ownerFilter)
     }
   }
   if (search && search.trim()) query = query.ilike('action', `%${search.trim()}%`)
@@ -2534,14 +2538,43 @@ export async function fetchActivityLog({
   return { data: (data ?? []) as ActivityLogEntry[], count: count ?? 0 }
 }
 
-export async function fetchActivityOwners(device: string): Promise<string[]> {
+export interface ActivityOwner {
+  id: string
+  name: string
+}
+
+export async function fetchActivityOwners(device: string): Promise<ActivityOwner[]> {
+  // owner_name is a snapshot taken at log time (profile name, or email prefix if the
+  // profile had no name yet) — the same person can have several different owner_name
+  // strings over time. Dedupe by the stable owner_id instead, and prefer their current
+  // profile name over the historical snapshot.
   const { data, error } = await supabase
     .from('activity_log')
-    .select('owner_name')
+    .select('owner_id, owner_name')
     .eq('device', device)
-    .not('owner_name', 'is', null)
+    .not('owner_id', 'is', null)
+    .order('created_at', { ascending: false })
   if (error) return []
-  return [...new Set((data ?? []).map((r: any) => r.owner_name).filter(Boolean) as string[])]
+
+  const latestNameById = new Map<string, string>()
+  for (const row of data ?? []) {
+    if (row.owner_name && !latestNameById.has(row.owner_id)) {
+      latestNameById.set(row.owner_id, row.owner_name)
+    }
+  }
+
+  const ownerIds = [...latestNameById.keys()]
+  if (ownerIds.length === 0) return []
+
+  const { data: profiles } = await supabase
+    .from('user_profiles')
+    .select('user_id, name')
+    .in('user_id', ownerIds)
+  const currentNameById = new Map((profiles ?? []).map((p: any) => [p.user_id, p.name]))
+
+  return ownerIds
+    .map(id => ({ id, name: currentNameById.get(id) ?? latestNameById.get(id)! }))
+    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 // ─── WARRANTY ────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import InstallPrompt from "./components/InstallPrompt";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { getCurrentUserProfile } from "@/lib/supabase";
 import { STORAGE_KEYS } from "@/lib/storage-keys";
+import { clearUserLocalStorage, clearReactQueryCache } from "@/lib/utils";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Signup = lazy(() => import("./pages/Signup"));
@@ -109,9 +110,8 @@ const App = () => {
       // If user changed (different user logged in), clear all caches
       if (currentUserId && previousUserId && currentUserId !== previousUserId) {
         console.log('🔄 User changed, clearing all caches...');
-        const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
         clearUserLocalStorage();
-        await clearReactQueryCache(queryClient);
+        clearReactQueryCache();
       }
 
       previousUserIdRef.current = currentUserId;
@@ -124,9 +124,8 @@ const App = () => {
         // Clear all caches on logout
         if (previousUserId) {
           console.log('🚪 User logged out, clearing all caches...');
-          const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
           clearUserLocalStorage();
-          await clearReactQueryCache(queryClient);
+          clearReactQueryCache();
         }
       }
     });

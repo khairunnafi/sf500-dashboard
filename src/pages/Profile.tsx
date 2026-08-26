@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
+import { clearUserLocalStorage, clearReactQueryCache } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -707,9 +708,8 @@ const Profile: React.FC = () => {
                     className="w-full h-11 bg-red-600 text-white hover:bg-red-700"
                     onClick={async () => {
                       // Clear all user data before logout
-                      const { clearUserLocalStorage, clearReactQueryCache } = await import('@/lib/utils');
                       clearUserLocalStorage();
-                      await clearReactQueryCache(); // Will import queryClient internally
+                      clearReactQueryCache();
                       await supabase.auth.signOut();
                     }}
                   >
