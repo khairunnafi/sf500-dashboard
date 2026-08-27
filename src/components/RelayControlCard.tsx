@@ -30,6 +30,8 @@ interface RelayControlCardProps {
   tasmotaPlugTopic?: string | null;
   tasmotaPlugMode?: 'refill' | 'fertigate' | 'custom';
   tasmotaPlugName?: string | null;
+  tasmotaPlugHost?: string | null;   // DB intent: non-empty => controller drives the plug over HTTP
+  plugStatusFromController?: { transport: 'mqtt' | 'http'; online: boolean | null; power: boolean } | null;
   ecValue?: number | null;
   ecTarget?: number;
   autoDosingEnabled?: boolean;
@@ -48,7 +50,7 @@ interface RelayControlCardProps {
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 
-const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, tasmotaPlugEnabled = false, tasmotaPlugTopic = null, tasmotaPlugMode = 'custom', tasmotaPlugName = null, ecValue = null, ecTarget, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
+const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceName, tasmotaPlugEnabled = false, tasmotaPlugTopic = null, tasmotaPlugMode = 'custom', tasmotaPlugName = null, tasmotaPlugHost = null, plugStatusFromController = null, ecValue = null, ecTarget, autoDosingEnabled: propAutoDosingEnabled, onAutoDosingChange, autoDosingInfo, tankHeightMm = 0, currentWlMm = null }) => {
   const [mqttClient, setMqttClient] = useState<any>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [relayState, setRelayState] = useState<RelayState>({
@@ -88,6 +90,15 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const plugAvailable = tasmotaPlugEnabled && !!tasmotaPlugTopic;
   const plugTopicRef = useRef<string | null>(null);
   plugTopicRef.current = plugAvailable ? tasmotaPlugTopic : null;
+
+  // Which transport the plug is actually on. The controller's reported value wins
+  // (version-skew guard: DB may say http but old firmware ignores it and stays MQTT);
+  // fall back to the DB intent (a plug address set => http).
+  const effectiveTransport: 'mqtt' | 'http' =
+    plugStatusFromController?.transport ?? (tasmotaPlugHost ? 'http' : 'mqtt');
+  // In http mode plug liveness comes from the controller's payload, not the plug's LWT.
+  const effectivePlugOnline: boolean | null =
+    effectiveTransport === 'http' ? (plugStatusFromController?.online ?? null) : plugOnline;
 
   // Per-relay end timestamps for auto-dosing timer display
   const [r1EndMs, setR1EndMs] = useState<number | null>(null);
@@ -656,9 +667,10 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     };
   }, [deviceName, toast]);
 
-  // Subscribe to Tasmota plug LWT + POWER topics when enabled
+  // Subscribe to Tasmota plug LWT + POWER topics when enabled (MQTT transport only —
+  // in http mode the plug isn't on the broker; liveness comes from the controller payload).
   useEffect(() => {
-    if (!mqttClient || !isConnected || !tasmotaPlugEnabled || !tasmotaPlugTopic) {
+    if (!mqttClient || !isConnected || !tasmotaPlugEnabled || !tasmotaPlugTopic || effectiveTransport === 'http') {
       setPlugOnline(null);
       return;
     }
@@ -671,7 +683,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       mqttClient.unsubscribe(lwtTopic);
       mqttClient.unsubscribe(powerTopic);
     };
-  }, [mqttClient, isConnected, tasmotaPlugEnabled, tasmotaPlugTopic]);
+  }, [mqttClient, isConnected, tasmotaPlugEnabled, tasmotaPlugTopic, effectiveTransport]);
 
   // Poll relay status from database every 3 seconds to catch external changes
   // Single initial fetch from DB on device change — MQTT is the real-time source of truth
@@ -1591,7 +1603,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
               );
             }
 
-            const plugOffline = selectedRelay === '3' && plugAvailable && plugOnline === false;
+            const plugOffline = selectedRelay === '3' && plugAvailable && (
+              effectiveTransport === 'http' ? effectivePlugOnline !== true : effectivePlugOnline === false
+            );
             const refillFull = selectedRelay === '3' && plugAvailable && tasmotaPlugMode === 'refill'
               && tankHeightMm > 0 && currentWlMm !== null && (currentWlMm / tankHeightMm) >= 0.95;
             const fertigateOutOfRange = selectedRelay === '3' && plugAvailable && tasmotaPlugMode === 'fertigate'

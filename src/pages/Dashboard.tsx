@@ -92,6 +92,7 @@ const Dashboard = () => {
   const [tasmotaPlugTopic, setTasmotaPlugTopic] = useState<string | null>(null);
   const [tasmotaPlugMode, setTasmotaPlugMode] = useState<'refill' | 'fertigate' | 'custom'>('custom');
   const [tasmotaPlugName, setTasmotaPlugName] = useState<string | null>(null);
+  const [tasmotaPlugHost, setTasmotaPlugHost] = useState<string | null>(null);
   const [mixingPumpEnabled, setMixingPumpEnabled] = useState(false);
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -104,7 +105,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, rescanSeq, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, plugStatus, rescanSeq, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -460,6 +461,7 @@ const Dashboard = () => {
         setTasmotaPlugTopic(plugResult.tasmota_plug_topic ?? null);
         setTasmotaPlugMode(plugResult.tasmota_plug_mode ?? 'custom');
         setTasmotaPlugName(plugResult.tasmota_plug_name ?? null);
+        setTasmotaPlugHost(plugResult.tasmota_plug_host ?? null);
       }
       if (mixingPumpResult.success && mixingPumpResult.mixing_pump !== undefined) {
         setMixingPumpEnabled(mixingPumpResult.mixing_pump);
@@ -1051,6 +1053,8 @@ const Dashboard = () => {
             tasmotaPlugTopic={tasmotaPlugTopic}
             tasmotaPlugMode={tasmotaPlugMode}
             tasmotaPlugName={tasmotaPlugName}
+            tasmotaPlugHost={tasmotaPlugHost}
+            plugStatusFromController={plugStatus}
             ecValue={dataHistory.length > 0 ? dataHistory[0].ec_val / 1000 : null}
             ecTarget={ecTarget}
             autoDosingEnabled={autoDosingEnabled}

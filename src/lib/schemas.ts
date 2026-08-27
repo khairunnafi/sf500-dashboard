@@ -34,6 +34,13 @@ export const mqttPayloadSchema = z
     sensors: z.object({ ec: z.boolean(), wl: z.boolean(), amb: z.boolean().optional(), rain: z.boolean().optional() }).optional(),
     rescan_seq: z.number().optional(),
     fw: z.string().optional(),
+    plug: z
+      .object({
+        transport: z.enum(['mqtt', 'http']),
+        power:     z.number().optional(),
+        online:    z.boolean().optional(),
+      })
+      .optional(),
   })
   .passthrough();
 
