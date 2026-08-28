@@ -100,6 +100,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     state: string; samples: number; avg: number; doses_today: number; last_dose?: string;
   } | null>(null);
   const [sensorStatus, setSensorStatus] = useState<{ ec: boolean; wl: boolean; amb?: boolean; rain?: boolean } | null>(null);
+  const [plugStatus, setPlugStatus] = useState<{ transport: 'mqtt' | 'http'; online: boolean | null; power: boolean } | null>(null);
   const [rescanSeq, setRescanSeq] = useState<number | null>(null);
   const [rainfall, setRainfall] = useState<number | null>(null);
   const [fwVersion, setFwVersion] = useState<string | null>(null);
@@ -118,6 +119,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     setWifiInfo(null);
     setAutoDosingInfo(null);
     setSensorStatus(null);
+    setPlugStatus(null);
     setRescanSeq(null);
     setRainfall(null);
     setFwVersion(null);
@@ -250,6 +252,14 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             });
           }
 
+          if (jsonData.plug !== undefined && typeof jsonData.plug === 'object') {
+            setPlugStatus({
+              transport: jsonData.plug.transport === 'http' ? 'http' : 'mqtt',
+              online: jsonData.plug.online === undefined ? null : Boolean(jsonData.plug.online),
+              power: Boolean(jsonData.plug.power),
+            });
+          }
+
           if (jsonData.auto !== undefined && typeof jsonData.auto === 'object') {
             setAutoDosingInfo({
               state: String(jsonData.auto.state || 'idle'),
@@ -350,10 +360,10 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     };
   }, [deviceMAC, deviceName]); // Reconnect when device info changes
 
-  // Clear wifiInfo if no MQTT message arrives for 8 seconds (device disconnected)
+  // Clear wifiInfo / plugStatus if no MQTT message arrives for 8 seconds (device disconnected)
   useEffect(() => {
     if (!lastMessageTimestamp) return;
-    const timer = setTimeout(() => setWifiInfo(null), 8000);
+    const timer = setTimeout(() => { setWifiInfo(null); setPlugStatus(null); }, 8000);
     return () => clearTimeout(timer);
   }, [lastMessageTimestamp]);
 
@@ -370,6 +380,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     wifiInfo,
     autoDosingInfo,
     sensorStatus,
+    plugStatus,
     rescanSeq,
     rainfall,
     fwVersion,

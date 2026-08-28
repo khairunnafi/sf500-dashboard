@@ -742,11 +742,11 @@ export async function getDeviceAutoDosingConfig(deviceName: string): Promise<{ s
   }
 }
 
-export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; tasmota_plug_mode?: 'refill' | 'fertigate' | 'custom'; tasmota_plug_name?: string | null; error?: string }> {
+export async function getTasmotaPlugConfig(deviceName: string): Promise<{ success: boolean; tasmota_plug_enabled?: boolean; tasmota_plug_topic?: string | null; tasmota_plug_mode?: 'refill' | 'fertigate' | 'custom'; tasmota_plug_name?: string | null; tasmota_plug_host?: string | null; error?: string }> {
   try {
     const { data, error } = await supabase
       .from('device_management')
-      .select('tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name')
+      .select('tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, tasmota_plug_host')
       .eq('device', deviceName)
       .maybeSingle()
 
@@ -757,6 +757,7 @@ export async function getTasmotaPlugConfig(deviceName: string): Promise<{ succes
       tasmota_plug_topic: data.tasmota_plug_topic ?? null,
       tasmota_plug_mode: (data.tasmota_plug_mode ?? 'custom') as 'refill' | 'fertigate' | 'custom',
       tasmota_plug_name: data.tasmota_plug_name ?? null,
+      tasmota_plug_host: data.tasmota_plug_host ?? null,
     }
     return { success: true, tasmota_plug_enabled: false, tasmota_plug_mode: 'custom' }
   } catch (err: any) {
@@ -784,6 +785,12 @@ export function saveTasmotaPlugMode(deviceName: string, mode: 'refill' | 'fertig
 
 export function saveTasmotaPlugName(deviceName: string, name: string | null): Promise<{ success: boolean; error?: string }> {
   return updateDeviceManagement(deviceName, { tasmota_plug_name: name }, 'saveTasmotaPlugName')
+}
+
+// tasmota_plug_host: when set (LAN IP, or an mDNS hostname for single-AP sites), the
+// controller drives the R3 plug over local HTTP instead of MQTT. Empty/null => MQTT.
+export function saveTasmotaPlugHost(deviceName: string, host: string | null): Promise<{ success: boolean; error?: string }> {
+  return updateDeviceManagement(deviceName, { tasmota_plug_host: host }, 'saveTasmotaPlugHost')
 }
 
 // Shared helper: update a row in device_management by device name
