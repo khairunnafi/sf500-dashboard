@@ -321,6 +321,11 @@ export function useAlarms({
   // Keyed by tracking key (e.g. "wl_low:wl_14"), not bare AlarmId, so two WL
   // sensors alarming at once get fully independent debounce timers.
   const pendingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Mirrors activeAlarmIds so a debounce timer can re-check, at fire time,
+  // whether its condition is still true — without this, a condition that
+  // resolves during the debounce window (e.g. EC dips low then recovers
+  // within 30s) still logs a stale "triggered" event using the recovered value.
+  const activeAlarmIdsRef = useRef<Set<string>>(new Set());
   // Per-sensor WL readings, refreshed whenever waterLevelSensors changes —
   // looked up by sensorId when a debounce timer fires, since the timer's
   // closure would otherwise see stale data from when it was scheduled.
@@ -424,6 +429,7 @@ export function useAlarms({
   useEffect(() => {
     const prev = prevActiveRef.current;
     const curr = activeAlarmIds;
+    activeAlarmIdsRef.current = curr;
 
     // Newly appeared: start debounce timer (per-alarm duration)
     for (const key of curr) {
@@ -434,6 +440,9 @@ export function useAlarms({
         const timer = setTimeout(() => {
           pendingTimersRef.current.delete(key);
           if (deviceNameRef.current !== capturedDevice) return;
+          // Condition must still hold when the debounce elapses — it may have
+          // resolved (e.g. a brief EC dip that recovered) during the wait.
+          if (!activeAlarmIdsRef.current.has(key)) return;
 
           const sensorReading = sensorId ? waterLevelSensorsRef.current.get(sensorId) : undefined;
           const sensorName = sensorReading?.sensorName;
