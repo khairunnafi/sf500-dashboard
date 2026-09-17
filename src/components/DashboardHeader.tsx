@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { supabase, getUserLocation, getUserSiteName } from '@/lib/supabase';
+import { supabase, getUserLocation, getUserSiteName, getOverdueMaintenanceCount, getOpenCaseCount } from '@/lib/supabase';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { useSelectedDevice } from '@/hooks/useSelectedDevice';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
@@ -86,6 +86,8 @@ const DashboardHeader = ({
     const cached = localStorage.getItem(STORAGE_KEYS.DASHBOARD_LOCATION);
     return cached || '';
   });
+  const [maintenanceAlertCount, setMaintenanceAlertCount] = useState(0);
+  const [supportAlertCount, setSupportAlertCount] = useState(0);
 
   // Derive city/state/country from "City, State, Country" string for weather lookup
   const [weatherCity, weatherState, weatherCountry] = location
@@ -131,6 +133,33 @@ const DashboardHeader = ({
     loadData();
   }, [selectedDeviceName]);
 
+  useEffect(() => {
+    if (!selectedDeviceName) {
+      setMaintenanceAlertCount(0);
+      return;
+    }
+    let cancelled = false;
+    getOverdueMaintenanceCount(selectedDeviceName)
+      .then((count) => { if (!cancelled) setMaintenanceAlertCount(count); })
+      .catch((err) => console.error('Error loading maintenance alert count:', err));
+    return () => { cancelled = true; };
+  }, [selectedDeviceName]);
+
+  const isStaff = userProfile?.role === 'admin' || userProfile?.role === 'technical';
+
+  useEffect(() => {
+    // Wait for the profile query to resolve so we don't fire once as a
+    // regular user and again once staff status is known.
+    if (userProfile === undefined) return;
+    let cancelled = false;
+    getOpenCaseCount(isStaff)
+      .then((count) => { if (!cancelled) setSupportAlertCount(count); })
+      .catch((err) => console.error('Error loading support alert count:', err));
+    return () => { cancelled = true; };
+  }, [userProfile, isStaff]);
+
+  const accountAlertCount = maintenanceAlertCount + supportAlertCount;
+  const formatBadgeCount = (count: number) => (count > 99 ? '99+' : String(count));
 
   const handleLogout = async () => {
     // Clear all user data before logout
@@ -576,11 +605,16 @@ const DashboardHeader = ({
                   <Button
                     variant="outline"
                     size="sm"
-                    className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all font-semibold text-sm tracking-wide"
+                    className="w-10 h-10 p-0 rounded-lg bg-background/10 hover:bg-background/20 text-background border-0 transition-all font-semibold text-sm tracking-wide relative group"
                     title="Account"
                     aria-label="Account"
                   >
                     <User className="h-5 w-5" aria-hidden="true" />
+                    {accountAlertCount > 0 && (
+                      <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center group-data-[state=open]:hidden">
+                        {formatBadgeCount(accountAlertCount)}
+                      </span>
+                    )}
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-52 bg-card shadow-xl border-border p-2">
@@ -605,6 +639,11 @@ const DashboardHeader = ({
                   >
                     <Wrench className="h-4 w-4 mr-3 text-muted-foreground" />
                     <span className="font-medium text-foreground">Maintenance</span>
+                    {maintenanceAlertCount > 0 && (
+                      <span className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold">
+                        {formatBadgeCount(maintenanceAlertCount)}
+                      </span>
+                    )}
                   </DropdownMenuItem>
 
                   <DropdownMenuItem
@@ -613,6 +652,11 @@ const DashboardHeader = ({
                   >
                     <HelpCircle className="h-4 w-4 mr-3 text-muted-foreground" />
                     <span className="font-medium text-foreground">Help & Support</span>
+                    {supportAlertCount > 0 && (
+                      <span className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold">
+                        {formatBadgeCount(supportAlertCount)}
+                      </span>
+                    )}
                   </DropdownMenuItem>
 
                   <DropdownMenuSeparator className="my-1" />
