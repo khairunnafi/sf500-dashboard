@@ -502,43 +502,50 @@ export function useAlarms({
       }
     }
 
-    // Resolved: cancel pending timer or normalize the open event.
+    // Cancel any pending timer whose key already left curr. This relies only
+    // on that alarm's own live data (e.g. ecMs vs threshold), not on
+    // dataReady, so it runs unconditionally — no reason to let a stale timer
+    // keep ticking until it fires and no-ops via activeAlarmIdsRef above.
+    for (const key of prev) {
+      if (!curr.has(key)) {
+        const pending = pendingTimersRef.current.get(key);
+        if (pending !== undefined) {
+          clearTimeout(pending);
+          pendingTimersRef.current.delete(key);
+        }
+      }
+    }
+
+    // Resolved: normalize any already-open/acked event.
     // Skipped until dataReady — otherwise a hydrated alarm whose live signal
     // just hasn't arrived yet (e.g. device_offline while deviceStatus is
     // still 'connecting') would look "resolved" on the very first tick.
     if (dataReady) {
       for (const key of prev) {
-        if (!curr.has(key)) {
+        if (!curr.has(key) && !pendingTimersRef.current.has(key)) {
           const { alarmId, sensorId } = parseTrackingKey(key);
-          const pending = pendingTimersRef.current.get(key);
+          const capturedDevice = deviceName;
+          const normalizedAt = Date.now();
 
-          if (pending !== undefined) {
-            clearTimeout(pending);
-            pendingTimersRef.current.delete(key);
-          } else {
-            const capturedDevice = deviceName;
-            const normalizedAt = Date.now();
-
-            setAlarmEvents(prevEvents => {
-              const next = prevEvents.map(evt => {
-                if (evt.alarmId === alarmId && evt.sensorId === sensorId && (evt.status === 'active' || evt.status === 'acked')) {
-                  if (capturedDevice && claimAlarmLog(capturedDevice, key, alarmId, 'normalized')) {
-                    logActivity({
-                      device: capturedDevice,
-                      category: 'alarm',
-                      action: buildLogNormalizedMessage(alarmId, evt.sensorName),
-                      detail: sensorId ? { alarmId, sensorId, sensorName: evt.sensorName } : { alarmId },
-                      source: 'system',
-                    });
-                  }
-                  return { ...evt, status: 'normalized' as const, normalizedAt };
+          setAlarmEvents(prevEvents => {
+            const next = prevEvents.map(evt => {
+              if (evt.alarmId === alarmId && evt.sensorId === sensorId && (evt.status === 'active' || evt.status === 'acked')) {
+                if (capturedDevice && claimAlarmLog(capturedDevice, key, alarmId, 'normalized')) {
+                  logActivity({
+                    device: capturedDevice,
+                    category: 'alarm',
+                    action: buildLogNormalizedMessage(alarmId, evt.sensorName),
+                    detail: sensorId ? { alarmId, sensorId, sensorName: evt.sensorName } : { alarmId },
+                    source: 'system',
+                  });
                 }
-                return evt;
-              });
-              persistAlarmEvents(capturedDevice, next);
-              return next;
+                return { ...evt, status: 'normalized' as const, normalizedAt };
+              }
+              return evt;
             });
-          }
+            persistAlarmEvents(capturedDevice, next);
+            return next;
+          });
         }
       }
       prevActiveRef.current = new Set(curr);
