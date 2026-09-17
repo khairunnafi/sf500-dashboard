@@ -2439,7 +2439,7 @@ export async function logActivity({
   source = 'user',
 }: {
   device: string | null | undefined
-  category: 'relay' | 'dosing' | 'schedule' | 'config' | 'alarm' | 'system' | 'plug'
+  category: 'relay' | 'dosing' | 'schedule' | 'config' | 'alarm' | 'system' | 'plug' | 'maintenance'
   action: string
   detail?: Record<string, unknown>
   source?: 'user' | 'device' | 'system'

@@ -7,8 +7,9 @@ const ALARM_DISPATCH_SECRET = Deno.env.get('ALARM_DISPATCH_SECRET')!;
 
 interface ActivityLogRow {
   device: string;
+  category: string;
   action: string;
-  detail: { alarmId?: string; sensorName?: string } | null;
+  detail: { alarmId?: string; sensorName?: string; dueDate?: string } | null;
 }
 
 const ALARM_LABELS: Record<string, string> = {
@@ -21,6 +22,8 @@ const ALARM_LABELS: Record<string, string> = {
   wl_high: 'Water Level High',
   auto_dosing_alarm: 'Auto-Dosing Alarm',
   ec_sensor_glitching: 'EC Sensor Glitching',
+  calibration_due: 'Maintenance Due',
+  warranty_expiring: 'Warranty Expired',
 };
 
 // "Type" line in the Telegram template — coarser than ALARM_LABELS, groups
@@ -52,6 +55,8 @@ const ALARM_ACTIONS: Record<string, string> = {
   wl_high: 'Please monitor closely.',
   auto_dosing_alarm: 'Check the dosing pump and EC probe, then re-enable auto-dosing from the dashboard.',
   ec_sensor_glitching: 'Inspect the EC probe wiring and RS485 connection for interference or a loose connector.',
+  calibration_due: 'Perform the due cleaning/calibration and mark it done from the Maintenance page.',
+  warranty_expiring: 'Renew or update the warranty record from the Maintenance page.',
 };
 
 // Same icon-per-type language the dashboard's own alarm cards already use
@@ -76,14 +81,30 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// Maintenance rows use a "Maintenance due:" prefix instead of "Alarm
+// triggered:" — strip either so the body text doesn't double the prefix.
+function stripActionPrefix(action: string): string {
+  return action.replace(/^(Alarm triggered|Maintenance due):\s*/, '');
+}
+
+// DD/MM/YY, matching Malaysian date convention.
+function formatDueDate(dueDate?: string): string {
+  if (!dueDate) return '';
+  const d = new Date(dueDate + 'T00:00:00');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yy = String(d.getFullYear()).slice(-2);
+  return `${dd}/${mm}/${yy}`;
+}
+
 // Turns the raw logged message ("EC low · 0.02 mS/cm (min 0.5)") into the
 // "Alerts:" line's plain-language summary ("EC is low, EC = 0.02 mS/cm").
 // Threshold alarms (ec_low/ec_high/wl_low/wl_high) all log in the same
 // "<label> · <value> <unit> (min|max <threshold>)" shape (use-alarms.ts),
 // so one regex covers all four; anything else just gets its existing
 // separators swapped for commas.
-function buildAlertsLine(alarmId: string, action: string, sensorName?: string): string {
-  const messageText = action.replace(/^Alarm triggered:\s*/, '');
+function buildAlertsLine(alarmId: string, action: string, sensorName?: string, dueDate?: string): string {
+  const messageText = stripActionPrefix(action);
   const match = messageText.match(/^.+? · ([\d.]+)\s*(\S+)\s*\((min|max)\s+([\d.]+)/);
 
   if (match) {
@@ -93,7 +114,8 @@ function buildAlertsLine(alarmId: string, action: string, sensorName?: string): 
     return `${subject} is ${kind === 'min' ? 'low' : 'high'}, ${subject} = ${value} ${unit}`;
   }
 
-  return messageText.replace(' · ', ', ').replace(' — ', ', ');
+  const base = messageText.replace(' · ', ', ').replace(' — ', ', ');
+  return dueDate ? `${base}. Due: ${formatDueDate(dueDate)}` : base;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -124,9 +146,10 @@ Deno.serve(async (req: Request) => {
 
   try {
     const row: ActivityLogRow = await req.json();
-    const { device, action, detail } = row;
+    const { device, category: rowCategory, action, detail } = row;
+    const isMaintenance = rowCategory === 'maintenance';
 
-    if (!device || !action || !action.startsWith('Alarm triggered:')) {
+    if (!device || !action || (!action.startsWith('Alarm triggered:') && !action.startsWith('Maintenance due:'))) {
       return new Response(JSON.stringify({ ok: true, skipped: 'not a triggered alarm' }), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -179,12 +202,14 @@ Deno.serve(async (req: Request) => {
     }
 
     const sensorName = detail?.sensorName;
+    const dueDate = detail?.dueDate;
     const baseCategory = ALARM_CATEGORIES[alarmId] ?? alarmLabel;
-    const category = sensorName ? `${baseCategory} (${sensorName})` : baseCategory;
-    const alertsLine = buildAlertsLine(alarmId, action, sensorName);
+    const typeLine = isMaintenance ? 'Maintenance' : (sensorName ? `${baseCategory} (${sensorName})` : baseCategory);
+    const alertsLine = buildAlertsLine(alarmId, action, sensorName, dueDate);
     const recommendedAction = ALARM_ACTIONS[alarmId] ?? 'Check the dashboard for details.';
-    const icon = ALARM_ICONS[alarmId] ?? '🚨';
-    const text = `${icon} <b>Site:</b> ${escapeHtml(siteLabel)}\n<b>Type:</b> ${escapeHtml(category)}\n<b>Alerts:</b> ${escapeHtml(alertsLine)}\n<b>Action:</b> ${escapeHtml(recommendedAction)}`;
+    const icon = isMaintenance ? '' : (ALARM_ICONS[alarmId] ?? '🚨');
+    const iconPrefix = icon ? `${icon} ` : '';
+    const text = `${iconPrefix}<b>Site:</b> ${escapeHtml(siteLabel)}\n<b>Type:</b> ${escapeHtml(typeLine)}\n<b>Alerts:</b> ${escapeHtml(alertsLine)}\n<b>Action:</b> ${escapeHtml(recommendedAction)}`;
 
     let sent = 0;
     for (const chatId of chatIds) {
