@@ -82,9 +82,12 @@ function escapeHtml(s: string): string {
 }
 
 // Maintenance rows use a "Maintenance due:" prefix instead of "Alarm
-// triggered:" — strip either so the body text doesn't double the prefix.
-function stripActionPrefix(action: string): string {
-  return action.replace(/^(Alarm triggered|Maintenance due):\s*/, '');
+// triggered:" — strip the one that matches the row's actual category
+// (reliable) rather than pattern-matching both against the action text.
+function stripActionPrefix(action: string, isMaintenance: boolean): string {
+  return isMaintenance
+    ? action.replace(/^Maintenance due:\s*/, '')
+    : action.replace(/^Alarm triggered:\s*/, '');
 }
 
 // DD/MM/YY, matching Malaysian date convention.
@@ -103,8 +106,8 @@ function formatDueDate(dueDate?: string): string {
 // "<label> · <value> <unit> (min|max <threshold>)" shape (use-alarms.ts),
 // so one regex covers all four; anything else just gets its existing
 // separators swapped for commas.
-function buildAlertsLine(alarmId: string, action: string, sensorName?: string, dueDate?: string): string {
-  const messageText = stripActionPrefix(action);
+function buildAlertsLine(alarmId: string, action: string, isMaintenance: boolean, sensorName?: string, dueDate?: string): string {
+  const messageText = stripActionPrefix(action, isMaintenance);
   const match = messageText.match(/^.+? · ([\d.]+)\s*(\S+)\s*\((min|max)\s+([\d.]+)/);
 
   if (match) {
@@ -149,7 +152,12 @@ Deno.serve(async (req: Request) => {
     const { device, category: rowCategory, action, detail } = row;
     const isMaintenance = rowCategory === 'maintenance';
 
-    if (!device || !action || (!action.startsWith('Alarm triggered:') && !action.startsWith('Maintenance due:'))) {
+    // Both trigger functions (dispatch_alarm_notification,
+    // dispatch_maintenance_notification) already gate on category before
+    // ever calling this function, so branching on the same structured field
+    // here is reliable — unlike matching the action text, which would
+    // silently stop working if either trigger's action-text copy changes.
+    if (!device || !action || (rowCategory !== 'alarm' && rowCategory !== 'maintenance')) {
       return new Response(JSON.stringify({ ok: true, skipped: 'not a triggered alarm' }), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -205,7 +213,7 @@ Deno.serve(async (req: Request) => {
     const dueDate = detail?.dueDate;
     const baseCategory = ALARM_CATEGORIES[alarmId] ?? alarmLabel;
     const typeLine = isMaintenance ? 'Maintenance' : (sensorName ? `${baseCategory} (${sensorName})` : baseCategory);
-    const alertsLine = buildAlertsLine(alarmId, action, sensorName, dueDate);
+    const alertsLine = buildAlertsLine(alarmId, action, isMaintenance, sensorName, dueDate);
     const recommendedAction = ALARM_ACTIONS[alarmId] ?? 'Check the dashboard for details.';
     const icon = isMaintenance ? '' : (ALARM_ICONS[alarmId] ?? '🚨');
     const iconPrefix = icon ? `${icon} ` : '';

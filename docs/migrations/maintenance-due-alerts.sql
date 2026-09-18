@@ -31,10 +31,13 @@ ALTER TABLE public.activity_log
 -- (device, alarm_id, status, first_seen_at, confirmed_at, last_seen_at) for
 -- dedup, keyed per-sensor-per-maintenance_type (calibration) or per-device
 -- (warranty) so it fires exactly once per due-occurrence — robust to a
--- missed cron run (checks "<= today", not "= today"), and re-arms itself
+-- missed cron run (checks "< today", not "= today"), and re-arms itself
 -- once the item is no longer due (done / rescheduled / renewed), so the
 -- next recurrence of the same item alerts again instead of staying
--- permanently suppressed.
+-- permanently suppressed. Strict "<" (not "<=") deliberately matches the
+-- dashboard's own overdue definition (isCalibrationOverdue,
+-- getOverdueMaintenanceCount in maintenance-utils.ts / supabase.ts) so the
+-- push and the dashboard badge/"Overdue" label always agree on the same day.
 CREATE OR REPLACE FUNCTION public.check_maintenance_due()
 RETURNS void
 LANGUAGE plpgsql
@@ -49,7 +52,7 @@ begin
     select cs.device, cs.sensor_label, cs.maintenance_type, cs.next_due_date,
            'calibration_' || cs.sensor_id || '_' || cs.maintenance_type as state_key
       from public.calibration_schedule cs
-     where cs.next_due_date <= current_date
+     where cs.next_due_date < current_date
   loop
     select id into v_state_id from public.alarm_state
      where device = r.device and alarm_id = r.state_key;
@@ -76,13 +79,13 @@ begin
        select 1 from public.calibration_schedule cs
         where cs.device = s.device
           and 'calibration_' || cs.sensor_id || '_' || cs.maintenance_type = s.alarm_id
-          and cs.next_due_date <= current_date
+          and cs.next_due_date < current_date
      );
 
   for r in
     select dw.device, dw.end_date
       from public.device_warranty dw
-     where dw.end_date <= current_date
+     where dw.end_date < current_date
   loop
     select id into v_state_id from public.alarm_state
      where device = r.device and alarm_id = 'warranty_expiring';
@@ -103,7 +106,7 @@ begin
    where s.alarm_id = 'warranty_expiring'
      and not exists (
        select 1 from public.device_warranty dw
-        where dw.device = s.device and dw.end_date <= current_date
+        where dw.device = s.device and dw.end_date < current_date
      );
 end;
 $function$;
@@ -170,7 +173,7 @@ COMMIT;
 -- insert into public.alarm_state (device, alarm_id, status, first_seen_at, confirmed_at, last_seen_at)
 -- select cs.device, 'calibration_' || cs.sensor_id || '_' || cs.maintenance_type, 'open', now(), now(), now()
 -- from public.calibration_schedule cs
--- where cs.next_due_date <= current_date
+-- where cs.next_due_date < current_date
 -- on conflict (device, alarm_id) do nothing;
 --
 -- Not idempotent to include in BEGIN/COMMIT above (it's a one-time seed,

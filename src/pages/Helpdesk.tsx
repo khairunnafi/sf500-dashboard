@@ -14,6 +14,12 @@ type CaseStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
 type CasePriority = 'low' | 'medium' | 'high' | 'urgent';
 type Tab = 'my-cases' | 'manage' | 'guide';
 
+// Fire-and-forget from the client — a missed notification shouldn't block
+// the UI action (assign/resolve/close/submit) that triggered it.
+function notifyCase(caseId: string, event: 'created' | 'status_changed' | 'assigned') {
+  supabase.functions.invoke('notify-case', { body: { case_id: caseId, event } }).catch(() => {});
+}
+
 interface Case {
   id: string;
   case_number: string;
@@ -212,6 +218,7 @@ interface CaseDetailViewProps {
   c: Case;
   onBack: () => void;
   isStaff: boolean;
+  currentUserId: string | null;
   canAssign: boolean;
   staffUsers: StaffUser[];
   staffUserMap: Record<string, string>;
@@ -222,6 +229,7 @@ interface CaseDetailViewProps {
   onSolutionChange: (text: string) => void;
   submittingSolution: boolean;
   onSubmitSolution: () => void;
+  acknowledging: boolean;
   onAcknowledge: () => void;
   onGetAttachmentUrl: (path: string) => void;
 }
@@ -230,6 +238,7 @@ const CaseDetailView = ({
   c,
   onBack,
   isStaff,
+  currentUserId,
   canAssign,
   staffUsers,
   staffUserMap,
@@ -240,6 +249,7 @@ const CaseDetailView = ({
   onSolutionChange,
   submittingSolution,
   onSubmitSolution,
+  acknowledging,
   onAcknowledge,
   onGetAttachmentUrl,
 }: CaseDetailViewProps) => {
@@ -402,8 +412,10 @@ const CaseDetailView = ({
         )}
       </div>
 
-      {/* User: acknowledge when resolved */}
-      {!isStaff && c.status === 'resolved' && (
+      {/* Creator: acknowledge when resolved — gated on ownership, not role,
+          so a staff member's own case (e.g. one they filed themselves) can
+          still be closed by them, not just by non-staff customers. */}
+      {c.created_by === currentUserId && c.status === 'resolved' && (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 mb-4 flex items-center justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-emerald-800">Case Resolved</p>
@@ -414,9 +426,12 @@ const CaseDetailView = ({
           <Button
             size="sm"
             onClick={onAcknowledge}
+            disabled={acknowledging}
             className="bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
           >
-            <CheckCircle2 className="h-3.5 w-3.5 mr-2" />
+            {acknowledging
+              ? <Loader2 className="h-3.5 w-3.5 mr-2 animate-spin" />
+              : <CheckCircle2 className="h-3.5 w-3.5 mr-2" />}
             Acknowledge & Close
           </Button>
         </div>
@@ -453,6 +468,7 @@ const Helpdesk = () => {
 
   const [solutionText, setSolutionText] = useState('');
   const [submittingSolution, setSubmittingSolution] = useState(false);
+  const [acknowledging, setAcknowledging] = useState(false);
 
   const [openCaseDialog, setOpenCaseDialog] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -539,9 +555,7 @@ const Helpdesk = () => {
       setAllCases(upd);
       toast({ title: userId ? 'Case assigned' : 'Assignment removed', description: userId ? 'Case has been assigned.' : 'Assignment has been cleared.' });
       if (userId) {
-        supabase.functions.invoke('notify-case', {
-          body: { case_id: selectedCase.id, event: 'assigned' },
-        }).catch(() => {});
+        notifyCase(selectedCase.id, 'assigned');
       }
     } catch {
       toast({ title: 'Error', description: 'Failed to update assignment.', variant: 'destructive' });
@@ -610,9 +624,7 @@ const Helpdesk = () => {
 
       if (formFiles.length > 0) await uploadFiles(formFiles, newCase.id, user.id);
 
-      supabase.functions.invoke('notify-case', {
-        body: { case_id: newCase.id, event: 'created' },
-      }).catch(() => {});
+      notifyCase(newCase.id, 'created');
 
       toast({ title: 'Case submitted', description: `${newCase.case_number} has been opened` });
       setForm(EMPTY_FORM);
@@ -647,6 +659,7 @@ const Helpdesk = () => {
     if (!selectedCase || !solutionText.trim()) return;
     setSubmittingSolution(true);
     try {
+      const previousStatus = selectedCase.status;
       const newStatus: CaseStatus = selectedCase.status === 'closed' ? 'closed' : 'resolved';
       const { error } = await supabase
         .from('cases')
@@ -660,6 +673,13 @@ const Helpdesk = () => {
       setCases(upd);
       setAllCases(upd);
       toast({ title: newStatus === 'resolved' ? 'Case resolved' : 'Solution updated', description: newStatus === 'resolved' ? 'Case marked as resolved.' : 'Solution has been saved.' });
+
+      // Only notify on an actual transition, not re-saving the solution text
+      // on an already-resolved case (newStatus recomputes to 'resolved' every
+      // save regardless of whether it changed).
+      if (previousStatus !== newStatus) {
+        notifyCase(selectedCase.id, 'status_changed');
+      }
     } catch {
       toast({ title: 'Error', description: 'Failed to update solution.', variant: 'destructive' });
     } finally {
@@ -668,7 +688,8 @@ const Helpdesk = () => {
   };
 
   const handleAcknowledge = async () => {
-    if (!selectedCase) return;
+    if (!selectedCase || acknowledging) return;
+    setAcknowledging(true);
     try {
       const { error } = await supabase
         .from('cases')
@@ -682,8 +703,12 @@ const Helpdesk = () => {
       setCases(upd);
       setAllCases(upd);
       toast({ title: 'Case closed', description: 'Thank you for your feedback' });
+
+      notifyCase(selectedCase.id, 'status_changed');
     } catch {
       toast({ title: 'Error', description: 'Failed to close case.', variant: 'destructive' });
+    } finally {
+      setAcknowledging(false);
     }
   };
 
@@ -759,6 +784,7 @@ const Helpdesk = () => {
                   c={selectedCase}
                   onBack={() => setSelectedCase(null)}
                   isStaff={isStaff}
+                  currentUserId={userProfile?.id ?? null}
                   canAssign={canAssign}
                   staffUsers={staffUsers}
                   staffUserMap={staffUserMap}
@@ -768,6 +794,7 @@ const Helpdesk = () => {
                   solutionText={solutionText}
                   onSolutionChange={setSolutionText}
                   submittingSolution={submittingSolution}
+                  acknowledging={acknowledging}
                   onSubmitSolution={handleSubmitSolution}
                   onAcknowledge={handleAcknowledge}
                   onGetAttachmentUrl={getAttachmentUrl}
@@ -792,6 +819,7 @@ const Helpdesk = () => {
                   c={selectedCase}
                   onBack={() => setSelectedCase(null)}
                   isStaff={isStaff}
+                  currentUserId={userProfile?.id ?? null}
                   canAssign={canAssign}
                   staffUsers={staffUsers}
                   staffUserMap={staffUserMap}
@@ -801,6 +829,7 @@ const Helpdesk = () => {
                   solutionText={solutionText}
                   onSolutionChange={setSolutionText}
                   submittingSolution={submittingSolution}
+                  acknowledging={acknowledging}
                   onSubmitSolution={handleSubmitSolution}
                   onAcknowledge={handleAcknowledge}
                   onGetAttachmentUrl={getAttachmentUrl}

@@ -1,6 +1,8 @@
-# Maintenance due-date alerts (Phase 1) + Helpdesk alerts (Phase 2, later)
+# Maintenance due-date alerts (Phase 1) + Helpdesk alerts (Phase 2)
 
-**Status: Phase 1 shipped 2026-09-17.**
+**Status: Phase 1 and Phase 2 both shipped 2026-09-17/18, live in Supabase,
+not yet committed to git (see `handoff.md` for exact uncommitted-file list —
+ask before committing).**
 
 ## Context
 
@@ -32,10 +34,11 @@ that path.
       existing generic `alarm_state` table (already used by
       `check_device_offline_alarms()` etc.), keyed per-sensor-per-type for
       calibration (`calibration_<sensor_id>_<type>`) or per-device for
-      warranty (`warranty_expiring`). Checks `<= current_date` (not `=`), so
-      a missed cron run still catches up instead of silently skipping the
-      item. Clears the state row once no longer due, so the *next*
-      recurrence of the same item alerts again instead of staying
+      warranty (`warranty_expiring`). Checks `< current_date` (updated
+      post-review from the initial `<=` — see "Post-code-review fixes"
+      below), so a missed cron run still catches up instead of silently
+      skipping the item. Clears the state row once no longer due, so the
+      *next* recurrence of the same item alerts again instead of staying
       permanently suppressed.
 - [x] `dispatch_maintenance_notification()` + `trg_dispatch_maintenance_notification`
       trigger (AFTER INSERT ON activity_log, gated on
@@ -104,23 +107,126 @@ that path.
       `sf500_107888`, `sf500_1078bc`) was double-checked untouched
       throughout — scoped every cleanup query to `device = 'test_dummy_01'`.
 
-## Phase 2 scouting (Help & Support) — found while planning, not yet built
+## Phase 2 — Help & Support (`notify-case`) — shipped 2026-09-18
 
-An edge function `notify-case` **already exists and is live** (deployed,
-`verify_jwt: true`), invoked client-side from `Helpdesk.tsx` for two events
-today: `created` (case submitted) and `assigned` (staff assignment). It also
-already has code paths for `status_changed` and `message_added` that are
-**written but never invoked** anywhere in the codebase.
+Scouting during Phase 1 found `notify-case` already existed and was called
+for `created`/`assigned`, with `status_changed`/`message_added` coded but
+unused. Turned out to be far more broken than that scouting suggested.
 
-This means Phase 2 is likely much smaller than originally scoped — probably
-just wiring 1-2 more `supabase.functions.invoke('notify-case', ...)` calls
-in `Helpdesk.tsx` (e.g. on status change, on new message), not new
-infrastructure. It's a separate, older pipeline from the
-alarm/maintenance one (client-invoked per-event vs. DB-trigger +
-cron-scan), so it doesn't reuse `dispatch_alarm_notification` /
-`dispatch_maintenance_notification` at all — worth deciding, when we get to
-it, whether to leave it as its own thing or fold it into the same
-trigger-based pattern.
+### Two root-caused, pre-existing bugs (not introduced this session)
+- [x] **CORS**: the function had zero CORS handling. Every browser call —
+      including the `created` event, going back to whenever this function
+      was first written — failed at the OPTIONS preflight with a 405.
+      `Helpdesk.tsx`'s `.catch(() => {})` on the invoke call swallowed this
+      completely; no email had ever actually sent. Fixed: added
+      `corsHeaders` + explicit `OPTIONS` handling.
+- [x] **Impossible PostgREST embed**: `creator:user_profiles!cases_created_by_fkey(...)`
+      tried to embed `user_profiles` via a foreign key that actually points
+      to `auth.users`, not `user_profiles` — there is no direct FK between
+      `cases` and `user_profiles` (they're sibling FKs to the same parent).
+      This always 404'd (`PGRST200`), independent of the CORS bug. Fixed:
+      two-step lookup (fetch case, then fetch both profiles by id), same
+      pattern `send-alarm-telegram` already uses for
+      `device_alert_subscriptions` for the identical reason.
+- [x] Confirmed via `pg_net`-based direct invocation (bypassing the browser
+      entirely, using the anon key as a valid JWT) before asking for another
+      browser round-trip — user had asked not to "redo the same cycle with
+      no output" after the CORS fix alone wasn't enough.
+
+### Decisions made
+- [x] `status_changed` wired for **resolved** and **closed** transitions
+      only (not the auto `open→in_progress`, judged too low-value/noisy).
+- [x] `email_alerts_enabled` gates the **staff broadcast** only, not the
+      case creator's own emails about their own case — the toggle is
+      UI-labeled specifically as "alerted when a device raises an alarm",
+      so applying it to the creator's own transactional confirmation would
+      have been an unintended side effect of an unrelated setting.
+- [x] `message_added` removed entirely (dead code — no reply/message-thread
+      UI exists anywhere in the app despite a `case_messages` table
+      existing in the DB).
+- [x] No Telegram for Help & Support — email only, by explicit choice
+      (Telegram stays reserved for time-sensitive sensor/maintenance
+      alerts).
+
+### Email redesign
+- [x] Replaced the plain unstyled HTML template with a branded one: logo
+      (`redtone-logo.png`, already used on Login/Signup), primary green
+      accent bar (`#10B981`), case meta panel, colored priority/status
+      pills, real button-styled CTA, explicit `light` `color-scheme` so
+      clients stop auto-inverting it to dark (the original plain HTML had
+      no explicit colors and was rendering dark/illegible in Gmail).
+- [x] Previewed via a claude.ai Artifact (iframed the *exact* email HTML,
+      not an approximation) before touching the live function — caught
+      "no all-caps titles" feedback there instead of via another real send.
+- [x] Found and fixed a **separate live bug** while building this: the
+      "View Case" link and logo `src` pointed at `redtoneiot.com`, which is
+      stuck in the known Cloudflare redirect loop already in project memory
+      as unresolved. Switched both to `iot.redtone.com` (confirmed working
+      via `curl`), matching what `send-alarm-email`'s `DASHBOARD_URL`
+      already uses.
+- [x] Added `escapeHtml()` for case title/description before interpolating
+      into the HTML email — these are end-user-submitted text and weren't
+      escaped in the original template.
+
+### A second, unrelated bug found while testing
+- [x] **"Acknowledge & Close" was gated on `!isStaff`, not ownership.** A
+      staff member's own case (e.g. a test case, or any case a staff member
+      files themselves) could never be closed by them, since the button
+      only rendered for non-staff users. Fixed: gated on
+      `c.created_by === currentUserId` instead, so it's about who owns the
+      case, not what role they hold. Required threading a new
+      `currentUserId` prop into `CaseDetailView`.
+
+### Testing
+- [x] Live-fired `created`/`status_changed` end-to-end via direct `pg_net`
+      calls (bypassing the browser, using the anon key) at each fix
+      iteration, confirming `{"ok":true}` before asking for another real
+      browser test — 4 real test cases (`CASE-2026-0002..0005`) were
+      created in the live `cases` table during this process.
+- [x] **All 4 test cases deleted** after confirming everything worked (no
+      attachments existed to clean up separately).
+- [x] Real emails went to `Ali Imran` and `Khairun Nafi` (real staff,
+      `email_alerts_enabled = true`) during this testing — done with
+      explicit user consent, not accidental.
+
+## Post-code-review fixes (both phases, 2026-09-18)
+
+One `/code-review` pass on the full combined diff (Maintenance + Helpdesk),
+10 findings. Fixed: #1 (duplicate `notify-case` calls possible from
+Acknowledge & Close — added an `acknowledging` guard + disabled button
+state), #3 (`getOpenCaseCount` excluded `resolved`, the exact status with a
+real pending action — added it), #4 (maintenance push fired a day before the
+dashboard badge agreed anything was overdue — aligned `check_maintenance_due()`
+to strict `<`, matching `isCalibrationOverdue`/`getOverdueMaintenanceCount`),
+#5 (em dash rendered differently between email and Telegram for the same
+maintenance event — aligned to match), #6 (maintenance detection redundantly
+re-derived from action-text prefix matching instead of the reliable
+`category` field — simplified both edge functions to gate on `category`),
+#9 (`notify-case` invoke pasted at 4 call sites in `Helpdesk.tsx` — extracted
+a `notifyCase()` helper), #10 (`DashboardHeader`'s case-count effect
+depended on the whole `userProfile` object instead of a stable primitive,
+a re-fire hazard already flagged elsewhere in this project's memory —
+switched to a derived `profileLoaded` boolean).
+
+Explicitly skipped, each re-confirmed with the user rather than assumed:
+- **#2** (widen the staff case badge to include unassigned cases) — this is
+  the *same* scope question already settled explicitly in an earlier
+  session (badge = "mine + assigned to me", not the full team queue).
+  Re-raised by code review from a different angle; re-declined, not missed.
+- **#7** (merge the new `dispatch_maintenance_notification` trigger into the
+  live `dispatch_alarm_notification`) — the duplication was a *deliberate*
+  safety choice made earlier this session specifically to avoid touching a
+  live, production-critical trigger for a DRY win. Re-confirmed, not
+  reversed.
+- **#8** (`stripActionPrefix`/`formatDueDate` duplicated between the two
+  alarm edge functions) — matches this repo's own existing, explicitly
+  commented convention for these exact two files (`ALARM_LABELS`/
+  `ALARM_ACTIONS` are already duplicated the same way, on purpose,
+  because the functions deploy independently).
+
+An `/code-review ultra` pass was started afterward and stopped mid-run
+(still on "Angle C") at the user's request — not resumed, no findings from
+it exist.
 
 ## Review
 
@@ -146,3 +252,23 @@ Using `test_dummy_01` as a live-fire target (rather than only checking
 something that emails/messages real people — worth remembering as the
 default test pattern for the Phase 2 Helpdesk work later, if that ends up
 using this same trigger-based approach.
+
+### Phase 2 addendum
+
+That pattern paid off immediately: Phase 2 turned out to be almost entirely
+bug-fixing a function that had silently never worked (CORS + an impossible
+PostgREST embed), not the "wire up 1-2 more calls" the Phase 1 scouting
+assumed. Neither bug would have been caught without direct server-side
+invocation and reading actual Postgres/edge-function logs — the client-side
+`.catch(() => {})` pattern in `Helpdesk.tsx` had been silently swallowing
+every failure since the function was first written, so "no error shown" was
+never evidence anything worked. `mcp__supabase__query_logs` (the
+`function_edge_logs`/`function_logs` sources) was the tool that actually
+surfaced the root causes, not guessing from the code alone.
+
+Also worth remembering: when a request implies real design taste ("but the
+email we need to design the format"), previewing via a claude.ai Artifact
+that iframes the *actual* HTML that will ship (not a mockup or
+approximation) let design iteration happen without spending another real
+send-and-check cycle each time — same principle as the `test_dummy_01`
+pattern, applied to visual review instead of functional verification.

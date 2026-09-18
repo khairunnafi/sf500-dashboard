@@ -2768,7 +2768,9 @@ export async function getOpenCaseCount(includeAssigned = false): Promise<number>
   let query = supabase
     .from('cases')
     .select('id', { count: 'exact', head: true })
-    .in('status', ['open', 'in_progress'])
+    // 'resolved' counts too — that's the status where the creator has an
+    // actionable Acknowledge & Close panel waiting, not something already done.
+    .in('status', ['open', 'in_progress', 'resolved'])
   query = includeAssigned
     ? query.or(`created_by.eq.${user.id},assigned_to.eq.${user.id}`)
     : query.eq('created_by', user.id)

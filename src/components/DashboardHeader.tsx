@@ -146,17 +146,22 @@ const DashboardHeader = ({
   }, [selectedDeviceName]);
 
   const isStaff = userProfile?.role === 'admin' || userProfile?.role === 'technical';
+  // Primitive, not the userProfile object itself — an unrelated cache patch
+  // to the profile query (e.g. name/email edited elsewhere) changes the
+  // object's reference without changing isStaff, and depending on the
+  // object would re-fire this effect and its network call for no reason.
+  const profileLoaded = userProfile !== undefined;
 
   useEffect(() => {
     // Wait for the profile query to resolve so we don't fire once as a
     // regular user and again once staff status is known.
-    if (userProfile === undefined) return;
+    if (!profileLoaded) return;
     let cancelled = false;
     getOpenCaseCount(isStaff)
       .then((count) => { if (!cancelled) setSupportAlertCount(count); })
       .catch((err) => console.error('Error loading support alert count:', err));
     return () => { cancelled = true; };
-  }, [userProfile, isStaff]);
+  }, [profileLoaded, isStaff]);
 
   const accountAlertCount = maintenanceAlertCount + supportAlertCount;
   const formatBadgeCount = (count: number) => (count > 99 ? '99+' : String(count));

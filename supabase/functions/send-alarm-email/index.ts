@@ -55,9 +55,12 @@ const ALARM_TYPES: Record<string, string> = {
 };
 
 // Maintenance rows use a "Maintenance due:" prefix instead of "Alarm
-// triggered:" — strip either so the body text doesn't double the prefix.
-function stripActionPrefix(action: string): string {
-  return action.replace(/^(Alarm triggered|Maintenance due):\s*/, '');
+// triggered:" — strip the one that matches the row's actual category
+// (reliable) rather than pattern-matching both against the action text.
+function stripActionPrefix(action: string, isMaintenance: boolean): string {
+  return isMaintenance
+    ? action.replace(/^Maintenance due:\s*/, '')
+    : action.replace(/^Alarm triggered:\s*/, '');
 }
 
 // DD/MM/YY, matching Malaysian date convention.
@@ -70,8 +73,8 @@ function formatDueDate(dueDate?: string): string {
   return `${dd}/${mm}/${yy}`;
 }
 
-function buildAlertDetail(alarmId: string, action: string, label: string, dueDate?: string): string {
-  const messageText = stripActionPrefix(action);
+function buildAlertDetail(alarmId: string, action: string, label: string, isMaintenance: boolean, dueDate?: string): string {
+  const messageText = stripActionPrefix(action, isMaintenance);
   const match = messageText.match(/^.+? · ([\d.]+)\s*(\S+)\s*\((min|max)\s+([\d.]+)/);
 
   if (match) {
@@ -80,7 +83,9 @@ function buildAlertDetail(alarmId: string, action: string, label: string, dueDat
     return `${label} ${value} ${unit} (${kindLabel}: ${threshold} ${unit})`;
   }
 
-  const base = messageText.replace(' · ', ': ') || label;
+  // ' — ' -> ', ' matches send-alarm-telegram's buildAlertsLine exactly, so
+  // the same maintenance-due event reads identically across both channels.
+  const base = messageText.replace(' · ', ': ').replace(' — ', ', ') || label;
   return dueDate ? `${base}. Due: ${formatDueDate(dueDate)}` : base;
 }
 
@@ -119,7 +124,12 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: 'Missing device or action' }), { status: 400 });
     }
 
-    if (!action.startsWith('Alarm triggered:') && !action.startsWith('Maintenance due:')) {
+    // Both trigger functions (dispatch_alarm_notification,
+    // dispatch_maintenance_notification) already gate on category before
+    // ever calling this function, so branching on the same structured field
+    // here is reliable — unlike matching the action text, which would
+    // silently stop working if either trigger's action-text copy changes.
+    if (category !== 'alarm' && category !== 'maintenance') {
       return new Response(JSON.stringify({ ok: true, skipped: 'not a triggered alarm' }), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -175,7 +185,7 @@ Deno.serve(async (req: Request) => {
     const subject = `${siteLabel} - ${alarmLabel}`;
     const baseTypeLabel = ALARM_TYPES[alarmId] ?? baseAlarmLabel;
     const typeLabel = isMaintenance ? 'Maintenance' : (sensorName ? `${baseTypeLabel} (${sensorName})` : baseTypeLabel);
-    const alertDetail = buildAlertDetail(alarmId, action, alarmLabel, dueDate);
+    const alertDetail = buildAlertDetail(alarmId, action, alarmLabel, isMaintenance, dueDate);
     const recommendedAction = ALARM_ACTIONS[alarmId] ?? '';
 
     const text = [
