@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName } from '@/lib/supabase';
+import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName, saveTasmotaPlugHost } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,6 +17,16 @@ import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronL
 import { Switch } from '@/components/ui/switch';
 import MalaysiaDeviceMap from './MalaysiaDeviceMap';
 
+// Plug IP field guard: empty (=> MQTT), a dotted-quad IPv4, or a dotted hostname
+// (e.g. sf500-1078bc-plug.local). Bare single-label strings are rejected.
+const isValidPlugHost = (v: string): boolean => {
+  if (v === '') return true;
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v)) {
+    return v.split('.').every((o) => Number(o) <= 255);
+  }
+  return /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(v);
+};
+
 interface DeviceRow {
   id: number;
   device: string;
@@ -27,6 +37,7 @@ interface DeviceRow {
   tasmota_plug_topic: string | null;
   tasmota_plug_mode: string | null;
   tasmota_plug_name: string | null;
+  tasmota_plug_host: string | null;
   last_heartbeat_at: string | null;
 }
 
@@ -143,6 +154,7 @@ const AdminDevicePanel: React.FC = () => {
   const [savingPlug, setSavingPlug] = useState(false);
   const [plugMode, setPlugMode] = useState<'refill' | 'fertigate' | 'custom'>('custom');
   const [plugName, setPlugName] = useState('');
+  const [plugHost, setPlugHost] = useState('');
 
   // Pagination
   const PAGE_SIZE = 5;
@@ -161,7 +173,7 @@ const AdminDevicePanel: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, last_heartbeat_at').order('device'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, tasmota_plug_host, last_heartbeat_at').order('device'),
         supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active, last_detected_at').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
@@ -535,6 +547,7 @@ const AdminDevicePanel: React.FC = () => {
     setPlugTopic(device.tasmota_plug_topic ?? `${device.device}_plug`);
     setPlugMode((device.tasmota_plug_mode as 'refill' | 'fertigate' | 'custom') ?? 'custom');
     setPlugName(device.tasmota_plug_name ?? '');
+    setPlugHost(device.tasmota_plug_host ?? '');
     setDrawerOpen(true);
   };
 
@@ -1189,6 +1202,25 @@ const AdminDevicePanel: React.FC = () => {
                                 .eq('device', selected.device);
                             }}
                             className="h-8 text-sm border-slate-300 font-mono"
+                          />
+                        </div>
+                      )}
+
+                      {plugEnabled && (
+                        <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
+                          <Label className="text-sm font-medium shrink-0">Plug IP</Label>
+                          <Input
+                            value={plugHost}
+                            onChange={(e) => setPlugHost(e.target.value)}
+                            onBlur={async () => {
+                              if (!plugEnabled || !isValidPlugHost(plugHost.trim())) return;
+                              const res = await saveTasmotaPlugHost(selected.device, plugHost.trim() || null);
+                              if (res.success) {
+                                const updated = await load(true);
+                                setSelected(updated.find((d) => d.device === selected.device) ?? null);
+                              }
+                            }}
+                            className={`h-8 text-sm font-mono ${isValidPlugHost(plugHost.trim()) ? 'border-slate-300' : 'border-red-500'}`}
                           />
                         </div>
                       )}
