@@ -1,8 +1,10 @@
 # Maintenance due-date alerts (Phase 1) + Helpdesk alerts (Phase 2)
 
 **Status: Phase 1 and Phase 2 both shipped 2026-09-17/18, live in Supabase,
-not yet committed to git (see `handoff.md` for exact uncommitted-file list —
-ask before committing).**
+committed to local `dev` 2026-09-18** (`80d3cec` Phase 1, `0ae1091` Phase 2 +
+post-review cleanup). Not pushed — local `dev` has diverged from
+`origin/dev` (10 unrelated commits, including the `plug-http-control` PR
+merge, not yet reconciled) — see `handoff.md`.
 
 ## Context
 
