@@ -11,17 +11,18 @@ import { Calendar } from '@/components/ui/calendar';
 import { ChevronLeft, ChevronRight, Search, CalendarIcon, X } from 'lucide-react';
 import type { DateRange } from 'react-day-picker';
 
-const CATEGORIES = ['relay', 'dosing', 'schedule', 'config', 'alarm', 'system', 'plug'] as const;
+const CATEGORIES = ['relay', 'dosing', 'schedule', 'config', 'alarm', 'system', 'plug', 'maintenance'] as const;
 const PAGE_SIZE = 20;
 
 const CATEGORY_STYLE: Record<string, string> = {
-  relay:    'bg-blue-100 text-blue-700',
-  dosing:   'bg-purple-100 text-purple-700',
-  schedule: 'bg-green-100 text-green-700',
-  config:   'bg-amber-100 text-amber-700',
-  alarm:    'bg-red-100 text-red-700',
-  system:   'bg-slate-100 text-slate-600',
-  plug:     'bg-cyan-100 text-cyan-700',
+  relay:       'bg-blue-100 text-blue-700',
+  dosing:      'bg-purple-100 text-purple-700',
+  schedule:    'bg-green-100 text-green-700',
+  config:      'bg-amber-100 text-amber-700',
+  alarm:       'bg-red-100 text-red-700',
+  system:      'bg-slate-100 text-slate-600',
+  plug:        'bg-cyan-100 text-cyan-700',
+  maintenance: 'bg-orange-100 text-orange-700',
 };
 
 type DatePreset = 'today' | '7d' | 'custom';

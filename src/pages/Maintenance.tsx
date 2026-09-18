@@ -22,6 +22,7 @@ import {
   type DeviceWarranty, type CalibrationSchedule, type CalibrationHistory,
   type ParsedSensorInfo,
 } from '@/lib/supabase'
+import { isCalibrationOverdue, isWarrantyExpired } from '@/lib/maintenance-utils'
 
 function fmtDate(dateStr: string) {
   return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', {
@@ -47,8 +48,8 @@ function sensorTypeToLabel(type: string): string {
 function useCountdown(endDate: string | null) {
   const calc = useCallback(() => {
     if (!endDate) return { months: 0, days: 0, hours: 0, expired: true }
+    if (isWarrantyExpired(endDate)) return { months: 0, days: 0, hours: 0, expired: true }
     const diff = new Date(endDate + 'T23:59:59').getTime() - Date.now()
-    if (diff <= 0) return { months: 0, days: 0, hours: 0, expired: true }
     const totalDays = Math.floor(diff / 86400000)
     return {
       months: Math.floor(totalDays / 30),
@@ -476,8 +477,7 @@ function CalibrationCard({
     }
   }
 
-  const isOverdue = (s: CalibrationSchedule) =>
-    new Date(s.next_due_date + 'T00:00:00') < new Date(new Date().toDateString())
+  const isOverdue = (s: CalibrationSchedule) => isCalibrationOverdue(s.next_due_date)
 
   return (
     <>

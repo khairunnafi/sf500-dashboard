@@ -321,6 +321,11 @@ export function useAlarms({
   // Keyed by tracking key (e.g. "wl_low:wl_14"), not bare AlarmId, so two WL
   // sensors alarming at once get fully independent debounce timers.
   const pendingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Mirrors activeAlarmIds so a debounce timer can re-check, at fire time,
+  // whether its condition is still true — without this, a condition that
+  // resolves during the debounce window (e.g. EC dips low then recovers
+  // within 30s) still logs a stale "triggered" event using the recovered value.
+  const activeAlarmIdsRef = useRef<Set<string>>(new Set());
   // Per-sensor WL readings, refreshed whenever waterLevelSensors changes —
   // looked up by sensorId when a debounce timer fires, since the timer's
   // closure would otherwise see stale data from when it was scheduled.
@@ -424,6 +429,7 @@ export function useAlarms({
   useEffect(() => {
     const prev = prevActiveRef.current;
     const curr = activeAlarmIds;
+    activeAlarmIdsRef.current = curr;
 
     // Newly appeared: start debounce timer (per-alarm duration)
     for (const key of curr) {
@@ -434,6 +440,9 @@ export function useAlarms({
         const timer = setTimeout(() => {
           pendingTimersRef.current.delete(key);
           if (deviceNameRef.current !== capturedDevice) return;
+          // Condition must still hold when the debounce elapses — it may have
+          // resolved (e.g. a brief EC dip that recovered) during the wait.
+          if (!activeAlarmIdsRef.current.has(key)) return;
 
           const sensorReading = sensorId ? waterLevelSensorsRef.current.get(sensorId) : undefined;
           const sensorName = sensorReading?.sensorName;
@@ -493,43 +502,50 @@ export function useAlarms({
       }
     }
 
-    // Resolved: cancel pending timer or normalize the open event.
+    // Cancel any pending timer whose key already left curr. This relies only
+    // on that alarm's own live data (e.g. ecMs vs threshold), not on
+    // dataReady, so it runs unconditionally — no reason to let a stale timer
+    // keep ticking until it fires and no-ops via activeAlarmIdsRef above.
+    for (const key of prev) {
+      if (!curr.has(key)) {
+        const pending = pendingTimersRef.current.get(key);
+        if (pending !== undefined) {
+          clearTimeout(pending);
+          pendingTimersRef.current.delete(key);
+        }
+      }
+    }
+
+    // Resolved: normalize any already-open/acked event.
     // Skipped until dataReady — otherwise a hydrated alarm whose live signal
     // just hasn't arrived yet (e.g. device_offline while deviceStatus is
     // still 'connecting') would look "resolved" on the very first tick.
     if (dataReady) {
       for (const key of prev) {
-        if (!curr.has(key)) {
+        if (!curr.has(key) && !pendingTimersRef.current.has(key)) {
           const { alarmId, sensorId } = parseTrackingKey(key);
-          const pending = pendingTimersRef.current.get(key);
+          const capturedDevice = deviceName;
+          const normalizedAt = Date.now();
 
-          if (pending !== undefined) {
-            clearTimeout(pending);
-            pendingTimersRef.current.delete(key);
-          } else {
-            const capturedDevice = deviceName;
-            const normalizedAt = Date.now();
-
-            setAlarmEvents(prevEvents => {
-              const next = prevEvents.map(evt => {
-                if (evt.alarmId === alarmId && evt.sensorId === sensorId && (evt.status === 'active' || evt.status === 'acked')) {
-                  if (capturedDevice && claimAlarmLog(capturedDevice, key, alarmId, 'normalized')) {
-                    logActivity({
-                      device: capturedDevice,
-                      category: 'alarm',
-                      action: buildLogNormalizedMessage(alarmId, evt.sensorName),
-                      detail: sensorId ? { alarmId, sensorId, sensorName: evt.sensorName } : { alarmId },
-                      source: 'system',
-                    });
-                  }
-                  return { ...evt, status: 'normalized' as const, normalizedAt };
+          setAlarmEvents(prevEvents => {
+            const next = prevEvents.map(evt => {
+              if (evt.alarmId === alarmId && evt.sensorId === sensorId && (evt.status === 'active' || evt.status === 'acked')) {
+                if (capturedDevice && claimAlarmLog(capturedDevice, key, alarmId, 'normalized')) {
+                  logActivity({
+                    device: capturedDevice,
+                    category: 'alarm',
+                    action: buildLogNormalizedMessage(alarmId, evt.sensorName),
+                    detail: sensorId ? { alarmId, sensorId, sensorName: evt.sensorName } : { alarmId },
+                    source: 'system',
+                  });
                 }
-                return evt;
-              });
-              persistAlarmEvents(capturedDevice, next);
-              return next;
+                return { ...evt, status: 'normalized' as const, normalizedAt };
+              }
+              return evt;
             });
-          }
+            persistAlarmEvents(capturedDevice, next);
+            return next;
+          });
         }
       }
       prevActiveRef.current = new Set(curr);

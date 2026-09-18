@@ -29,6 +29,7 @@ railway.json
 
 # Claude Code project settings
 .claude
+handoff.md
 
 # Playwright
 /test-results/

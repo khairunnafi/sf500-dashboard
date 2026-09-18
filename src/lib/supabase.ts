@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { STORAGE_KEYS } from './storage-keys'
 import { throttleMs } from './throttle'
+import { isWarrantyExpired, todayDateStr } from './maintenance-utils'
 
 const supabaseUrl = 'https://qkqeysggrqhxizkdmbhx.supabase.co'
 const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrcWV5c2dncnFoeGl6a2RtYmh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTI1MjgsImV4cCI6MjA3OTI2ODUyOH0.86jmhXmxIcohMizA2y5kbv_3x5a_BCq2ZTWZCGZnsSY'
@@ -2445,7 +2446,7 @@ export async function logActivity({
   source = 'user',
 }: {
   device: string | null | undefined
-  category: 'relay' | 'dosing' | 'schedule' | 'config' | 'alarm' | 'system' | 'plug'
+  category: 'relay' | 'dosing' | 'schedule' | 'config' | 'alarm' | 'system' | 'plug' | 'maintenance'
   action: string
   detail?: Record<string, unknown>
   source?: 'user' | 'device' | 'system'
@@ -2747,6 +2748,42 @@ export async function deleteCalibrationSchedule(id: string): Promise<{ success: 
   const { error } = await supabase.from('calibration_schedule').delete().eq('id', id)
   if (error) { console.error('❌ deleteCalibrationSchedule:', error); return { success: false, error: error.message } }
   return { success: true }
+}
+
+// ─── HEADER ALERT COUNTS ──────────────────────────────────────────────────────
+// Backs the Maintenance / Help & Support notification badges in DashboardHeader.
+
+export async function getOverdueMaintenanceCount(device: string): Promise<number> {
+  const [scheduleResult, warranty] = await Promise.all([
+    supabase
+      .from('calibration_schedule')
+      .select('id', { count: 'exact', head: true })
+      .eq('device', device)
+      .lt('next_due_date', todayDateStr()),
+    getDeviceWarranty(device),
+  ])
+  if (scheduleResult.error) {
+    console.error('❌ getOverdueMaintenanceCount schedules:', scheduleResult.error)
+  }
+  const warrantyExpired = warranty ? isWarrantyExpired(warranty.end_date) : false
+  return (scheduleResult.count ?? 0) + (warrantyExpired ? 1 : 0)
+}
+
+export async function getOpenCaseCount(includeAssigned = false): Promise<number> {
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return 0
+  let query = supabase
+    .from('cases')
+    .select('id', { count: 'exact', head: true })
+    // 'resolved' counts too — that's the status where the creator has an
+    // actionable Acknowledge & Close panel waiting, not something already done.
+    .in('status', ['open', 'in_progress', 'resolved'])
+  query = includeAssigned
+    ? query.or(`created_by.eq.${user.id},assigned_to.eq.${user.id}`)
+    : query.eq('created_by', user.id)
+  const { count, error } = await query
+  if (error) { console.error('❌ getOpenCaseCount:', error); return 0 }
+  return count ?? 0
 }
 
 // ── Rain ──────────────────────────────────────────────────────────────────────
