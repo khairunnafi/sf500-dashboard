@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid, RefreshCw, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, SignalHigh, ClipboardList, Wrench, LayoutGrid, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ import { useWeather } from '@/hooks/useWeather';
 import type { AlarmEvent } from '@/hooks/use-alarms';
 import { severityIcon, severityIconColor, fmtTime } from '@/lib/alarm-display';
 import { useIsMobile } from '@/hooks/use-mobile';
+import type { CellularInfo } from '@/hooks/useMQTTSensorData';
 
 interface WifiInfo {
   ssid: string;
@@ -31,6 +32,7 @@ interface DashboardHeaderProps {
   isOnline: boolean;
   deviceStatus?: 'online' | 'offline' | 'connecting';
   wifiInfo?: WifiInfo | null;
+  cellularInfo?: CellularInfo | null;
   onWifiForget?: () => void;
   onWifiPortal?: () => void;
   alarmEvents?: AlarmEvent[];
@@ -39,8 +41,6 @@ interface DashboardHeaderProps {
   onResetAutoDosing?: () => Promise<void>;
   // Settings dropdown props
   onScheduleClick?: () => void;
-  onRescanClick?: () => void;
-  isRescanning?: boolean;
   onExportClick?: () => void;
   onDeviceManagementClick?: () => void;
   onActivityClick?: () => void;
@@ -53,6 +53,7 @@ const DashboardHeader = ({
   isOnline,
   deviceStatus = 'offline',
   wifiInfo = null,
+  cellularInfo = null,
   onWifiForget,
   onWifiPortal,
   alarmEvents = [],
@@ -60,8 +61,6 @@ const DashboardHeader = ({
   onAckAlarm,
   onResetAutoDosing,
   onScheduleClick,
-  onRescanClick,
-  isRescanning = false,
   onExportClick,
   onDeviceManagementClick,
   onActivityClick,
@@ -222,7 +221,12 @@ const DashboardHeader = ({
       ? onDeviceManagementClick ? 'Connecting to device... - Click to manage devices' : 'Connecting to device...'
       : onDeviceManagementClick ? 'Device offline - Click to manage devices' : 'Device offline';
 
-  const wifiStatusLabel = wifiInfo ? `WiFi: ${wifiInfo.ssid}` : 'Not connected';
+  const isOnCellular = Boolean(cellularInfo?.active);
+  const wifiStatusLabel = isOnCellular
+    ? `Cellular (4G)${cellularInfo?.apn ? `: ${cellularInfo.apn}` : ''}`
+    : wifiInfo
+    ? `WiFi: ${wifiInfo.ssid}`
+    : 'Not connected';
 
   const activeAlarms = alarmEvents.filter(a => a.status === 'active');
   const hasCriticalAlarm = activeAlarms.some(a => a.severity === 'critical');
@@ -333,7 +337,7 @@ const DashboardHeader = ({
               onClick={() => setWifiDialogOpen(true)}
               className={`
                 w-10 h-10 p-0 rounded-lg border-0 relative
-                ${wifiInfo
+                ${isOnCellular || wifiInfo
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'bg-red-500 text-white hover:bg-red-600'}
                 transition-all duration-200 hover:scale-105
@@ -341,7 +345,9 @@ const DashboardHeader = ({
               title={wifiStatusLabel}
               aria-label={wifiStatusLabel}
             >
-              {wifiInfo ? (
+              {isOnCellular ? (
+                <SignalHigh className="h-5 w-5" aria-hidden="true" />
+              ) : wifiInfo ? (
                 <Wifi className="h-5 w-5" aria-hidden="true" />
               ) : (
                 <div className="relative" aria-hidden="true">
@@ -448,6 +454,7 @@ const DashboardHeader = ({
               open={wifiDialogOpen}
               onOpenChange={setWifiDialogOpen}
               wifiInfo={wifiInfo}
+              cellularInfo={cellularInfo}
               onForget={onWifiForget ?? (() => {})}
               onPortal={onWifiPortal ?? (() => {})}
             />
@@ -539,7 +546,7 @@ const DashboardHeader = ({
                 )}
 
                 {/* Actions section: collapsed behind a chevron toggle to keep the menu short by default */}
-                {(onRescanClick || onExportClick) && (
+                {onExportClick && (
                   <>
                     {actionsExpanded && (
                       <>
@@ -547,24 +554,6 @@ const DashboardHeader = ({
                         <DropdownMenuLabel className="px-3 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
                           Actions
                         </DropdownMenuLabel>
-
-                        {/* Rescan Sensors */}
-                        {onRescanClick && (
-                          <DropdownMenuItem
-                            onClick={onRescanClick}
-                            disabled={isRescanning}
-                            className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed"
-                          >
-                            {isRescanning ? (
-                              <Loader2 className="h-5 w-5 mr-3 text-muted-foreground animate-spin" />
-                            ) : (
-                              <RefreshCw className="h-5 w-5 mr-3 text-muted-foreground" />
-                            )}
-                            <span className="font-medium text-foreground">
-                              {isRescanning ? 'Rescanning...' : 'Rescan Sensors'}
-                            </span>
-                          </DropdownMenuItem>
-                        )}
 
                         {/* Export Data */}
                         {onExportClick && (

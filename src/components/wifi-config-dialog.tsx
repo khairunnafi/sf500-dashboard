@@ -1,6 +1,7 @@
-import { Wifi, WifiOff } from 'lucide-react';
+import { Wifi, WifiOff, SignalHigh } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import type { CellularInfo } from '@/hooks/useMQTTSensorData';
 
 interface WifiInfo {
   ssid: string;
@@ -12,19 +13,42 @@ interface WifiConfigDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   wifiInfo: WifiInfo | null;
+  cellularInfo?: CellularInfo | null;
   onForget: () => void;
   onPortal: () => void;
 }
 
-function signalLabel(rssi: number): { text: string; color: string } {
-  if (rssi >= -50) return { text: 'Excellent', color: 'text-emerald-500' };
-  if (rssi >= -65) return { text: 'Good', color: 'text-green-500' };
-  if (rssi >= -75) return { text: 'Fair', color: 'text-amber-500' };
-  return { text: 'Weak', color: 'text-red-500' };
+type SignalTier = { text: string; color: string };
+
+function tierFor(value: number, tiers: Array<[min: number, tier: SignalTier]>, fallback: SignalTier): SignalTier {
+  const hit = tiers.find(([min]) => value >= min);
+  return hit ? hit[1] : fallback;
 }
 
-const WifiConfigDialog = ({ open, onOpenChange, wifiInfo, onForget, onPortal }: WifiConfigDialogProps) => {
+const WEAK: SignalTier = { text: 'Weak', color: 'text-red-500' };
+
+function signalLabel(rssi: number): SignalTier {
+  return tierFor(rssi, [
+    [-50, { text: 'Excellent', color: 'text-emerald-500' }],
+    [-65, { text: 'Good', color: 'text-green-500' }],
+    [-75, { text: 'Fair', color: 'text-amber-500' }],
+  ], WEAK);
+}
+
+// CSQ scale (0-31, 99 = unknown) per 3GPP TS 27.007
+function cellularSignalLabel(csq: number): SignalTier {
+  if (csq === 99) return { text: 'Unknown', color: 'text-muted-foreground' };
+  return tierFor(csq, [
+    [20, { text: 'Excellent', color: 'text-emerald-500' }],
+    [15, { text: 'Good', color: 'text-green-500' }],
+    [10, { text: 'Fair', color: 'text-amber-500' }],
+  ], WEAK);
+}
+
+const WifiConfigDialog = ({ open, onOpenChange, wifiInfo, cellularInfo = null, onForget, onPortal }: WifiConfigDialogProps) => {
+  const isOnCellular = Boolean(cellularInfo?.active);
   const signal = wifiInfo ? signalLabel(wifiInfo.rssi) : null;
+  const cellSignal = cellularInfo?.signal !== undefined ? cellularSignalLabel(cellularInfo.signal) : null;
 
   const handleForget = () => {
     onForget();
@@ -37,15 +61,32 @@ const WifiConfigDialog = ({ open, onOpenChange, wifiInfo, onForget, onPortal }: 
       <DialogContent className="sm:max-w-xs rounded-2xl p-6">
         <DialogHeader className="mb-2">
           <DialogTitle className="text-lg font-semibold text-foreground font-sans">
-            WiFi Configuration
+            {isOnCellular ? 'Connectivity' : 'WiFi Configuration'}
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground font-sans">
-            View signal strength or reset this device's saved WiFi network.
+            {isOnCellular
+              ? "This device is connected over its cellular (4G) fallback."
+              : "View signal strength or reset this device's saved WiFi network."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
-          {wifiInfo ? (
+          {isOnCellular ? (
+            <div className="rounded-xl bg-gray-50 border border-gray-300 p-4 space-y-2">
+              <div className="flex items-center gap-2">
+                <SignalHigh className="h-4 w-4 text-emerald-500 shrink-0" />
+                <span className="font-medium text-sm font-sans truncate">Cellular (4G)</span>
+              </div>
+              <div className="text-xs text-muted-foreground space-y-1 pl-6 font-sans">
+                {cellSignal && (
+                  <div>
+                    Signal: <span className={cellSignal.color}>{cellSignal.text}</span>
+                  </div>
+                )}
+                {cellularInfo?.apn && <div>APN: {cellularInfo.apn}</div>}
+              </div>
+            </div>
+          ) : wifiInfo ? (
             <div className="rounded-xl bg-gray-50 border border-gray-300 p-4 space-y-2">
               <div className="flex items-center gap-2">
                 <Wifi className="h-4 w-4 text-emerald-500 shrink-0" />
@@ -68,7 +109,7 @@ const WifiConfigDialog = ({ open, onOpenChange, wifiInfo, onForget, onPortal }: 
             </div>
           )}
 
-          {wifiInfo && (
+          {(wifiInfo || isOnCellular) && (
             <Button
               variant="destructive"
               className="w-full rounded-xl text-sm font-sans h-9"

@@ -1,9 +1,8 @@
 import React, { useState, useMemo } from 'react';
-// @ts-expect-error — no type declarations for react-simple-maps
 import { ComposableMap, Geographies, Geography, Marker, ZoomableGroup } from 'react-simple-maps';
-// @ts-expect-error — d3-geo types not declared in this project
 import { geoCentroid } from 'd3-geo';
 import { MapPin, X } from 'lucide-react';
+import { normalizeStateName } from '@/lib/malaysia-states';
 
 const GEO_URL = `${import.meta.env.BASE_URL}malaysia-states.geojson`;
 
@@ -49,25 +48,6 @@ function countToFill(n: number): string {
   return FILLS[4];
 }
 
-function normalizeStateName(raw: string): string {
-  const lower = raw.toLowerCase().trim();
-  const aliases: Record<string, string> = {
-    penang:                              'pulau pinang',
-    'p. pinang':                         'pulau pinang',
-    'kuala lumpur':                      'w.p. kuala lumpur',
-    'wilayah persekutuan kuala lumpur':  'w.p. kuala lumpur',
-    'federal territory of kuala lumpur': 'w.p. kuala lumpur',
-    kl:                                  'w.p. kuala lumpur',
-    putrajaya:                           'w.p. putrajaya',
-    'wilayah persekutuan putrajaya':     'w.p. putrajaya',
-    labuan:                              'w.p. labuan',
-    'wilayah persekutuan labuan':        'w.p. labuan',
-    malacca:                             'melaka',
-    'n. sembilan':                       'negeri sembilan',
-  };
-  return aliases[lower] ?? lower;
-}
-
 function extractDeviceState(location: string | null): string | null {
   if (!location) return null;
   const parts = location.split(',').map((p) => p.trim());
@@ -93,11 +73,19 @@ const LEGEND_ITEMS = [
   { label: '5+',  fill: FILLS[4], border: false },
 ];
 
-const MalaysiaDeviceMap: React.FC<{ devices: DeviceInfo[] }> = ({ devices }) => {
+const MalaysiaDeviceMap: React.FC<{
+  devices: DeviceInfo[];
+  selectedStateKey?: string | null;
+  onStateSelect?: (stateDisplay: string | null) => void;
+}> = ({ devices, selectedStateKey = null, onStateSelect }) => {
   const [penCenter,  setPenCenter]  = useState<[number, number]>(PEN_DEFAULT);
   const [eastCenter, setEastCenter] = useState<[number, number]>(EAST_DEFAULT);
-  const [selectedState, setSelectedState] = useState<string | null>(null);
-  const [hoveredState,  setHoveredState]  = useState<string | null>(null);
+  // Controlled by the parent's stateFilter (via selectedStateKey) rather than
+  // local state, so a state picked through the Filter popover's checkboxes
+  // (or cleared via the "Total Devices" tile) is reflected here too — not
+  // just selections made by clicking the map itself.
+  const selectedState = selectedStateKey;
+  const [hoveredState, setHoveredState] = useState<string | null>(null);
 
   const stateDevicesMap = useMemo(() => {
     const map = new Map<string, DeviceInfo[]>();
@@ -114,7 +102,8 @@ const MalaysiaDeviceMap: React.FC<{ devices: DeviceInfo[] }> = ({ devices }) => 
   const handleClick = (geo: any) => {
     const state = getGeoStateName(geo);
     if (!STATE_INFO[state]) return;
-    setSelectedState((prev) => (prev === state ? null : state));
+    const next = selectedState === state ? null : state;
+    onStateSelect?.(next ? STATE_INFO[next].display : null);
   };
 
   const selectedDevices = selectedState ? (stateDevicesMap.get(selectedState) ?? []) : [];
@@ -183,7 +172,7 @@ const MalaysiaDeviceMap: React.FC<{ devices: DeviceInfo[] }> = ({ devices }) => 
         {selectedState && (
           <button
             type="button"
-            onClick={() => setSelectedState(null)}
+            onClick={() => onStateSelect?.(null)}
             className="flex items-center gap-1 text-xs text-muted-foreground bg-muted rounded-full px-2.5 py-1 hover:text-foreground transition-colors"
           >
             {STATE_INFO[selectedState]?.display}
