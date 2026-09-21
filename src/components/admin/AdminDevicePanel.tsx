@@ -16,6 +16,7 @@ import { formatMacAddress, unformatMacAddress } from '@/lib/deviceApi';
 import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight, Wifi, SignalHigh, HardDrive } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import MalaysiaDeviceMap from './MalaysiaDeviceMap';
+import { normalizeStateName } from '@/lib/malaysia-states';
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { deriveDeviceSuffix } from '@/lib/device-utils';
 import mqtt from 'mqtt';
@@ -83,6 +84,10 @@ interface DeviceWithMeta extends DeviceRow {
   isOnline: boolean;
 }
 
+// Worst-case, not typical-case: a full negative Modbus scan (every probed ID
+// times out) plus uploadSensorConfig()'s own HTTP call can run well past 10s.
+const RESCAN_POLL_DELAY_MS = 15000;
+
 const SENSOR_TYPES = [
   { value: 'r',    label: 'Relay (r)',        min: 0,  max: 2,  fixed: false },
   { value: 'ec',   label: 'EC (ec)',           min: 3,  max: 5,  fixed: false },
@@ -148,7 +153,7 @@ const AdminDevicePanel: React.FC = () => {
   // Tracks the device the pending post-rescan refresh (see handleRescan) belongs
   // to, so reopening that same device's drawer before the 6s timer fires still
   // shows it as busy, and switching to a different device doesn't fight it.
-  const pendingRescanRef = useRef<{ device: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const pendingRescanRef = useRef<{ device: string; timer: ReturnType<typeof setTimeout> | null } | null>(null);
   const [renamingSensorId, setRenamingSensorId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [savingRename, setSavingRename] = useState(false);
@@ -436,6 +441,12 @@ const AdminDevicePanel: React.FC = () => {
     if (!suffix) return;
 
     setRescanning(true);
+    // Mark in-flight immediately, before the async connect/publish even
+    // starts (not just once it succeeds) - otherwise closing and reopening
+    // this same device's drawer during the connect handshake would see no
+    // pending entry yet, wrongly clear `rescanning`, and let a second
+    // concurrent rescan fire for the same device.
+    pendingRescanRef.current = { device: deviceName, timer: null };
     const topic = `sf500/${suffix}/device_cmd`;
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: 'admin_rescan_' + Math.random().toString(16).slice(2, 8),
@@ -447,8 +458,15 @@ const AdminDevicePanel: React.FC = () => {
       client.publish(topic, JSON.stringify({ cmd: 'rescan' }), { qos: 1 }, (err) => {
         client.end();
         if (err) {
-          pendingRescanRef.current = null;
-          setRescanning(false);
+          // Only clear if this rescan is still the tracked one for this
+          // device - a stale callback from an attempt superseded by a newer
+          // rescan (this device reopened, or a different device's own
+          // in-flight rescan now occupying the single pendingRescanRef) must
+          // not clobber that newer attempt's state.
+          if (pendingRescanRef.current?.device === deviceName) {
+            pendingRescanRef.current = null;
+            setRescanning(false);
+          }
           toast({ title: 'Rescan failed', description: 'Could not reach the broker.', variant: 'destructive' });
           return;
         }
@@ -459,13 +477,17 @@ const AdminDevicePanel: React.FC = () => {
           source: 'user',
         });
         toast({ title: 'Rescan requested', description: 'Command sent to the device.' });
-        // Firmware needs a few seconds to re-scan Modbus and upload the result
+        // Firmware needs time to re-scan Modbus and upload the result
         // (main.cpp: initSensors() + uploadSensorConfig() run off the MQTT
         // command, not tracked live here) — one delayed poll picks it up.
-        // rescanning stays true until then (tracked per-device via
-        // pendingRescanRef so switching drawers away and back restores the
-        // right busy state, and a stale timer from a device switched away
-        // from can't clobber a different device's own in-flight rescan).
+        // RESCAN_POLL_DELAY_MS is sized for the worst case, not the common
+        // case: a full negative scan (no sensor responds) can burn several
+        // seconds of per-ID Modbus timeouts before uploadSensorConfig()'s own
+        // (up to 3s) HTTP call even starts. rescanning stays true until then
+        // (tracked per-device via pendingRescanRef so switching drawers away
+        // and back restores the right busy state, and a stale timer from a
+        // device switched away from can't clobber a different device's own
+        // in-flight rescan).
         const timer = setTimeout(() => {
           const isCurrent = pendingRescanRef.current?.timer === timer;
           if (isCurrent) {
@@ -473,14 +495,19 @@ const AdminDevicePanel: React.FC = () => {
             setRescanning(false);
           }
           refreshSensorPresence(deviceName);
-        }, 6000);
-        pendingRescanRef.current = { device: deviceName, timer };
+        }, RESCAN_POLL_DELAY_MS);
+        if (pendingRescanRef.current?.device === deviceName) {
+          pendingRescanRef.current.timer = timer;
+        }
       });
     });
     client.once('error', () => {
       client.end();
-      pendingRescanRef.current = null;
-      setRescanning(false);
+      // Same staleness guard as the publish-error path above.
+      if (pendingRescanRef.current?.device === deviceName) {
+        pendingRescanRef.current = null;
+        setRescanning(false);
+      }
       toast({ title: 'Rescan failed', description: 'Could not connect to the broker.', variant: 'destructive' });
     });
   };
@@ -624,7 +651,7 @@ const AdminDevicePanel: React.FC = () => {
   // Clear any in-flight post-rescan timer on unmount
   useEffect(() => {
     return () => {
-      if (pendingRescanRef.current) clearTimeout(pendingRescanRef.current.timer);
+      if (pendingRescanRef.current?.timer) clearTimeout(pendingRescanRef.current.timer);
     };
   }, []);
 
@@ -652,7 +679,15 @@ const AdminDevicePanel: React.FC = () => {
     refreshSensorPresence(device.device);
   };
 
-  const detectedSensors = selected?.sensors.filter((s) => s.last_detected_at) ?? [];
+  // getDeviceSensorPresence() only ever parses ec/wl/amb/rain out of
+  // device_management.sensor (firmware's Modbus/LoRa scan result) — relay
+  // (r_xx) and pH (ph_xx) are valid SENSOR_TYPES an admin can add below, but
+  // presence-detection structurally can never confirm or deny them. Exempt
+  // those prefixes from the "hide undetected" filter entirely instead of
+  // permanently hiding every relay/pH row the moment it's added.
+  const isDetectableType = (sensorId: string) =>
+    sensorId.startsWith('ec_') || sensorId.startsWith('wl_') || sensorId.startsWith('amb_') || sensorId.startsWith('rain_');
+  const detectedSensors = selected?.sensors.filter((s) => s.last_detected_at || !isDetectableType(s.sensor_id)) ?? [];
 
   return (
     <div className="space-y-6">
@@ -898,8 +933,15 @@ const AdminDevicePanel: React.FC = () => {
         )}
       </div>
 
-      {/* Map */}
-      <MalaysiaDeviceMap devices={devices} />
+      {/* Map — highlight reflects stateFilter regardless of how it was set
+          (map click, Filter popover checkboxes, or cleared via the Total
+          Devices tile). Only representable when exactly one state is
+          active: the map can only ever highlight a single region. */}
+      <MalaysiaDeviceMap
+        devices={devices}
+        selectedStateKey={stateFilter.size === 1 ? normalizeStateName([...stateFilter][0]) : null}
+        onStateSelect={(stateDisplay) => setStateFilter(stateDisplay ? new Set([stateDisplay]) : new Set())}
+      />
 
       {/* ── Device Drawer ─────────────────────────────────────────────────────── */}
       <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>

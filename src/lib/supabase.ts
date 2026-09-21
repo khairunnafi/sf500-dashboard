@@ -2944,19 +2944,32 @@ export async function syncSensorConfigFromPresence(deviceName: string, presence:
   })
   await supabase.from('sensor_config').upsert(rows, { onConflict: 'device,sensor_id' })
 
-  // Symmetric half: anything else configured for this device that THIS scan
-  // did not report is no longer present, so clear its last_detected_at rather
-  // than leaving a one-time-ever detection looking permanently "detected".
-  // Only reached when ids.length > 0 (a real, non-empty scan result), so this
-  // never runs off the ambiguous "empty" case guarded against above. Only
-  // clears the timestamp - the row, its thresholds/name, and is_active (owned
-  // by the sync_direct_sensors/sync_lora_sensors DB triggers) are untouched.
-  await supabase
+  // Symmetric half: any other ec/wl/amb/rain sensor configured for this
+  // device that THIS scan did not report is no longer present, so clear its
+  // last_detected_at rather than leaving a one-time-ever detection looking
+  // permanently "detected". Scoped to only the four prefixes
+  // getDeviceSensorPresence() can actually confirm or deny - relay (r_xx) and
+  // pH (ph_xx) are valid manual "Add sensor" types but are structurally
+  // invisible to the firmware presence scan, so they must never be touched
+  // here or they'd get silently cleared (and hidden) the moment they're
+  // added. Existing rows are fetched and filtered/targeted by an explicit
+  // array (.in()) rather than hand-building a PostgREST filter string out of
+  // device-reported sensor IDs. Only clears the timestamp - the row, its
+  // thresholds/name, and is_active (owned by the sync_direct_sensors/
+  // sync_lora_sensors DB triggers) are untouched.
+  const DETECTABLE_PREFIXES = ['ec_', 'wl_', 'amb_', 'rain_']
+  const { data: existingRows } = await supabase
     .from('sensor_config')
-    .update({ last_detected_at: null })
+    .select('sensor_id, last_detected_at')
     .eq('device', deviceName)
-    .not('last_detected_at', 'is', null)
-    .not('sensor_id', 'in', `(${ids.map((id) => `"${id}"`).join(',')})`)
+  const staleIds = (existingRows ?? [])
+    .filter((r) => r.last_detected_at !== null)
+    .filter((r) => DETECTABLE_PREFIXES.some((p) => r.sensor_id.startsWith(p)))
+    .filter((r) => !ids.includes(r.sensor_id))
+    .map((r) => r.sensor_id)
+  if (staleIds.length > 0) {
+    await supabase.from('sensor_config').update({ last_detected_at: null }).eq('device', deviceName).in('sensor_id', staleIds)
+  }
 }
 
 // ─── Dashboard layout per-device ───────────────────────────────────────────
