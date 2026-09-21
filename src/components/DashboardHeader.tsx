@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, SignalHigh, ClipboardList, Wrench, LayoutGrid, RefreshCw, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, SignalHigh, ClipboardList, Wrench, LayoutGrid, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,8 +41,6 @@ interface DashboardHeaderProps {
   onResetAutoDosing?: () => Promise<void>;
   // Settings dropdown props
   onScheduleClick?: () => void;
-  onRescanClick?: () => void;
-  isRescanning?: boolean;
   onExportClick?: () => void;
   onDeviceManagementClick?: () => void;
   onActivityClick?: () => void;
@@ -63,8 +61,6 @@ const DashboardHeader = ({
   onAckAlarm,
   onResetAutoDosing,
   onScheduleClick,
-  onRescanClick,
-  isRescanning = false,
   onExportClick,
   onDeviceManagementClick,
   onActivityClick,
@@ -550,7 +546,7 @@ const DashboardHeader = ({
                 )}
 
                 {/* Actions section: collapsed behind a chevron toggle to keep the menu short by default */}
-                {(onRescanClick || onExportClick) && (
+                {onExportClick && (
                   <>
                     {actionsExpanded && (
                       <>
@@ -558,24 +554,6 @@ const DashboardHeader = ({
                         <DropdownMenuLabel className="px-3 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
                           Actions
                         </DropdownMenuLabel>
-
-                        {/* Rescan Sensors */}
-                        {onRescanClick && (
-                          <DropdownMenuItem
-                            onClick={onRescanClick}
-                            disabled={isRescanning}
-                            className="cursor-pointer p-3 rounded-lg hover:bg-muted transition-colors data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed"
-                          >
-                            {isRescanning ? (
-                              <Loader2 className="h-5 w-5 mr-3 text-muted-foreground animate-spin" />
-                            ) : (
-                              <RefreshCw className="h-5 w-5 mr-3 text-muted-foreground" />
-                            )}
-                            <span className="font-medium text-foreground">
-                              {isRescanning ? 'Rescanning...' : 'Rescan Sensors'}
-                            </span>
-                          </DropdownMenuItem>
-                        )}
 
                         {/* Export Data */}
                         {onExportClick && (

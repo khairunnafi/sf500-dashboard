@@ -32,7 +32,6 @@ export const mqttPayloadSchema = z
       })
       .optional(),
     sensors: z.object({ ec: z.boolean(), wl: z.boolean(), amb: z.boolean().optional(), rain: z.boolean().optional() }).optional(),
-    rescan_seq: z.number().optional(),
     fw: z.string().optional(),
     plug: z
       .object({
@@ -43,7 +42,10 @@ export const mqttPayloadSchema = z
       .optional(),
     cellular: z
       .object({
-        active: z.boolean(),
+        // optional (not just the block itself) so a malformed/partial cellular
+        // block from a mixed-firmware-version fleet can't fail the whole
+        // payload parse and silently drop real sensor data in the same message
+        active: z.boolean().optional(),
         apn:    z.string().optional(),
         signal: z.number().optional(),
       })

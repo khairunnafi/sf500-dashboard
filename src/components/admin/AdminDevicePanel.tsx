@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName, saveTasmotaPlugHost } from '@/lib/supabase';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName, saveTasmotaPlugHost, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -13,9 +13,12 @@ import { useToast } from '@/hooks/use-toast';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { createDeviceSchema } from '@/lib/schemas';
 import { formatMacAddress, unformatMacAddress } from '@/lib/deviceApi';
-import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight, Wifi, SignalHigh, HardDrive } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import MalaysiaDeviceMap from './MalaysiaDeviceMap';
+import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
+import { deriveDeviceSuffix } from '@/lib/device-utils';
+import mqtt from 'mqtt';
 
 // Plug IP field guard: empty (=> MQTT), a dotted-quad IPv4, or a dotted hostname
 // (e.g. sf500-1078bc-plug.local). Bare single-label strings are rejected.
@@ -39,6 +42,10 @@ interface DeviceRow {
   tasmota_plug_name: string | null;
   tasmota_plug_host: string | null;
   last_heartbeat_at: string | null;
+  fw_version: string | null;
+  connectivity: 'wifi' | 'cellular' | null;
+  sd_state: 'ok' | 'absent' | 'unreadable' | null;
+  sd_free_mb: number | null;
 }
 
 interface SensorRow {
@@ -137,6 +144,11 @@ const AdminDevicePanel: React.FC = () => {
   const [sensorType, setSensorType] = useState('wl');
   const [sensorNum, setSensorNum] = useState('');
   const [addingSensor, setAddingSensor] = useState(false);
+  const [rescanning, setRescanning] = useState(false);
+  // Tracks the device the pending post-rescan refresh (see handleRescan) belongs
+  // to, so reopening that same device's drawer before the 6s timer fires still
+  // shows it as busy, and switching to a different device doesn't fight it.
+  const pendingRescanRef = useRef<{ device: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [renamingSensorId, setRenamingSensorId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [savingRename, setSavingRename] = useState(false);
@@ -173,7 +185,7 @@ const AdminDevicePanel: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, tasmota_plug_host, last_heartbeat_at').order('device'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, tasmota_plug_host, last_heartbeat_at, fw_version, connectivity, sd_state, sd_free_mb').order('device'),
         supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active, last_detected_at').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
@@ -397,20 +409,80 @@ const AdminDevicePanel: React.FC = () => {
     if (selected.sensors.some((s) => s.sensor_id === newId)) { toast({ title: 'Sensor already exists', variant: 'destructive' }); return; }
     setAddingSensor(true);
     try {
+      // Stamp last_detected_at on manual add too — the admin is asserting this
+      // sensor exists right now, and the Sensors list only displays sensors
+      // with last_detected_at set (undetected ones are hidden).
+      const now = new Date().toISOString();
       // Use upsert with onConflict to handle any race-condition duplicates gracefully
-      const { error } = await supabase.from('sensor_config').upsert({ device: selected.device, sensor_id: newId }, { onConflict: 'device,sensor_id' });
+      const { error } = await supabase.from('sensor_config').upsert({ device: selected.device, sensor_id: newId, last_detected_at: now }, { onConflict: 'device,sensor_id' });
       if (error) throw error;
       toast({ title: 'Sensor added', description: newId });
       setSensorNum('');
       await load();
       setSelected((prev) =>
-        prev ? { ...prev, sensors: [...prev.sensors, { id: Date.now(), device: prev.device, sensor_id: newId }] } : null
+        prev ? { ...prev, sensors: [...prev.sensors, { id: Date.now(), device: prev.device, sensor_id: newId, sensor_name: null, lora_node_id: null, is_active: true, last_detected_at: now }] } : null
       );
     } catch (err: any) {
       toast({ title: 'Add sensor failed', description: err.message, variant: 'destructive' });
     } finally {
       setAddingSensor(false);
     }
+  };
+
+  const handleRescan = () => {
+    if (!selected || rescanning) return;
+    const deviceName = selected.device;
+    const suffix = deriveDeviceSuffix(deviceName);
+    if (!suffix) return;
+
+    setRescanning(true);
+    const topic = `sf500/${suffix}/device_cmd`;
+    const client = mqtt.connect(MQTT_BROKER, {
+      clientId: 'admin_rescan_' + Math.random().toString(16).slice(2, 8),
+      clean: true,
+      connectTimeout: 5000,
+      ...MQTT_CREDENTIALS,
+    });
+    client.once('connect', () => {
+      client.publish(topic, JSON.stringify({ cmd: 'rescan' }), { qos: 1 }, (err) => {
+        client.end();
+        if (err) {
+          pendingRescanRef.current = null;
+          setRescanning(false);
+          toast({ title: 'Rescan failed', description: 'Could not reach the broker.', variant: 'destructive' });
+          return;
+        }
+        logActivity({
+          device: deviceName,
+          category: 'system',
+          action: 'Sensor rescan requested',
+          source: 'user',
+        });
+        toast({ title: 'Rescan requested', description: 'Command sent to the device.' });
+        // Firmware needs a few seconds to re-scan Modbus and upload the result
+        // (main.cpp: initSensors() + uploadSensorConfig() run off the MQTT
+        // command, not tracked live here) — one delayed poll picks it up.
+        // rescanning stays true until then (tracked per-device via
+        // pendingRescanRef so switching drawers away and back restores the
+        // right busy state, and a stale timer from a device switched away
+        // from can't clobber a different device's own in-flight rescan).
+        const timer = setTimeout(() => {
+          const isCurrent = pendingRescanRef.current?.timer === timer;
+          if (isCurrent) {
+            pendingRescanRef.current = null;
+            setRescanning(false);
+          }
+          refreshSensorPresence(deviceName);
+        }, 6000);
+        pendingRescanRef.current = { device: deviceName, timer };
+      });
+    });
+    client.once('error', () => {
+      client.end();
+      pendingRescanRef.current = null;
+      setRescanning(false);
+      toast({ title: 'Rescan failed', description: 'Could not connect to the broker.', variant: 'destructive' });
+    });
   };
 
   const handleDeleteSensor = async (sensor: SensorRow) => {
@@ -531,6 +603,31 @@ const AdminDevicePanel: React.FC = () => {
     }
   };
 
+  // Refreshes sensor_config.last_detected_at from the device's current
+  // firmware-reported sensor presence (device_management.sensor). Firmware
+  // rewrites that column on every boot AND after every rescan it runs
+  // (initSensors() + uploadSensorConfig() in main.cpp), regardless of which
+  // client asked for the rescan — so polling it here (on drawer open, and
+  // once after a Rescan click) is what keeps last_detected_at meaningful now
+  // that the admin's Rescan button is fire-and-forget with no live signal.
+  const refreshSensorPresence = useCallback(async (deviceName: string) => {
+    try {
+      const presence = await getDeviceSensorPresence(deviceName);
+      await syncSensorConfigFromPresence(deviceName, presence);
+      const updated = await load(true);
+      setSelected((prev) => (prev && prev.device === deviceName ? updated.find((d) => d.device === deviceName) ?? prev : prev));
+    } catch (err: any) {
+      toast({ title: 'Sensor refresh failed', description: err.message, variant: 'destructive' });
+    }
+  }, [load, toast]);
+
+  // Clear any in-flight post-rescan timer on unmount
+  useEffect(() => {
+    return () => {
+      if (pendingRescanRef.current) clearTimeout(pendingRescanRef.current.timer);
+    };
+  }, []);
+
   const openDrawer = (device: DeviceWithMeta) => {
     setSelected(device);
     setUserSearch('');
@@ -548,25 +645,50 @@ const AdminDevicePanel: React.FC = () => {
     setPlugMode((device.tasmota_plug_mode as 'refill' | 'fertigate' | 'custom') ?? 'custom');
     setPlugName(device.tasmota_plug_name ?? '');
     setPlugHost(device.tasmota_plug_host ?? '');
+    // Restore the busy indicator if a rescan for THIS device is still in flight
+    // (e.g. the drawer was closed and reopened before the 6s timer fired).
+    setRescanning(pendingRescanRef.current?.device === device.device);
     setDrawerOpen(true);
+    refreshSensorPresence(device.device);
   };
 
+  const detectedSensors = selected?.sensors.filter((s) => s.last_detected_at) ?? [];
 
   return (
     <div className="space-y-6">
 
-      {/* Summary stats */}
+      {/* Summary stats — Online/Offline double as quick status filters */}
       <div className="grid grid-cols-3 gap-4">
-        {[
-          { label: 'Total Devices', value: devices.length, color: 'text-foreground' },
-          { label: 'Online', value: onlineCount, color: 'text-emerald-600' },
-          { label: 'Offline', value: devices.length - onlineCount, color: 'text-red-500' },
-        ].map((stat) => (
-          <div key={stat.label} className="bg-muted/60 rounded-xl p-4 text-center border border-border">
-            <div className={`text-2xl font-bold ${stat.color}`}>{stat.value}</div>
-            <div className="text-xs text-muted-foreground font-medium mt-0.5">{stat.label}</div>
-          </div>
-        ))}
+        {([
+          { label: 'Total Devices', value: devices.length, color: 'text-foreground', filterValue: null },
+          { label: 'Online', value: onlineCount, color: 'text-emerald-600', filterValue: 'online' },
+          { label: 'Offline', value: devices.length - onlineCount, color: 'text-red-500', filterValue: 'offline' },
+        ] as const).map((stat) => {
+          const isActive = stat.filterValue !== null && statusFilter.has(stat.filterValue);
+          const handleClick = () => {
+            if (stat.filterValue === null) setStatusFilter(new Set());
+            else toggleInSet(setStatusFilter, stat.filterValue);
+          };
+          return (
+            <div
+              key={stat.label}
+              role="button"
+              tabIndex={0}
+              aria-pressed={stat.filterValue !== null ? isActive : undefined}
+              aria-label={stat.filterValue === null ? 'Clear status filter' : undefined}
+              onClick={handleClick}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); }
+              }}
+              className={`bg-muted/60 rounded-xl p-4 text-center border cursor-pointer hover:bg-muted transition-colors ${
+                isActive ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-border'
+              }`}
+            >
+              <div className={`text-2xl font-bold ${stat.color}`}>{stat.value}</div>
+              <div className="text-xs text-muted-foreground font-medium mt-0.5">{stat.label}</div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Toolbar */}
@@ -660,20 +782,23 @@ const AdminDevicePanel: React.FC = () => {
               <TableHead className="font-semibold">Users</TableHead>
               <TableHead className="font-semibold">Sensors</TableHead>
               <TableHead className="font-semibold">State</TableHead>
+              <TableHead className="font-semibold">Firmware</TableHead>
+              <TableHead className="font-semibold">Connectivity</TableHead>
+              <TableHead className="font-semibold">SD Card</TableHead>
               <TableHead className="font-semibold">Status</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
+                <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
                   <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
                   Loading devices…
                 </TableCell>
               </TableRow>
             ) : filteredDevices.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
+                <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">No devices found</TableCell>
               </TableRow>
             ) : (
               pagedDevices.map((d) => (
@@ -714,6 +839,35 @@ const AdminDevicePanel: React.FC = () => {
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {extractStateLabel(d.location)}
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground font-mono">
+                    {d.fw_version ? `v${d.fw_version}` : '—'}
+                  </TableCell>
+                  <TableCell>
+                    {d.connectivity ? (
+                      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        {d.connectivity === 'cellular'
+                          ? <SignalHigh className="h-3.5 w-3.5" aria-hidden="true" />
+                          : <Wifi className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {d.connectivity === 'cellular' ? '4G' : 'WiFi'}
+                      </div>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {d.sd_state === 'ok' ? (
+                      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <HardDrive className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        {d.sd_free_mb != null ? `${d.sd_free_mb} MB free` : 'Mounted'}
+                      </div>
+                    ) : d.sd_state === 'absent' ? (
+                      <span className="text-sm text-muted-foreground">Not mounted</span>
+                    ) : d.sd_state === 'unreadable' ? (
+                      <span className="text-sm text-amber-600">Unreadable</span>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">—</span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <Badge variant="secondary" className={d.isOnline
@@ -866,9 +1020,9 @@ const AdminDevicePanel: React.FC = () => {
                   >
                     <h3 className="text-sm font-semibold text-foreground tracking-wide">
                       Sensors
-                      {selected.sensors.length > 0 && (
+                      {detectedSensors.length > 0 && (
                         <span className="ml-2 text-xs font-normal text-muted-foreground normal-case">
-                          ({selected.sensors.length})
+                          ({detectedSensors.length})
                         </span>
                       )}
                     </h3>
@@ -879,9 +1033,11 @@ const AdminDevicePanel: React.FC = () => {
                     <>
                       {selected.sensors.length === 0 ? (
                         <p className="text-sm text-muted-foreground italic">No sensors configured</p>
+                      ) : detectedSensors.length === 0 ? (
+                        <p className="text-sm text-muted-foreground italic">No sensors detected yet</p>
                       ) : (
                         <div className="space-y-2">
-                          {selected.sensors.map((s) => (
+                          {detectedSensors.map((s) => (
                             <div key={s.id} className="px-3 py-2.5 bg-muted rounded-xl border border-border space-y-1.5">
                               {/* Click row to open/close rename input */}
                               <button
@@ -976,6 +1132,10 @@ const AdminDevicePanel: React.FC = () => {
                                 />
                                 <Button size="sm" onClick={handleAddSensor} disabled={addingSensor || (!typeDef.fixed && !sensorNum)} className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white">
                                   {addingSensor ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                                </Button>
+                                <Button size="sm" variant="outline" onClick={handleRescan} disabled={rescanning}
+                                  className="h-9 border-slate-300 flex-1" title="Rescan sensors">
+                                  {rescanning ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Scan'}
                                 </Button>
                               </div>
                               <p className="text-xs text-muted-foreground">
@@ -1137,8 +1297,8 @@ const AdminDevicePanel: React.FC = () => {
                       </div>
 
                       {plugEnabled && (() => {
-                        const hasWlSensor = selected.sensors.some((s) => s.sensor_id.startsWith('wl_'));
-                        const hasEcSensor = selected.sensors.some((s) => s.sensor_id.startsWith('ec_'));
+                        const hasWlSensor = detectedSensors.some((s) => s.sensor_id.startsWith('wl_'));
+                        const hasEcSensor = detectedSensors.some((s) => s.sensor_id.startsWith('ec_'));
                         return (
                           <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
                             <Label className="text-sm font-medium shrink-0">Mode</Label>

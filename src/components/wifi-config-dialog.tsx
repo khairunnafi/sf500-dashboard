@@ -109,7 +109,7 @@ const WifiConfigDialog = ({ open, onOpenChange, wifiInfo, cellularInfo = null, o
             </div>
           )}
 
-          {wifiInfo && (
+          {(wifiInfo || isOnCellular) && (
             <Button
               variant="destructive"
               className="w-full rounded-xl text-sm font-sans h-9"

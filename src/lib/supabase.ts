@@ -2917,6 +2917,14 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
 // ambiguous which physical node relayed it, so that stays a manual pick.
 export async function syncSensorConfigFromPresence(deviceName: string, presence: SensorPresence): Promise<void> {
   const ids = [...presence.ec, ...presence.wl, ...presence.ambient, ...presence.rain].map((e) => e.id)
+  // getDeviceSensorPresence() returns this same empty result for a real DB
+  // error, a never-registered device, AND a null device_management.sensor
+  // column - it can't tell "genuinely zero sensors" apart from "no reliable
+  // data". Firmware's own uploadSensorConfig() never even attempts to report
+  // zero (it early-returns and leaves the column at its last real value), so
+  // an empty presence here is never a trustworthy "nothing is detected"
+  // signal. Do nothing rather than risk wiping every sensor's detected state
+  // for this device on a transient read or an offline/unregistered device.
   if (ids.length === 0) return
 
   const { data: loraNodes } = await supabase
@@ -2935,6 +2943,20 @@ export async function syncSensorConfigFromPresence(deviceName: string, presence:
     return row
   })
   await supabase.from('sensor_config').upsert(rows, { onConflict: 'device,sensor_id' })
+
+  // Symmetric half: anything else configured for this device that THIS scan
+  // did not report is no longer present, so clear its last_detected_at rather
+  // than leaving a one-time-ever detection looking permanently "detected".
+  // Only reached when ids.length > 0 (a real, non-empty scan result), so this
+  // never runs off the ambiguous "empty" case guarded against above. Only
+  // clears the timestamp - the row, its thresholds/name, and is_active (owned
+  // by the sync_direct_sensors/sync_lora_sensors DB triggers) are untouched.
+  await supabase
+    .from('sensor_config')
+    .update({ last_detected_at: null })
+    .eq('device', deviceName)
+    .not('last_detected_at', 'is', null)
+    .not('sensor_id', 'in', `(${ids.map((id) => `"${id}"`).join(',')})`)
 }
 
 // ─── Dashboard layout per-device ───────────────────────────────────────────

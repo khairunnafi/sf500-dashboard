@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger, DialogPortal } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence, getTasmotaPlugConfig, getDeviceAlertsEnabled, setDeviceAlertsEnabled, type SensorPresence } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, getTasmotaPlugConfig, getDeviceAlertsEnabled, setDeviceAlertsEnabled, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
@@ -86,7 +86,6 @@ const Dashboard = () => {
   const [devicePage, setDevicePage] = useState(1);
   const DEVICE_PAGE_SIZE = 5;
   const [sensorPresence, setSensorPresence] = useState<SensorPresence | null>(null);
-  const [isRescanning, setIsRescanning] = useState(false);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
   const [tasmotaPlugEnabled, setTasmotaPlugEnabled] = useState(false);
   const [tasmotaPlugTopic, setTasmotaPlugTopic] = useState<string | null>(null);
@@ -97,15 +96,13 @@ const Dashboard = () => {
   const [ecTarget, setECTarget] = useState(1.6);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const hasInitiallyLoaded = useRef(false);
-  const rescanSeqBaselineRef = useRef<number | null>(null);
-  const rescanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { data: currentProfile, isLoading: profileLoading } = useCurrentUserProfile();
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, cellularInfo, autoDosingInfo, sensorStatus, plugStatus, rescanSeq, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, cellularInfo, autoDosingInfo, sensorStatus, plugStatus, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -830,102 +827,6 @@ const Dashboard = () => {
     }
   };
 
-  const RESCAN_BUSY_STATES = ['pre_mix', 'dosing', 'post_mix', 'cooldown', 'stabilising', 'alarm'];
-
-  const handleRescanClick = () => {
-    if (!selectedDeviceName || isRescanning) return;
-
-    if (autoDosingInfo?.state && RESCAN_BUSY_STATES.includes(autoDosingInfo.state)) {
-      toast({
-        title: "Can't Rescan Right Now",
-        description: "Auto-dosing is active. Try again once it's idle.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    const suffix = deriveDeviceSuffix(selectedDeviceName);
-    if (!suffix) return;
-
-    rescanSeqBaselineRef.current = rescanSeq;
-    setIsRescanning(true);
-
-    const topic = `sf500/${suffix}/device_cmd`;
-    const client = mqtt.connect(MQTT_BROKER, {
-      clientId: 'dash_rescan_' + Math.random().toString(16).slice(2, 8),
-      clean: true,
-      ...MQTT_CREDENTIALS,
-    });
-    client.once('connect', () => {
-      client.publish(topic, JSON.stringify({ cmd: 'rescan' }), { qos: 1 }, () => {
-        client.end();
-      });
-    });
-    client.once('error', () => client.end());
-
-    logActivity({
-      device: selectedDeviceName,
-      category: 'system',
-      action: 'Sensor rescan requested',
-      source: 'user',
-    });
-
-    rescanTimeoutRef.current = setTimeout(() => {
-      setIsRescanning(false);
-      toast({
-        title: 'Rescan May Have Failed',
-        description: 'Device unreachable. Check its connection and try again.',
-        variant: 'destructive',
-      });
-    }, 25000);
-  };
-
-  useEffect(() => {
-    if (!isRescanning || rescanSeq === null || !sensorStatus) return;
-
-    const baseline = rescanSeqBaselineRef.current;
-    if (baseline === null) {
-      // No rescan_seq had arrived yet when the rescan was requested — this message
-      // is just the first one we've seen, not necessarily a response to our command.
-      // Adopt it as the real baseline and wait for a genuine increase past it.
-      rescanSeqBaselineRef.current = rescanSeq;
-      return;
-    }
-    if (rescanSeq <= baseline) return;
-
-    if (rescanTimeoutRef.current) {
-      clearTimeout(rescanTimeoutRef.current);
-      rescanTimeoutRef.current = null;
-    }
-    setIsRescanning(false);
-
-    if (selectedDeviceName) {
-      getDeviceSensorPresence(selectedDeviceName).then((presence) => {
-        setSensorPresence(presence);
-        syncSensorConfigFromPresence(selectedDeviceName, presence);
-      });
-    }
-
-    const found = [
-      sensorStatus.ec && 'EC',
-      sensorStatus.wl && 'Water Level',
-      sensorStatus.amb && 'Ambient',
-      sensorStatus.rain && 'Rain',
-    ].filter(Boolean) as string[];
-
-    toast({
-      title: 'Rescan Complete',
-      description: found.length > 0 ? `Found: ${found.join(', ')}` : 'No sensors found',
-    });
-  }, [rescanSeq, sensorStatus, isRescanning, selectedDeviceName, toast]);
-
-  // Clear any in-flight rescan timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (rescanTimeoutRef.current) clearTimeout(rescanTimeoutRef.current);
-    };
-  }, []);
-
   // Compatibility shim: wraps today's single water-level reading into the
   // array shape use-alarms.ts now expects. One element until the companion
   // workstream (firmware + MQTT payload + per-sensor config, tracked
@@ -1449,8 +1350,6 @@ const Dashboard = () => {
             onAckAlarm={ackAlarm}
             onResetAutoDosing={handleResetAutoDosing}
             onScheduleClick={() => navigate('/schedule')}
-            onRescanClick={handleRescanClick}
-            isRescanning={isRescanning}
             onExportClick={() => setIsExportDialogOpen(true)}
             onDeviceManagementClick={() => setIsDeviceSettingsOpen(true)}
             onActivityClick={() => navigate('/activity')}
