@@ -41,6 +41,13 @@ export const mqttPayloadSchema = z
         online:    z.boolean().optional(),
       })
       .optional(),
+    cellular: z
+      .object({
+        active: z.boolean(),
+        apn:    z.string().optional(),
+        signal: z.number().optional(),
+      })
+      .optional(),
   })
   .passthrough();
 

@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, ClipboardList, Wrench, LayoutGrid, RefreshCw, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, SignalHigh, ClipboardList, Wrench, LayoutGrid, RefreshCw, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ import { useWeather } from '@/hooks/useWeather';
 import type { AlarmEvent } from '@/hooks/use-alarms';
 import { severityIcon, severityIconColor, fmtTime } from '@/lib/alarm-display';
 import { useIsMobile } from '@/hooks/use-mobile';
+import type { CellularInfo } from '@/hooks/useMQTTSensorData';
 
 interface WifiInfo {
   ssid: string;
@@ -31,6 +32,7 @@ interface DashboardHeaderProps {
   isOnline: boolean;
   deviceStatus?: 'online' | 'offline' | 'connecting';
   wifiInfo?: WifiInfo | null;
+  cellularInfo?: CellularInfo | null;
   onWifiForget?: () => void;
   onWifiPortal?: () => void;
   alarmEvents?: AlarmEvent[];
@@ -53,6 +55,7 @@ const DashboardHeader = ({
   isOnline,
   deviceStatus = 'offline',
   wifiInfo = null,
+  cellularInfo = null,
   onWifiForget,
   onWifiPortal,
   alarmEvents = [],
@@ -222,7 +225,12 @@ const DashboardHeader = ({
       ? onDeviceManagementClick ? 'Connecting to device... - Click to manage devices' : 'Connecting to device...'
       : onDeviceManagementClick ? 'Device offline - Click to manage devices' : 'Device offline';
 
-  const wifiStatusLabel = wifiInfo ? `WiFi: ${wifiInfo.ssid}` : 'Not connected';
+  const isOnCellular = Boolean(cellularInfo?.active);
+  const wifiStatusLabel = isOnCellular
+    ? `Cellular (4G)${cellularInfo?.apn ? `: ${cellularInfo.apn}` : ''}`
+    : wifiInfo
+    ? `WiFi: ${wifiInfo.ssid}`
+    : 'Not connected';
 
   const activeAlarms = alarmEvents.filter(a => a.status === 'active');
   const hasCriticalAlarm = activeAlarms.some(a => a.severity === 'critical');
@@ -333,7 +341,7 @@ const DashboardHeader = ({
               onClick={() => setWifiDialogOpen(true)}
               className={`
                 w-10 h-10 p-0 rounded-lg border-0 relative
-                ${wifiInfo
+                ${isOnCellular || wifiInfo
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'bg-red-500 text-white hover:bg-red-600'}
                 transition-all duration-200 hover:scale-105
@@ -341,7 +349,9 @@ const DashboardHeader = ({
               title={wifiStatusLabel}
               aria-label={wifiStatusLabel}
             >
-              {wifiInfo ? (
+              {isOnCellular ? (
+                <SignalHigh className="h-5 w-5" aria-hidden="true" />
+              ) : wifiInfo ? (
                 <Wifi className="h-5 w-5" aria-hidden="true" />
               ) : (
                 <div className="relative" aria-hidden="true">
@@ -448,6 +458,7 @@ const DashboardHeader = ({
               open={wifiDialogOpen}
               onOpenChange={setWifiDialogOpen}
               wifiInfo={wifiInfo}
+              cellularInfo={cellularInfo}
               onForget={onWifiForget ?? (() => {})}
               onPortal={onWifiPortal ?? (() => {})}
             />

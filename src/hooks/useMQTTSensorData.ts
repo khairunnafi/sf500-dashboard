@@ -14,6 +14,12 @@ export interface SensorDataHistory {
   updated_at: string;    // ISO
 }
 
+export interface CellularInfo {
+  active: boolean;
+  apn?: string;
+  signal?: number;
+}
+
 const MAX_HISTORY = 50;
 const MAX_LOG_LINES = 300;
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
@@ -96,6 +102,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   const [error, setError] = useState<string | null>(null);
   const [lastMessageTimestamp, setLastMessageTimestamp] = useState<number | null>(null);
   const [wifiInfo, setWifiInfo] = useState<{ ssid: string; rssi: number; ip?: string } | null>(null);
+  const [cellularInfo, setCellularInfo] = useState<CellularInfo | null>(null);
   const [autoDosingInfo, setAutoDosingInfo] = useState<{
     state: string; samples: number; avg: number; doses_today: number; last_dose?: string;
   } | null>(null);
@@ -117,6 +124,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   useEffect(() => {
     setLastMessageTimestamp(null);
     setWifiInfo(null);
+    setCellularInfo(null);
     setAutoDosingInfo(null);
     setSensorStatus(null);
     setPlugStatus(null);
@@ -244,11 +252,30 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             }
           }
 
+          // wifi and cellular blocks are NOT mutually exclusive: firmware includes
+          // `wifi` whenever WiFi is connected and `cellular` whenever the modem has
+          // ever been detected this boot (sticky `cellularCapable`), independent of
+          // which transport is actually carrying traffic. Only `cellular.active`
+          // tells us which one is live.
           if (jsonData.wifi !== undefined && typeof jsonData.wifi === 'object' && !forgettingRef.current) {
             setWifiInfo({
               ssid: String(jsonData.wifi.ssid || ''),
               rssi: Number(jsonData.wifi.rssi) || 0,
               ip: jsonData.wifi.ip ? String(jsonData.wifi.ip) : undefined,
+            });
+          }
+
+          // Deliberately don't clear wifiInfo when cellular is active: every consumer
+          // (DashboardHeader, WifiConfigDialog) already checks cellularInfo.active first
+          // for display, and keeping the last-known WiFi info alive is what lets the
+          // WiFi dialog's "Forget" button (which also forces the portal open, even over
+          // cellular) stay reachable — exactly when a stale WiFi credential is the reason
+          // the device fell back to cellular in the first place.
+          if (jsonData.cellular !== undefined && typeof jsonData.cellular === 'object') {
+            setCellularInfo({
+              active: Boolean(jsonData.cellular.active),
+              apn: jsonData.cellular.apn ? String(jsonData.cellular.apn) : undefined,
+              signal: jsonData.cellular.signal !== undefined ? Number(jsonData.cellular.signal) : undefined,
             });
           }
 
@@ -363,7 +390,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   // Clear wifiInfo / plugStatus if no MQTT message arrives for 8 seconds (device disconnected)
   useEffect(() => {
     if (!lastMessageTimestamp) return;
-    const timer = setTimeout(() => { setWifiInfo(null); setPlugStatus(null); }, 8000);
+    const timer = setTimeout(() => { setWifiInfo(null); setCellularInfo(null); setPlugStatus(null); }, 8000);
     return () => clearTimeout(timer);
   }, [lastMessageTimestamp]);
 
@@ -378,6 +405,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
     isConnected,
     lastMessageTimestamp,
     wifiInfo,
+    cellularInfo,
     autoDosingInfo,
     sensorStatus,
     plugStatus,

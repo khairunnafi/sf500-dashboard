@@ -105,7 +105,7 @@ const Dashboard = () => {
   const queryClient = useQueryClient();
   
   // Use MQTT data from broker with user's device MAC
-  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, autoDosingInfo, sensorStatus, plugStatus, rescanSeq, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
+  const { dataHistory, isConnected, lastMessageTimestamp, wifiInfo, cellularInfo, autoDosingInfo, sensorStatus, plugStatus, rescanSeq, rainfall, fwVersion, logLines, clearWifiInfo } = useMqttSensorData(selectedDeviceMAC, selectedDeviceName);
   const { permission, requestPermission, sendNotification } = useNotifications();
 
   const displayData = dataHistory && dataHistory.length > 0 ? dataHistory : [];
@@ -1437,6 +1437,7 @@ const Dashboard = () => {
             isOnline={isOnline}
             deviceStatus={deviceStatus.status}
             wifiInfo={wifiInfo}
+            cellularInfo={cellularInfo}
             onWifiForget={() => {
               publishWifiCommand('forget');
               clearWifiInfo();
