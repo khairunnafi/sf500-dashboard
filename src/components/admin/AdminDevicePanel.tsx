@@ -47,6 +47,7 @@ interface DeviceRow {
   connectivity: 'wifi' | 'cellular' | null;
   sd_state: 'ok' | 'absent' | 'unreadable' | null;
   sd_free_mb: number | null;
+  sd_total_mb: number | null;
 }
 
 interface SensorRow {
@@ -190,7 +191,7 @@ const AdminDevicePanel: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const [devRes, sensorRes, userRes, loraRes] = await Promise.all([
-        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, tasmota_plug_host, last_heartbeat_at, fw_version, connectivity, sd_state, sd_free_mb').order('device'),
+        supabase.from('device_management').select('id, device, mac, site_name, location, updated_at, tasmota_plug_enabled, tasmota_plug_topic, tasmota_plug_mode, tasmota_plug_name, tasmota_plug_host, last_heartbeat_at, fw_version, connectivity, sd_state, sd_free_mb, sd_total_mb').order('device'),
         supabase.from('sensor_config').select('id, device, sensor_id, sensor_name, lora_node_id, is_active, last_detected_at').eq('is_active', true).order('sensor_id'),
         supabase.from('user_profiles').select('user_id, name, email, device').order('name'),
         supabase.from('lora_nodes').select('id, device, channel, address, label, is_active, last_seen').eq('is_active', true).order('channel'),
@@ -894,7 +895,9 @@ const AdminDevicePanel: React.FC = () => {
                     {d.sd_state === 'ok' ? (
                       <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                         <HardDrive className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        {d.sd_free_mb != null ? `${d.sd_free_mb} MB free` : 'Mounted'}
+                        {d.sd_free_mb != null && d.sd_total_mb != null
+                          ? `${d.sd_free_mb.toLocaleString()}/${d.sd_total_mb.toLocaleString()} MB`
+                          : d.sd_free_mb != null ? `${d.sd_free_mb} MB free` : 'Mounted'}
                       </div>
                     ) : d.sd_state === 'absent' ? (
                       <span className="text-sm text-muted-foreground">Not mounted</span>
