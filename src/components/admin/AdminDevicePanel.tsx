@@ -138,8 +138,10 @@ const AdminDevicePanel: React.FC = () => {
   const [devices, setDevices] = useState<DeviceWithMeta[]>([]);
   const [allUsers, setAllUsers] = useState<UserRow[]>([]);
   const [search, setSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [statusFilter, setStatusFilter] = useState<Set<'online' | 'offline'>>(new Set());
   const [stateFilter, setStateFilter] = useState<Set<string>>(new Set());
+  const [connectivityFilter, setConnectivityFilter] = useState<Set<'wifi' | 'cellular'>>(new Set());
   const [filterOpen, setFilterOpen] = useState(false);
 
   // Drawer
@@ -261,7 +263,18 @@ const AdminDevicePanel: React.FC = () => {
     return () => clearInterval(interval);
   }, [load]);
 
-  useEffect(() => { setDevPage(1); }, [search, statusFilter, stateFilter]);
+  useEffect(() => { setDevPage(1); }, [search, statusFilter, stateFilter, connectivityFilter]);
+
+  // Autofill suggestions for the toolbar search — device/site name matches
+  // only (not users; the search input already filters on users too, but a
+  // dropdown mixing device names and person names reads as cluttered).
+  const searchSuggestions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    return devices
+      .filter((d) => d.device.toLowerCase().includes(q) || (d.site_name || '').toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [devices, search]);
 
   const availableStates = useMemo(() => {
     const set = new Set<string>();
@@ -272,7 +285,7 @@ const AdminDevicePanel: React.FC = () => {
     return Array.from(set).sort();
   }, [devices]);
 
-  const activeFilterCount = statusFilter.size + stateFilter.size;
+  const activeFilterCount = statusFilter.size + stateFilter.size + connectivityFilter.size;
 
   const toggleInSet = <T,>(setter: React.Dispatch<React.SetStateAction<Set<T>>>, value: T) => {
     setter((prev) => {
@@ -300,8 +313,11 @@ const AdminDevicePanel: React.FC = () => {
     if (stateFilter.size > 0) {
       result = result.filter((d) => stateFilter.has(extractStateLabel(d.location)));
     }
+    if (connectivityFilter.size > 0) {
+      result = result.filter((d) => d.connectivity !== null && connectivityFilter.has(d.connectivity));
+    }
     return result;
-  }, [devices, search, statusFilter, stateFilter]);
+  }, [devices, search, statusFilter, stateFilter, connectivityFilter]);
 
   // Users not yet assigned to the selected device
   const unassignedUsersForDrawer = useMemo(() => {
@@ -735,8 +751,27 @@ const AdminDevicePanel: React.FC = () => {
             placeholder="Search devices or users…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onFocus={() => setSearchFocused(true)}
+            // Delayed so a click on a suggestion below fires before the
+            // dropdown unmounts (blur fires before click in the DOM order).
+            onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
             className="pl-9"
           />
+          {searchFocused && search.trim() && searchSuggestions.length > 0 && (
+            <div className="absolute top-full left-0 right-0 mt-1 z-20 border border-border rounded-lg bg-background shadow-md overflow-hidden">
+              {searchSuggestions.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => { setSearch(d.device); setSearchFocused(false); }}
+                  className="w-full text-left px-3 py-2 hover:bg-muted transition-colors border-b border-border last:border-0"
+                >
+                  <div className="text-sm font-medium">{d.device}</div>
+                  {d.site_name && <div className="text-xs text-muted-foreground">{d.site_name}</div>}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
           <PopoverTrigger asChild>
@@ -749,21 +784,54 @@ const AdminDevicePanel: React.FC = () => {
               )}
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-44 space-y-4">
+          <PopoverContent align="end" className="w-52 space-y-4">
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-muted-foreground">Status</Label>
-              <div className="space-y-1.5">
-                {(['online', 'offline'] as const).map((s) => (
-                  <label key={s} className="flex items-center gap-2 text-sm cursor-pointer capitalize">
-                    <input
-                      type="checkbox"
-                      checked={statusFilter.has(s)}
-                      onChange={() => toggleInSet(setStatusFilter, s)}
-                      className="h-3.5 w-3.5 rounded border-slate-300 accent-emerald-600"
-                    />
-                    {s}
-                  </label>
-                ))}
+              <div className="flex flex-wrap gap-1.5">
+                {(['online', 'offline'] as const).map((s) => {
+                  const isActive = statusFilter.has(s);
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => toggleInSet(setStatusFilter, s)}
+                      className={`capitalize rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                        isActive
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-transparent border-slate-300 text-foreground hover:bg-muted'
+                      }`}
+                    >
+                      {s}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-muted-foreground">Connectivity</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  { value: 'wifi', label: 'WiFi' },
+                  { value: 'cellular', label: '4G' },
+                ] as const).map(({ value, label }) => {
+                  const isActive = connectivityFilter.has(value);
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => toggleInSet(setConnectivityFilter, value)}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                        isActive
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-transparent border-slate-300 text-foreground hover:bg-muted'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
             {availableStates.length > 0 && (
@@ -787,7 +855,7 @@ const AdminDevicePanel: React.FC = () => {
             {activeFilterCount > 0 && (
               <button
                 type="button"
-                onClick={() => { setStatusFilter(new Set()); setStateFilter(new Set()); }}
+                onClick={() => { setStatusFilter(new Set()); setStateFilter(new Set()); setConnectivityFilter(new Set()); }}
                 className="text-xs text-muted-foreground hover:text-foreground underline"
               >
                 Clear filters
