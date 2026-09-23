@@ -9,9 +9,9 @@ import { Badge } from '@/components/ui/badge'
 import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
-  Tooltip as RechartsTooltip, ReferenceArea,
+  Tooltip as RechartsTooltip, ReferenceArea, ReferenceLine,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, getDeviceDosingTime } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, getDeviceDosingTime, getEffectiveECThreshold, getEffectiveECTarget } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
 import { STORAGE_KEYS } from '@/lib/storage-keys'
 
@@ -21,6 +21,7 @@ interface AnalyticsCardProps {
   deviceName:     string | null
   sensorPresence: SensorPresence | null
   ecThreshold:    { min: number; max: number }
+  ecTarget:       number
 }
 
 interface HeatmapDay {
@@ -42,10 +43,17 @@ const DEFAULT_DOSING_TIME_SEC  = 60    // fallback until the device's actual dos
 type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'nutrient_usage'
 
 interface DrillConfig {
-  fetchFn:  (device: string, date: string) => Promise<{ time: number; value: number }[]>
-  unit:     string
-  color:    string
-  refBand?: { min: number; max: number }
+  fetchFn:      (device: string, date: string) => Promise<{ time: number; value: number }[]>
+  unit:         string
+  color:        string
+  refBand?:     { min: number; max: number }
+  // Overrides refBand per-day once resolved — used where the reference
+  // range can change over time (EC threshold history) so a day's band
+  // matches what actually scored it, not today's setting.
+  fetchRefBand?: (device: string, date: string) => Promise<{ min: number; max: number } | null>
+  targetLine?:  number
+  // Overrides targetLine per-day once resolved, same reasoning as fetchRefBand.
+  fetchTargetLine?: (device: string, date: string) => Promise<number | null>
 }
 
 interface MetricConfig {
@@ -57,7 +65,7 @@ interface MetricConfig {
   legendStops:      number[]   // raw values passed to colorFn for the legend swatches
   drillable:        boolean
   isAvailable?:     (sp: SensorPresence | null) => boolean  // undefined = always available
-  buildDrillConfig?: (sp: SensorPresence, ecTh: { min: number; max: number }) => DrillConfig | null
+  buildDrillConfig?: (sp: SensorPresence, ecTh: { min: number; max: number }, ecTarget: number) => DrillConfig | null
 }
 
 const METRICS: MetricConfig[] = [
@@ -75,14 +83,17 @@ const METRICS: MetricConfig[] = [
     }),
     legendStops: [0, 25, 50, 75, 100],
     drillable: true,
-    buildDrillConfig: (sp, ecTh) => {
+    buildDrillConfig: (sp, ecTh, ecTarget) => {
       if (sp.ec.length === 0) return null
       const ecSensorIds = sp.ec.map(e => e.id)
       return {
-        fetchFn: (device, date) => fetchDayECDetail(device, date, ecSensorIds),
-        unit:    'mS/cm',
-        color:   'hsl(142, 60%, 40%)',
-        refBand: { min: ecTh.min, max: ecTh.max },
+        fetchFn:         (device, date) => fetchDayECDetail(device, date, ecSensorIds),
+        unit:            'mS/cm',
+        color:           'hsl(142, 60%, 40%)',
+        refBand:         { min: ecTh.min, max: ecTh.max },  // fallback while resolving / no logged history
+        fetchRefBand:    (device, date) => getEffectiveECThreshold(device, date),
+        targetLine:      ecTarget,  // fallback while resolving / no logged history
+        fetchTargetLine: (device, date) => getEffectiveECTarget(device, date),
       }
     },
   },
@@ -390,14 +401,31 @@ interface DayDrillDownProps {
 function DayDrillDown({ device, date, config }: DayDrillDownProps) {
   const [rows,    setRows]    = useState<{ time: number; value: number }[]>([])
   const [loading, setLoading] = useState(true)
+  // Starts at config.refBand/targetLine (today's setting) and is overridden
+  // once fetchRefBand/fetchTargetLine resolves what was actually active
+  // on this day.
+  const [refBand,    setRefBand]    = useState(config.refBand)
+  const [targetLine, setTargetLine] = useState(config.targetLine)
 
   useEffect(() => {
     setLoading(true)
     setRows([])
+    setRefBand(config.refBand)
+    setTargetLine(config.targetLine)
     config.fetchFn(device, date)
       .then(setRows)
       .catch(() => setRows([]))
       .finally(() => setLoading(false))
+    if (config.fetchRefBand) {
+      config.fetchRefBand(device, date)
+        .then(rb => { if (rb) setRefBand(rb) })
+        .catch(() => {})
+    }
+    if (config.fetchTargetLine) {
+      config.fetchTargetLine(device, date)
+        .then(t => { if (t !== null) setTargetLine(t) })
+        .catch(() => {})
+    }
   // config is recreated each render; config.unit is a stable primitive that changes with metric
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [device, date, config.unit])
@@ -413,10 +441,10 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
 
   // Summary stats
   const vals    = rows.map(r => r.value)
-  const inRange = config.refBand
-    ? rows.filter(r => r.value >= config.refBand!.min && r.value <= config.refBand!.max).length
+  const inRange = refBand
+    ? rows.filter(r => r.value >= refBand!.min && r.value <= refBand!.max).length
     : 0
-  const pct     = vals.length > 0 && config.refBand ? Math.round((inRange / vals.length) * 100) : 0
+  const pct     = vals.length > 0 && refBand ? Math.round((inRange / vals.length) * 100) : 0
   const isLux = config.unit === 'lux'
   const fmtStat = (n: number) => isLux
     ? n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(Math.round(n))
@@ -425,15 +453,16 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
   const minVal  = vals.length > 0 ? fmtStat(Math.min(...vals)) : '—'
   const maxVal  = vals.length > 0 ? fmtStat(Math.max(...vals)) : '—'
   const statsText = vals.length > 0
-    ? config.refBand
+    ? refBand
       ? `In range: ${pct}% · Avg: ${avg} · Min: ${minVal} · Max: ${maxVal} ${config.unit}`
       : `Avg: ${avg} · Min: ${minVal} · Max: ${maxVal} ${config.unit}`
     : ''
 
-  // Y-axis domain: include reference band + data
+  // Y-axis domain: include reference band + target line + data
   const yDomain: [number, number] = (() => {
-    const refVals = config.refBand ? [config.refBand.min, config.refBand.max] : []
-    const all = [...vals, ...refVals]
+    const refVals = refBand ? [refBand.min, refBand.max] : []
+    const targetVals = targetLine !== undefined ? [targetLine] : []
+    const all = [...vals, ...refVals, ...targetVals]
     if (all.length === 0) return [0, 1]
     const lo  = Math.min(...all)
     const hi  = Math.max(...all)
@@ -462,10 +491,22 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
         <div className="h-36">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={rows} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-              {config.refBand && (
+              {refBand && (
                 <ReferenceArea
-                  y1={config.refBand.min} y2={config.refBand.max}
+                  y1={refBand.min} y2={refBand.max}
                   fill={config.color} fillOpacity={0.15}
+                />
+              )}
+              {targetLine !== undefined && (
+                <ReferenceLine
+                  y={targetLine}
+                  stroke="hsl(0, 65%, 55%)" strokeWidth={1} strokeOpacity={0.55}
+                  label={{
+                    value: `Target ${targetLine.toFixed(1)}`,
+                    position: 'insideBottomRight',
+                    fill: 'hsl(0, 65%, 45%)',
+                    fontSize: 9,
+                  }}
                 />
               )}
               <XAxis
@@ -528,7 +569,7 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
 
 // ─── AnalyticsCard ────────────────────────────────────────────────────────────
 
-const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCardProps) => {
+const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: AnalyticsCardProps) => {
   const now = new Date()
   const [navYear,  setNavYear]  = useState(now.getFullYear())
   const [navMonth, setNavMonth] = useState(now.getMonth() + 1)
@@ -648,7 +689,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold }: AnalyticsCar
   const metric = METRICS.find(m => m.id === selectedMetric)!
 
   const drillConfig: DrillConfig | null = (metric.drillable && metric.buildDrillConfig && sensorPresence)
-    ? metric.buildDrillConfig(sensorPresence, ecThreshold)
+    ? metric.buildDrillConfig(sensorPresence, ecThreshold, ecTarget)
     : null
 
   const isCurrentMonth = navYear === now.getFullYear() && navMonth === now.getMonth() + 1

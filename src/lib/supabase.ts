@@ -1093,7 +1093,12 @@ async function fetchECHistoryFallback(deviceName: string, sensorId: string, hour
 
 /**
  * Per-day EC stability % for a calendar month.
- * Stability = readings within [ecMin, ecMax] mS/cm / total readings × 100.
+ * Stability = readings within the EC range that was actually active at
+ * each reading's true capture time / total readings × 100 — reconstructed
+ * from activity_log's "EC range updated to X-Y" history, not today's
+ * threshold. ecMin/ecMax are only a fallback, used for readings older
+ * than the device's first logged threshold change (no earlier history
+ * exists to reconstruct).
  * Dates are KL local (UTC+8). Returns only days that have at least one reading.
  */
 export async function fetchECStabilityHeatmap(
@@ -1101,23 +1106,80 @@ export async function fetchECStabilityHeatmap(
   year: number,
   month: number,         // 1-indexed
   ecSensorIds: string[],
-  ecMin: number,         // mS/cm
-  ecMax: number          // mS/cm
+  ecMin: number,         // mS/cm, fallback for pre-history readings
+  ecMax: number          // mS/cm, fallback for pre-history readings
 ): Promise<{ date: string; stability_pct: number }[]> {
   if (!device || ecSensorIds.length === 0) return []
   const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
   const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
-  const { data, error } = await supabase.rpc('get_stability_heatmap', {
-    p_device:     device,
-    p_sensor_ids: ecSensorIds,
-    p_start_utc:  startUTC.toISOString(),
-    p_end_utc:    endUTC.toISOString(),
-    p_min:        ecMin,
-    p_max:        ecMax,
+  const { data, error } = await supabase.rpc('get_ec_stability_heatmap', {
+    p_device:        device,
+    p_sensor_ids:    ecSensorIds,
+    p_start_utc:     startUTC.toISOString(),
+    p_end_utc:       endUTC.toISOString(),
+    p_fallback_min:  ecMin,
+    p_fallback_max:  ecMax,
   })
   if (error || !data) return []
   return (data as { date: string; stability_pct: number }[])
     .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/**
+ * The EC range that was actually active at the end of the given KL-local
+ * day, reconstructed from activity_log's "EC range updated to X-Y" history.
+ * Returns null if the device has no logged threshold change at or before
+ * that day (caller should fall back to the device's current threshold).
+ */
+export async function getEffectiveECThreshold(
+  device: string,
+  date: string,           // 'YYYY-MM-DD' KL local
+): Promise<{ min: number; max: number } | null> {
+  if (!device) return null
+  const [yr, mo, da] = date.split('-').map(Number)
+  const dayEndUTC = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('activity_log')
+    .select('detail')
+    .eq('device', device)
+    .eq('category', 'config')
+    .like('action', 'EC range updated to %')
+    .lte('created_at', dayEndUTC.toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error || !data?.detail) return null
+  const { min, max } = data.detail as { min?: number; max?: number }
+  if (typeof min !== 'number' || typeof max !== 'number') return null
+  return { min, max }
+}
+
+/**
+ * The EC target that was actually active at the end of the given KL-local
+ * day, reconstructed from activity_log's "EC target updated to X" history.
+ * Returns null if the device has no logged target change at or before that
+ * day (caller should fall back to the device's current target).
+ */
+export async function getEffectiveECTarget(
+  device: string,
+  date: string,           // 'YYYY-MM-DD' KL local
+): Promise<number | null> {
+  if (!device) return null
+  const [yr, mo, da] = date.split('-').map(Number)
+  const dayEndUTC = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('activity_log')
+    .select('detail')
+    .eq('device', device)
+    .eq('category', 'config')
+    .like('action', 'EC target updated to %')
+    .lte('created_at', dayEndUTC.toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error || !data?.detail) return null
+  const { target } = data.detail as { target?: number }
+  return typeof target === 'number' ? target : null
 }
 
 /**
@@ -1193,6 +1255,12 @@ export async function fetchDayWLDetail(
     .filter(r => !isNaN(r.value))
 }
 
+/**
+ * Day-level EC readings for the drill-down chart, keyed to each reading's
+ * true capture time (recorded_at, falling back to updated_at) rather than
+ * insert time — a reading buffered offline and backfilled days later still
+ * lands on the day it actually happened.
+ */
 export async function fetchDayECDetail(
   device: string,
   date: string,         // 'YYYY-MM-DD' KL local
@@ -1202,19 +1270,17 @@ export async function fetchDayECDetail(
   const [yr, mo, da] = date.split('-').map(Number)
   const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
   const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
-  const { data, error } = await supabase
-    .from('sensor_metrics')
-    .select('value, updated_at')
-    .eq('device', device)
-    .in('sensor_id', ecSensorIds)
-    .gte('updated_at', startUTC.toISOString())
-    .lte('updated_at', endUTC.toISOString())
-    .order('updated_at', { ascending: true })
+  const { data, error } = await supabase.rpc('get_ec_day_detail', {
+    p_device:         device,
+    p_sensor_ids:     ecSensorIds,
+    p_day_start_utc:  startUTC.toISOString(),
+    p_day_end_utc:    endUTC.toISOString(),
+  })
   if (error || !data) return []
-  return data
+  return (data as { effective_time: string; value: number }[])
     .map(row => ({
-      time:  new Date(row.updated_at).getTime(),
-      value: typeof row.value === 'number' ? row.value : parseFloat(row.value as string),
+      time:  new Date(row.effective_time).getTime(),
+      value: typeof row.value === 'number' ? row.value : parseFloat(row.value as unknown as string),
     }))
     .filter(r => !isNaN(r.value))
 }
