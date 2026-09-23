@@ -22,7 +22,8 @@ import { LayoutEditor } from '@/components/LayoutEditor';
 import type { CardInstance } from '@/lib/card-registry';
 
 import { Button } from '@/components/ui/button';
-import { Download, Bell, BellOff, Settings, Calendar, Plus, Trash2, MoreVertical, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Download, Bell, BellOff, Settings, Calendar, Plus, Trash2, MoreVertical, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
@@ -84,6 +85,7 @@ const Dashboard = () => {
   );
   const [deviceLoading, setDeviceLoading] = useState(true);
   const [devicePage, setDevicePage] = useState(1);
+  const [deviceSearch, setDeviceSearch] = useState('');
   const DEVICE_PAGE_SIZE = 5;
   const [sensorPresence, setSensorPresence] = useState<SensorPresence | null>(null);
   const [autoDosingEnabled, setAutoDosingEnabled] = useState(false);
@@ -1086,8 +1088,16 @@ const Dashboard = () => {
       return aSelected - bSelected;
     });
   }, [userDevices, selectedDeviceMAC]);
-  const deviceTotalPages = Math.max(1, Math.ceil(sortedUserDevices.length / DEVICE_PAGE_SIZE));
-  const pagedUserDevices = sortedUserDevices.slice(
+  const searchFilteredDevices = useMemo(() => {
+    const q = deviceSearch.trim().toLowerCase();
+    if (!q) return sortedUserDevices;
+    return sortedUserDevices.filter((d) => {
+      const displayName = d.site_name || d.device?.replace(/_/g, '-').toUpperCase() || 'UNKNOWN DEVICE';
+      return displayName.toLowerCase().includes(q);
+    });
+  }, [sortedUserDevices, deviceSearch]);
+  const deviceTotalPages = Math.max(1, Math.ceil(searchFilteredDevices.length / DEVICE_PAGE_SIZE));
+  const pagedUserDevices = searchFilteredDevices.slice(
     (devicePage - 1) * DEVICE_PAGE_SIZE,
     devicePage * DEVICE_PAGE_SIZE,
   );
@@ -1426,7 +1436,7 @@ const Dashboard = () => {
           open={isDeviceSettingsOpen}
           onOpenChange={(open) => {
             setIsDeviceSettingsOpen(open);
-            if (open) setDevicePage(1);
+            if (open) { setDevicePage(1); setDeviceSearch(''); }
           }}
         >
           {isDeviceSettingsOpen && (
@@ -1472,6 +1482,19 @@ const Dashboard = () => {
                   </Button>
                 </div>
 
+                {!deviceLoading && userDevices.length > 5 && (
+                  <div className="relative">
+                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" aria-hidden="true" />
+                    <Input
+                      placeholder="Search your devices…"
+                      value={deviceSearch}
+                      onChange={(e) => { setDeviceSearch(e.target.value); setDevicePage(1); }}
+                      className="pl-9 rounded-full border-slate-300"
+                      aria-label="Search your devices"
+                    />
+                  </div>
+                )}
+
                 {deviceLoading ? (
                   <div className="space-y-2">
                     {[...Array(2)].map((_, i) => (
@@ -1493,6 +1516,10 @@ const Dashboard = () => {
                   <div className="bg-orange-50 border-2 border-orange-200 rounded-xl p-6 text-center">
                     <p className="text-orange-800 font-medium">No devices registered</p>
                     <p className="text-sm text-orange-600 mt-1">Add a device to start monitoring</p>
+                  </div>
+                ) : searchFilteredDevices.length === 0 ? (
+                  <div className="bg-slate-50 border-2 border-slate-200 rounded-xl p-6 text-center">
+                    <p className="text-slate-700 font-medium">No devices match "{deviceSearch}"</p>
                   </div>
                 ) : (
                   <>
@@ -1582,9 +1609,9 @@ const Dashboard = () => {
                         );
                       })}
                     </div>
-                    {sortedUserDevices.length > DEVICE_PAGE_SIZE && (
+                    {searchFilteredDevices.length > DEVICE_PAGE_SIZE && (
                       <div className="flex items-center justify-between px-1 pt-1 text-sm text-muted-foreground">
-                        <span>Page {devicePage} of {deviceTotalPages} · {sortedUserDevices.length} devices</span>
+                        <span>Page {devicePage} of {deviceTotalPages} · {searchFilteredDevices.length} devices</span>
                         <div className="flex items-center gap-0.5">
                           <button
                             type="button"
