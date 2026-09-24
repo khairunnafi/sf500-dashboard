@@ -3141,7 +3141,7 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
 // nodes leaves lora_node_id untouched: nothing to link to, or genuinely
 // ambiguous which physical node relayed it, so that stays a manual pick.
 export async function syncSensorConfigFromPresence(deviceName: string, presence: SensorPresence): Promise<void> {
-  const ids = [...presence.ec, ...presence.wl, ...presence.ambient, ...presence.rain].map((e) => e.id)
+  const ids = [...presence.ec, ...presence.wl, ...presence.ambient, ...presence.rain, ...presence.weather].map((e) => e.id)
   // getDeviceSensorPresence() returns this same empty result for a real DB
   // error, a never-registered device, AND a null device_management.sensor
   // column - it can't tell "genuinely zero sensors" apart from "no reliable
@@ -3169,10 +3169,10 @@ export async function syncSensorConfigFromPresence(deviceName: string, presence:
   })
   await supabase.from('sensor_config').upsert(rows, { onConflict: 'device,sensor_id' })
 
-  // Symmetric half: any other ec/wl/amb/rain sensor configured for this
+  // Symmetric half: any other ec/wl/amb/rain/met sensor configured for this
   // device that THIS scan did not report is no longer present, so clear its
   // last_detected_at rather than leaving a one-time-ever detection looking
-  // permanently "detected". Scoped to only the four prefixes
+  // permanently "detected". Scoped to only the five prefixes
   // getDeviceSensorPresence() can actually confirm or deny - relay (r_xx) and
   // pH (ph_xx) are valid manual "Add sensor" types but are structurally
   // invisible to the firmware presence scan, so they must never be touched
