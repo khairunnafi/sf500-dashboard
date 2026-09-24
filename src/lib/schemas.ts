@@ -31,7 +31,16 @@ export const mqttPayloadSchema = z
         lux:   z.number().optional(),
       })
       .optional(),
-    sensors: z.object({ ec: z.boolean(), wl: z.boolean(), amb: z.boolean().optional(), rain: z.boolean().optional() }).optional(),
+    met: z
+      .object({
+        ws:    z.number().optional(),
+        wd:    z.number().optional(),
+        noise: z.number().optional(),
+        pm25:  z.number().optional(),
+        pm10:  z.number().optional(),
+      })
+      .optional(),
+    sensors: z.object({ ec: z.boolean(), wl: z.boolean(), amb: z.boolean().optional(), rain: z.boolean().optional(), met: z.boolean().optional() }).optional(),
     fw: z.string().optional(),
     plug: z
       .object({

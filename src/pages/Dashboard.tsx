@@ -2,12 +2,15 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger, DialogPortal } from '@/components/ui/dialog';
-import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, getTasmotaPlugConfig, getDeviceAlertsEnabled, setDeviceAlertsEnabled, type SensorPresence } from '@/lib/supabase';
+import { getECConfig, getWaterLevelConfig, getDeviceAutoDosingConfig, saveDeviceAutoDosingConfig, getDeviceMixingPump, logActivity, getDeviceSensorPresence, getTasmotaPlugConfig, getDeviceAlertsEnabled, setDeviceAlertsEnabled, sensorNumericId, type SensorPresence } from '@/lib/supabase';
 import DashboardHeader from '@/components/DashboardHeader';
 import ECMonitorCard from '@/components/ECMonitorCard';
 import WaterLevelCard from '@/components/WaterLevelCard';
 import AmbientCard from '@/components/AmbientCard';
 import RainCard from '@/components/RainCard';
+import AqiCard from '@/components/AqiCard';
+import NoiseCard from '@/components/NoiseCard';
+import WindRoseCard from '@/components/WindRoseCard';
 import { DatePicker } from '@/components/DatePicker';
 import LoadingAnimation from '@/components/LoadingAnimation';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -575,13 +578,24 @@ const Dashboard = () => {
       const readable = entry.name || 'Water Level';
       columns.push({ sensorId: entry.id, label: `${readable} (${entry.id})` });
     }
-    if (presence.ambient.length > 0) {
-      columns.push({ sensorId: 'at_20', label: 'Temperature (at_20)' });
-      columns.push({ sensorId: 'ah_20', label: 'Humidity (ah_20)'    });
-      columns.push({ sensorId: 'al_20', label: 'Light (al_20)'       });
+    const ambientLikeEntry = presence.ambient[0] ?? presence.weather[0];
+    if (ambientLikeEntry) {
+      const numId = sensorNumericId(ambientLikeEntry.id);
+      columns.push({ sensorId: `at_${numId}`, label: `Temperature (at_${numId})` });
+      columns.push({ sensorId: `ah_${numId}`, label: `Humidity (ah_${numId})`    });
+      columns.push({ sensorId: `al_${numId}`, label: `Light (al_${numId})`       });
     }
     for (const entry of presence.rain) {
       columns.push({ sensorId: entry.id, label: `Rainfall (${entry.id})` });
+    }
+    const weatherEntry = presence.weather[0];
+    if (weatherEntry) {
+      const numId = sensorNumericId(weatherEntry.id);
+      columns.push({ sensorId: `p1_${numId}`, label: `PM2.5 (p1_${numId})`       });
+      columns.push({ sensorId: `p2_${numId}`, label: `PM10 (p2_${numId})`        });
+      columns.push({ sensorId: `no_${numId}`, label: `Noise (no_${numId})`       });
+      columns.push({ sensorId: `ws_${numId}`, label: `Wind Speed (ws_${numId})`  });
+      columns.push({ sensorId: `wd_${numId}`, label: `Wind Direction (wd_${numId})` });
     }
 
     if (columns.length === 0) {
@@ -943,6 +957,38 @@ const Dashboard = () => {
             sensorName={card.sensorName}
             deviceName={selectedDeviceName}
             liveRainfall={rainfall}
+          />
+        );
+
+      case 'aqi':
+        return (
+          <AqiCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            sensorData={displayData}
+          />
+        );
+
+      case 'noise':
+        return (
+          <NoiseCard
+            key={card.instanceId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            sensorData={displayData}
+          />
+        );
+
+      case 'windrose':
+        return (
+          <WindRoseCard
+            key={card.instanceId}
+            sensorId={card.sensorId}
+            sensorName={card.sensorName}
+            deviceName={selectedDeviceName}
+            sensorData={displayData}
           />
         );
 

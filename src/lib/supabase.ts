@@ -41,6 +41,16 @@ export interface ParsedSensorInfo {
 }
 
 /**
+ * Extracts the trailing numeric Modbus ID from a sensor_id like 'amb_20' or
+ * 'met_35' -> '20' / '35'. Used to build sensor_metrics-prefix IDs (at_/ah_/al_)
+ * generically regardless of which physical sensor a presence entry came from.
+ */
+export function sensorNumericId(sensorId: string): string {
+  const parts = sensorId.split('_')
+  return parts[parts.length - 1] ?? ''
+}
+
+/**
  * Map sensor type to prefix for sensor_id formatting
  */
 function getSensorTypePrefix(sensorType: string): string {
@@ -1539,7 +1549,7 @@ export async function fetchWaterLevelHistory(
 
 export async function fetchAmbientHistory(
   deviceName: string,
-  sensorId: 'at_20' | 'ah_20' | 'al_20',
+  sensorId: string,
   hours: number = 6
 ): Promise<{ success: boolean; data?: History24hData[]; error?: string }> {
   try {
@@ -1570,6 +1580,80 @@ export async function fetchAmbientHistory(
     return { success: true, data: transformed }
   } catch (err: any) {
     console.error('❌ fetchAmbientHistory exception:', err)
+    return { success: false, error: err?.message || String(err) }
+  }
+}
+
+/**
+ * Merges two paired sensor_metrics series (e.g. PM2.5+PM10, wind speed+direction)
+ * that are uploaded together every cycle but land as separate rows a few seconds
+ * apart (not the same updated_at) — pairs adjacent rows of different sensor_ids
+ * within `toleranceMs` of each other after sorting, instead of requiring an exact
+ * timestamp match (which was silently splitting every upload into two phantom
+ * points, each with only one field populated).
+ */
+function mergePairedRows(
+  rows: { sensor_id: string; value: number | string; updated_at: string }[],
+  keyA: string,
+  keyB: string,
+  toleranceMs: number = 30000
+): { timestamp: number; a: number | null; b: number | null }[] {
+  const sorted = [...rows].sort((x, y) => new Date(x.updated_at).getTime() - new Date(y.updated_at).getTime())
+  const toNum = (v: number | string) => typeof v === 'number' ? v : parseFloat(v)
+
+  const points: { timestamp: number; a: number | null; b: number | null }[] = []
+  let i = 0
+  while (i < sorted.length) {
+    const row = sorted[i]
+    const ts = new Date(row.updated_at).getTime()
+    const next = sorted[i + 1]
+    if (next && next.sensor_id !== row.sensor_id && Math.abs(new Date(next.updated_at).getTime() - ts) <= toleranceMs) {
+      const a = row.sensor_id === keyA ? toNum(row.value) : (next.sensor_id === keyA ? toNum(next.value) : null)
+      const b = row.sensor_id === keyB ? toNum(row.value) : (next.sensor_id === keyB ? toNum(next.value) : null)
+      points.push({ timestamp: ts, a, b })
+      i += 2
+    } else {
+      points.push({
+        timestamp: ts,
+        a: row.sensor_id === keyA ? toNum(row.value) : null,
+        b: row.sensor_id === keyB ? toNum(row.value) : null,
+      })
+      i += 1
+    }
+  }
+  return points
+}
+
+export interface AqiPoint {
+  timestamp: number
+  pm25: number | null
+  pm10: number | null
+}
+
+export async function fetchAqiHistory(
+  deviceName: string,
+  pm25SensorId: string,
+  pm10SensorId: string,
+  hours: number = 6
+): Promise<{ success: boolean; data?: AqiPoint[]; error?: string }> {
+  try {
+    const cutoff = new Date()
+    cutoff.setHours(cutoff.getHours() - hours)
+
+    const { data, error } = await supabase
+      .from('sensor_metrics')
+      .select('sensor_id, value, updated_at')
+      .eq('device', deviceName)
+      .in('sensor_id', [pm25SensorId, pm10SensorId])
+      .gte('updated_at', cutoff.toISOString())
+      .order('updated_at', { ascending: true })
+
+    if (error) return { success: false, error: error.message }
+
+    const merged = mergePairedRows(data ?? [], pm25SensorId, pm10SensorId)
+    const points: AqiPoint[] = merged.map(p => ({ timestamp: p.timestamp, pm25: p.a, pm10: p.b }))
+    return { success: true, data: points }
+  } catch (err: any) {
     return { success: false, error: err?.message || String(err) }
   }
 }
@@ -2888,6 +2972,79 @@ export async function fetchRainDailyTotals(
   return { success: true, data: result }
 }
 
+export interface NoiseDayRange {
+  date: string
+  min_db: number
+  max_db: number
+  avg_db: number
+}
+
+export async function fetchNoiseDailyRange(
+  deviceName: string,
+): Promise<{ success: boolean; data?: NoiseDayRange[]; error?: string }> {
+  const { data, error } = await supabase.rpc('get_noise_daily_range', {
+    p_device: deviceName,
+    p_days: 8,
+  })
+
+  if (error) return { success: false, error: error.message }
+
+  const dayMap = new Map<string, { min_db: number; max_db: number; avg_db: number }>()
+  ;(data ?? []).forEach((row: { date_myt: string; min_db: number | string; max_db: number | string; avg_db: number | string }) => {
+    const min = typeof row.min_db === 'number' ? row.min_db : parseFloat(row.min_db as string)
+    const max = typeof row.max_db === 'number' ? row.max_db : parseFloat(row.max_db as string)
+    const avg = typeof row.avg_db === 'number' ? row.avg_db : parseFloat(row.avg_db as string)
+    if (!isNaN(min) && !isNaN(max) && !isNaN(avg)) dayMap.set(row.date_myt, { min_db: min, max_db: max, avg_db: avg })
+  })
+
+  const result: NoiseDayRange[] = []
+  for (let i = 6; i >= 0; i--) {
+    const localMs = Date.now() + 8 * 3600 * 1000 - i * 86400 * 1000
+    const d = new Date(localMs)
+    const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+    const found = dayMap.get(dateStr)
+    result.push({ date: dateStr, min_db: found?.min_db ?? 0, max_db: found?.max_db ?? 0, avg_db: found?.avg_db ?? 0 })
+  }
+
+  return { success: true, data: result }
+}
+
+export interface WindRoseSample {
+  speed: number   // m/s
+  dir: number     // degrees, 0=N clockwise
+}
+
+export async function fetchWindRoseData(
+  deviceName: string,
+  windSpeedSensorId: string,
+  windDirSensorId: string,
+  hours: number = 24
+): Promise<{ success: boolean; data?: WindRoseSample[]; error?: string }> {
+  try {
+    const cutoff = new Date()
+    cutoff.setHours(cutoff.getHours() - hours)
+
+    const { data, error } = await supabase
+      .from('sensor_metrics')
+      .select('sensor_id, value, updated_at')
+      .eq('device', deviceName)
+      .in('sensor_id', [windSpeedSensorId, windDirSensorId])
+      .gte('updated_at', cutoff.toISOString())
+      .order('updated_at', { ascending: true })
+
+    if (error) return { success: false, error: error.message }
+
+    const merged = mergePairedRows(data ?? [], windSpeedSensorId, windDirSensorId)
+    const samples: WindRoseSample[] = merged
+      .filter((p): p is { timestamp: number; a: number; b: number } => p.a !== null && p.b !== null)
+      .map(p => ({ speed: p.a, dir: p.b }))
+
+    return { success: true, data: samples }
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) }
+  }
+}
+
 // ── Sensor presence ─────────────────────────────────────────────────────────
 // Reads device_management.sensor (the provisioned-at-boot JSON, source of truth)
 // and reports which optional sensors a device physically has. Used to decide
@@ -2903,10 +3060,11 @@ export interface SensorPresence {
   wl:      SensorEntry[]
   ambient: SensorEntry[]
   rain:    SensorEntry[]
+  weather: SensorEntry[]
 }
 
 export async function getDeviceSensorPresence(deviceName: string): Promise<SensorPresence> {
-  const absent: SensorPresence = { ec: [], wl: [], ambient: [], rain: [] }
+  const absent: SensorPresence = { ec: [], wl: [], ambient: [], rain: [], weather: [] }
 
   // 1. Get device sensor JSON + MAC for sensor_management lookup
   const { data: devData, error: devError } = await supabase
@@ -2939,6 +3097,7 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
     else if (rawType.includes('wl') || rawType.includes('water')) detected.push({ sensor_id: `wl_${padded}`,   type: 'wl'      })
     else if (rawType.includes('amb'))                             detected.push({ sensor_id: `amb_${padded}`,  type: 'ambient' })
     else if (rawType.includes('rain'))                            detected.push({ sensor_id: `rain_${padded}`, type: 'rain'    })
+    else if (rawType.includes('met'))                             detected.push({ sensor_id: `met_${padded}`,  type: 'weather' })
   }
 
   if (detected.length === 0) return absent
@@ -2958,7 +3117,7 @@ export async function getDeviceSensorPresence(deviceName: string): Promise<Senso
   }
 
   // 5. Assemble presence object
-  const presence: SensorPresence = { ec: [], wl: [], ambient: [], rain: [] }
+  const presence: SensorPresence = { ec: [], wl: [], ambient: [], rain: [], weather: [] }
   for (const d of detected) {
     const entry: SensorEntry = { id: d.sensor_id, name: nameMap[d.sensor_id] || '' }
     const key = d.type as keyof SensorPresence
@@ -3023,7 +3182,7 @@ export async function syncSensorConfigFromPresence(deviceName: string, presence:
   // device-reported sensor IDs. Only clears the timestamp - the row, its
   // thresholds/name, and is_active (owned by the sync_direct_sensors/
   // sync_lora_sensors DB triggers) are untouched.
-  const DETECTABLE_PREFIXES = ['ec_', 'wl_', 'amb_', 'rain_']
+  const DETECTABLE_PREFIXES = ['ec_', 'wl_', 'amb_', 'rain_', 'met_']
   const { data: existingRows } = await supabase
     .from('sensor_config')
     .select('sensor_id, last_detected_at')

@@ -11,6 +11,11 @@ export interface SensorDataHistory {
   amb_temp?: number;     // °C
   amb_humid?: number;    // %
   amb_lux?: number;      // lux
+  met_ws?: number;       // m/s
+  met_wd?: number;       // degrees
+  met_noise?: number;    // dB
+  met_pm25?: number;     // ug/m3
+  met_pm10?: number;     // ug/m3
   updated_at: string;    // ISO
 }
 
@@ -41,7 +46,9 @@ function getStorageKey(deviceName: string | null): string {
 }
 
 // Helper function to load last values from localStorage
-function loadLastValues(deviceName: string | null): { ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number } | null {
+type CachedSensorValues = { ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number; met_ws?: number; met_wd?: number; met_noise?: number; met_pm25?: number; met_pm10?: number };
+
+function loadLastValues(deviceName: string | null): CachedSensorValues | null {
   try {
     const key = getStorageKey(deviceName);
     const saved = localStorage.getItem(key);
@@ -58,6 +65,11 @@ function loadLastValues(deviceName: string | null): { ec_val: number; watertemp:
           amb_temp: data.amb_temp,
           amb_humid: data.amb_humid,
           amb_lux: data.amb_lux,
+          met_ws: data.met_ws,
+          met_wd: data.met_wd,
+          met_noise: data.met_noise,
+          met_pm25: data.met_pm25,
+          met_pm10: data.met_pm10,
         };
       }
     }
@@ -68,7 +80,7 @@ function loadLastValues(deviceName: string | null): { ec_val: number; watertemp:
 }
 
 // Helper function to save last values to localStorage
-function saveLastValues(deviceName: string | null, values: { ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number }) {
+function saveLastValues(deviceName: string | null, values: CachedSensorValues) {
   try {
     const key = getStorageKey(deviceName);
     localStorage.setItem(key, JSON.stringify({
@@ -115,7 +127,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   const clientRef = useRef<MqttClient | null>(null);
   const forgettingRef = useRef(false);
 
-  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number }>({
+  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number; met_ws?: number; met_wd?: number; met_noise?: number; met_pm25?: number; met_pm10?: number }>({
     ec_val: 0, watertemp: 0, waterlevel: 0,
   });
 
@@ -155,6 +167,11 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
         amb_temp: lastValues.amb_temp,
         amb_humid: lastValues.amb_humid,
         amb_lux: lastValues.amb_lux,
+        met_ws: lastValues.met_ws,
+        met_wd: lastValues.met_wd,
+        met_noise: lastValues.met_noise,
+        met_pm25: lastValues.met_pm25,
+        met_pm10: lastValues.met_pm10,
         updated_at: new Date().toISOString(),
       }]);
     } else {
@@ -302,6 +319,15 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             updated = true;
           }
 
+          if (jsonData.met !== undefined && typeof jsonData.met === 'object') {
+            if (jsonData.met.ws !== undefined) latestDataRef.current.met_ws = Number(jsonData.met.ws);
+            if (jsonData.met.wd !== undefined) latestDataRef.current.met_wd = Number(jsonData.met.wd);
+            if (jsonData.met.noise !== undefined) latestDataRef.current.met_noise = Number(jsonData.met.noise);
+            if (jsonData.met.pm25 !== undefined) latestDataRef.current.met_pm25 = Number(jsonData.met.pm25);
+            if (jsonData.met.pm10 !== undefined) latestDataRef.current.met_pm10 = Number(jsonData.met.pm10);
+            updated = true;
+          }
+
           if (jsonData.rain !== undefined) {
             const rainValue = Number(jsonData.rain);
             if (!Number.isNaN(rainValue)) setRainfall(rainValue);
@@ -333,6 +359,11 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             amb_temp: latestDataRef.current.amb_temp,
             amb_humid: latestDataRef.current.amb_humid,
             amb_lux: latestDataRef.current.amb_lux,
+            met_ws: latestDataRef.current.met_ws,
+            met_wd: latestDataRef.current.met_wd,
+            met_noise: latestDataRef.current.met_noise,
+            met_pm25: latestDataRef.current.met_pm25,
+            met_pm10: latestDataRef.current.met_pm10,
             updated_at: new Date().toISOString(),
           };
 
@@ -344,6 +375,11 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             amb_temp: latestDataRef.current.amb_temp,
             amb_humid: latestDataRef.current.amb_humid,
             amb_lux: latestDataRef.current.amb_lux,
+            met_ws: latestDataRef.current.met_ws,
+            met_wd: latestDataRef.current.met_wd,
+            met_noise: latestDataRef.current.met_noise,
+            met_pm25: latestDataRef.current.met_pm25,
+            met_pm10: latestDataRef.current.met_pm10,
           });
 
           setDataHistory((prev) => {
