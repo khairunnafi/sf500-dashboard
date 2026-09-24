@@ -19,6 +19,7 @@ import RelayControlCard from '@/components/RelayControlCard';
 import ScheduleManager from '@/components/Schedule.tsx';
 import AlarmsCard from '@/components/alarms-card';
 import AnalyticsCard from '@/components/AnalyticsCard';
+import ForecastCard from '@/components/ForecastCard';
 import { useAlarms, type WlSensorReading } from '@/hooks/use-alarms';
 import { useLayoutConfig } from '@/hooks/useLayoutConfig';
 import { LayoutEditor } from '@/components/LayoutEditor';
@@ -1043,6 +1044,14 @@ const Dashboard = () => {
             sensorPresence={sensorPresence}
             ecThreshold={ecThreshold}
             ecTarget={ecTarget}
+          />
+        );
+
+      case 'forecast':
+        return (
+          <ForecastCard
+            key="forecast"
+            deviceName={selectedDeviceName}
           />
         );
 
