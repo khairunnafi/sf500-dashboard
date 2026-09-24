@@ -877,6 +877,7 @@ const Dashboard = () => {
     deviceStatus: deviceStatus.status,
     ecThreshold,
     waterLevelSensors,
+    waterLevelSensorsReady: sensorPresence !== null,
     deviceName: selectedDeviceName,
     currentUserName: currentProfile?.full_name ?? currentProfile?.name ?? null,
     notificationsEnabled,
