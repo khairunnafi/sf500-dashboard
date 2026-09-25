@@ -2981,10 +2981,12 @@ export interface NoiseDayRange {
 
 export async function fetchNoiseDailyRange(
   deviceName: string,
+  sensorId: string = 'no_35',
 ): Promise<{ success: boolean; data?: NoiseDayRange[]; error?: string }> {
   const { data, error } = await supabase.rpc('get_noise_daily_range', {
     p_device: deviceName,
     p_days: 8,
+    p_sensor_id: sensorId,
   })
 
   if (error) return { success: false, error: error.message }

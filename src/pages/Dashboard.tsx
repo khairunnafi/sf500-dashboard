@@ -977,6 +977,7 @@ const Dashboard = () => {
         return (
           <NoiseCard
             key={card.instanceId}
+            sensorId={card.sensorId}
             sensorName={card.sensorName}
             deviceName={selectedDeviceName}
             sensorData={displayData}

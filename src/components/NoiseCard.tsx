@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
 import { useState, useEffect } from 'react';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
-import { fetchNoiseDailyRange } from '@/lib/supabase';
+import { fetchNoiseDailyRange, sensorNumericId } from '@/lib/supabase';
 
 interface DayNoise {
   date: string;
@@ -73,10 +73,14 @@ function buildRollingWeek(): DayNoise[] {
 interface NoiseCardProps {
   deviceName?: string | null;
   sensorData?: SensorDataHistory[] | null;
+  sensorId?: string;
   sensorName?: string;
 }
 
-const NoiseCard = ({ deviceName, sensorData, sensorName }: NoiseCardProps) => {
+const NoiseCard = ({ deviceName, sensorData, sensorId, sensorName }: NoiseCardProps) => {
+  const numericId = sensorId ? sensorNumericId(sensorId) : '35';
+  const noSensorId = `no_${numericId}`;
+
   const [chartData, setChartData] = useState<DayNoise[]>(buildRollingWeek);
   const [isFetching, setIsFetching] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -86,7 +90,7 @@ const NoiseCard = ({ deviceName, sensorData, sensorName }: NoiseCardProps) => {
 
     const load = async () => {
       setIsFetching(true);
-      const result = await fetchNoiseDailyRange(deviceName);
+      const result = await fetchNoiseDailyRange(deviceName, noSensorId);
       setIsFetching(false);
 
       const skeleton = buildRollingWeek();
@@ -102,7 +106,7 @@ const NoiseCard = ({ deviceName, sensorData, sensorName }: NoiseCardProps) => {
     load();
     const iv = setInterval(load, 5 * 60 * 1000);
     return () => clearInterval(iv);
-  }, [deviceName]);
+  }, [deviceName, noSensorId]);
 
   const latest = sensorData && sensorData.length > 0 ? sensorData[0] : null;
   const liveDb = latest?.met_noise ?? null;

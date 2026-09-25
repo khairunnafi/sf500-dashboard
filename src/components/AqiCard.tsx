@@ -189,27 +189,30 @@ const AqiCard = ({ sensorData, deviceName, sensorId, sensorName }: AqiCardProps)
               </div>
             </CardTitle>
 
-            {/* Pollutant pills */}
-            <div className="relative grid grid-cols-2 bg-white border border-gray-200 rounded-full overflow-hidden">
-              <div
-                className="absolute inset-y-0.5 left-0 rounded-full bg-primary shadow-sm"
-                style={{
-                  width: 'calc(100% / 2)',
-                  transform: `translateX(calc(${selectedIndex} * 100%))`,
-                  transition: 'transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-                }}
-              />
-              {metrics.map((metric) => (
-                <button
-                  key={metric}
-                  onClick={() => handleMetricChange(metric)}
-                  className={`relative z-10 px-3 py-1.5 text-xs text-center transition-colors duration-300 ${
-                    selectedMetric === metric ? 'text-primary-foreground font-bold' : 'text-muted-foreground font-medium'
-                  }`}
-                >
-                  {POLLUTANT_LABEL[metric]}
-                </button>
-              ))}
+            <div className="flex items-center gap-3">
+              {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+              {/* Pollutant pills */}
+              <div className="relative grid grid-cols-2 bg-white border border-gray-200 rounded-full overflow-hidden">
+                <div
+                  className="absolute inset-y-0.5 left-0 rounded-full bg-primary shadow-sm"
+                  style={{
+                    width: 'calc(100% / 2)',
+                    transform: `translateX(calc(${selectedIndex} * 100%))`,
+                    transition: 'transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
+                  }}
+                />
+                {metrics.map((metric) => (
+                  <button
+                    key={metric}
+                    onClick={() => handleMetricChange(metric)}
+                    className={`relative z-10 px-3 py-1.5 text-xs text-center transition-colors duration-300 ${
+                      selectedMetric === metric ? 'text-primary-foreground font-bold' : 'text-muted-foreground font-medium'
+                    }`}
+                  >
+                    {POLLUTANT_LABEL[metric]}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </CardHeader>

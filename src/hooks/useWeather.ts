@@ -135,7 +135,7 @@ export function useWeatherForecast(
     const c = city?.trim() ?? '';
     const s = state?.trim() ?? '';
     const cn = country?.trim() ?? '';
-    if (!c && !s && !cn) return;
+    if (!c && !s && !cn) { setData({ days: [], isLoading: false }); return; }
 
     const cacheKey = `wxf5b_${c}_${s}_${cn}`;
 
@@ -202,7 +202,7 @@ export function useWeather(
     const c = city?.trim() ?? '';
     const s = state?.trim() ?? '';
     const cn = country?.trim() ?? '';
-    if (!c && !s && !cn) return;
+    if (!c && !s && !cn) { setData({ weatherCode: null, temperature: null, isDay: true, isLoading: false }); return; }
 
     const cacheKey = `wx_${c}_${s}_${cn}`;
 
