@@ -287,6 +287,20 @@ function offsetMonth(year: number, month: number, delta: number): { year: number
   return { year: d.getFullYear(), month: d.getMonth() + 1 }
 }
 
+// Raw sensor_metrics retention is 30 days (see the analytics-daily-rollup
+// migration) — a day older than that has a correct heatmap percentage
+// (from the rollup) but no raw readings left to draw a detail chart from.
+const RAW_RETENTION_DAYS = 30
+
+function isOlderThanRawRetention(dateStr: string): boolean {
+  const [yr, mo, da] = dateStr.split('-').map(Number)
+  const cellDate = new Date(yr, mo - 1, da)
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - RAW_RETENTION_DAYS)
+  cutoff.setHours(0, 0, 0, 0)
+  return cellDate < cutoff
+}
+
 function buildCalendarGrid(year: number, month: number): (number | null)[] {
   const firstDay    = new Date(year, month - 1, 1).getDay()
   const daysInMonth = new Date(year, month, 0).getDate()
@@ -484,8 +498,10 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
       {loading ? (
         <div className="h-36 rounded-lg bg-muted animate-pulse" />
       ) : vals.length === 0 ? (
-        <div className="h-36 flex items-center justify-center text-xs text-muted-foreground">
-          No readings for this day
+        <div className="h-36 flex items-center justify-center text-xs text-muted-foreground text-center px-4">
+          {isOlderThanRawRetention(date)
+            ? `Detailed view only available for the last ${RAW_RETENTION_DAYS} days`
+            : 'No readings for this day'}
         </div>
       ) : (
         <div className="h-36">
