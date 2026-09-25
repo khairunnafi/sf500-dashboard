@@ -24,4 +24,5 @@ export const STORAGE_KEYS = {
   ANALYTICS_VISIBLE_METRICS: 'analytics_visible_metrics',
   AQI_CHART_RANGE: 'aqi_chart_range',
   AQI_SELECTED_METRIC: 'aqi_selected_metric',
+  WIND_ROSE_RANGE: 'wind_rose_range',
 } as const;

@@ -3,9 +3,14 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useState, useEffect, useMemo } from 'react';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 import { fetchWindRoseData, sensorNumericId, WindRoseSample } from '@/lib/supabase';
+import { STORAGE_KEYS } from '@/lib/storage-keys';
 
 const COMPASS_SECTORS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const SECTOR_WIDTH_DEG = 45;
+
+type WindRange = '1h' | '24h';
+const RANGE_HOURS: Record<WindRange, number> = { '1h': 1, '24h': 24 };
+const RANGES: WindRange[] = ['1h', '24h'];
 
 // Speed bins matching the reference design — flag for adjustment once real
 // farm wind-speed data is available (may be too fine-grained for outdoor use).
@@ -54,13 +59,17 @@ const WindRoseCard = ({ deviceName, sensorData, sensorId, sensorName }: WindRose
 
   const [samples, setSamples] = useState<WindRoseSample[]>([]);
   const [isFetching, setIsFetching] = useState(false);
+  const [range, setRange] = useState<WindRange>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.WIND_ROSE_RANGE);
+    return saved === '1h' || saved === '24h' ? saved : '24h';
+  });
 
   useEffect(() => {
     if (!deviceName) { setSamples([]); return; }
 
     const load = async () => {
       setIsFetching(true);
-      const result = await fetchWindRoseData(deviceName, wsSensorId, wdSensorId, 24);
+      const result = await fetchWindRoseData(deviceName, wsSensorId, wdSensorId, RANGE_HOURS[range]);
       setIsFetching(false);
       if (result.success && result.data) setSamples(result.data);
       else setSamples([]);
@@ -69,12 +78,22 @@ const WindRoseCard = ({ deviceName, sensorData, sensorId, sensorName }: WindRose
     load();
     const interval = setInterval(load, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [deviceName, wsSensorId, wdSensorId]);
+  }, [deviceName, wsSensorId, wdSensorId, range]);
+
+  const handleRangeChange = (r: WindRange) => {
+    setRange(r);
+    localStorage.setItem(STORAGE_KEYS.WIND_ROSE_RANGE, r);
+  };
+  const selectedRangeIndex = RANGES.indexOf(range);
 
   // counts[sector][bin]
   const counts = useMemo(() => {
     const grid = Array.from({ length: 8 }, () => Array(SPEED_BINS.length).fill(0));
     for (const s of samples) {
+      // Calm readings (0 m/s) report direction as 0deg/North by sensor
+      // convention, not a real measured direction — counting them would
+      // skew every window's baseline toward North on still days.
+      if (s.speed === 0) continue;
       const si = sectorIndex(s.dir);
       const bi = speedBinIndex(s.speed);
       if (bi >= 0) grid[si][bi]++;
@@ -109,7 +128,30 @@ const WindRoseCard = ({ deviceName, sensorData, sensorId, sensorName }: WindRose
               {sensorName && <p className="text-xs text-muted-foreground mt-0.5 font-normal">{sensorName}</p>}
             </div>
           </CardTitle>
-          {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+          <div className="flex items-center gap-3">
+            {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+            <div className="relative grid grid-cols-2 bg-white border border-gray-200 rounded-full overflow-hidden">
+              <div
+                className="absolute inset-y-0.5 left-0 rounded-full bg-primary shadow-sm"
+                style={{
+                  width: 'calc(100% / 2)',
+                  transform: `translateX(calc(${selectedRangeIndex} * 100%))`,
+                  transition: 'transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
+                }}
+              />
+              {RANGES.map((r) => (
+                <button
+                  key={r}
+                  onClick={() => handleRangeChange(r)}
+                  className={`relative z-10 px-3 py-1.5 text-xs text-center transition-colors duration-300 ${
+                    range === r ? 'text-primary-foreground font-bold' : 'text-muted-foreground font-medium'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </CardHeader>
 
@@ -166,9 +208,8 @@ const WindRoseCard = ({ deviceName, sensorData, sensorId, sensorName }: WindRose
         </div>
 
         <div className="text-sm text-muted-foreground font-medium border-t border-gray-300 pt-4">
-          <div className="flex justify-between">
-            <span>{samples.length} readings</span>
-            <span>Range: 24h</span>
+          <div className="flex justify-end">
+            <span>Range: {range}</span>
           </div>
         </div>
       </CardContent>
