@@ -55,9 +55,13 @@ export const CARD_REGISTRY: CardDefinition[] = [
   { id: 'wl',        title: 'Water Level',    perSensor: true  },
   { id: 'ambient',   title: 'Ambient',        perSensor: true  },
   { id: 'rain',      title: 'Rain',           perSensor: true  },
+  { id: 'aqi',       title: 'Air Quality',    perSensor: true  },
+  { id: 'noise',     title: 'Noise Level',    perSensor: true  },
+  { id: 'windrose',  title: 'Wind',           perSensor: true  },
   { id: 'relay',     title: 'Manual Control', perSensor: false },
   { id: 'alarms',    title: 'Alarms',         perSensor: false },
   { id: 'analytics', title: 'Analytics',      perSensor: false, defaultVisible: false },
+  { id: 'forecast',  title: '5-Day Forecast', perSensor: false, defaultVisible: false },
 ]
 
 // ─── Builder ──────────────────────────────────────────────────────────────────
@@ -87,10 +91,31 @@ export function buildCardInstances(presence: SensorPresence): CardInstance[] {
     instances.push({ instanceId: sensorId, definitionId: 'rain', sensorId, title: 'Rain', sensorName: name(n) })
   }
 
+  // One weather-station presence entry fans out to four card instances
+  // (unlike every other perSensor type, which is a 1:1 entry-to-card mapping).
+  // The old Ambient sensor takes priority for the shared temp/humid/lux Ambient
+  // card (matches firmware's readSensors() precedence) — if a device somehow
+  // reports both, skip the weather station's duplicate 'ambient' instance
+  // rather than rendering two Ambient cards for one device. weatherAmbientAdded
+  // also caps it at one Ambient card when a device has multiple weather-station
+  // sensors (the admin panel's manual add allows IDs 33-35) and none is real
+  // Ambient — only the first sorted weather sensor gets the Ambient instance.
+  let weatherAmbientAdded = false
+  for (const { id: sensorId, name: n } of [...presence.weather].sort((a, b) => a.id.localeCompare(b.id))) {
+    if (presence.ambient.length === 0 && !weatherAmbientAdded) {
+      instances.push({ instanceId: `${sensorId}_ambient`, definitionId: 'ambient', sensorId, title: 'Ambient', sensorName: name(n) })
+      weatherAmbientAdded = true
+    }
+    instances.push({ instanceId: `${sensorId}_aqi`,      definitionId: 'aqi',      sensorId, title: 'Air Quality',  sensorName: name(n) })
+    instances.push({ instanceId: `${sensorId}_noise`,    definitionId: 'noise',    sensorId, title: 'Noise Level',  sensorName: name(n) })
+    instances.push({ instanceId: `${sensorId}_windrose`, definitionId: 'windrose', sensorId, title: 'Wind',         sensorName: name(n) })
+  }
+
   // Fixed cards — always one
   instances.push({ instanceId: 'relay',     definitionId: 'relay',     title: 'Manual Control' })
   instances.push({ instanceId: 'alarms',    definitionId: 'alarms',    title: 'Alarms'         })
   instances.push({ instanceId: 'analytics', definitionId: 'analytics', title: 'Analytics', defaultVisible: false })
+  instances.push({ instanceId: 'forecast',  definitionId: 'forecast',  title: '5-Day Forecast', defaultVisible: false })
 
   return instances
 }

@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useState, useEffect } from 'react';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
-import { fetchAmbientHistory, History24hData } from '@/lib/supabase';
+import { fetchAmbientHistory, History24hData, sensorNumericId } from '@/lib/supabase';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
 
 type ChartRange = '6h' | '12h' | '24h';
@@ -20,11 +20,13 @@ const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> =
   '24h': { hours: 24, slotMinutes: 30 },
 };
 
-const METRIC_CONFIG: Record<AmbientMetric, { label: string; sensorId: 'at_20' | 'ah_20' | 'al_20'; unit: string }> = {
-  temp:  { label: 'Temp',  sensorId: 'at_20', unit: '°C'  },
-  humid: { label: 'Humid', sensorId: 'ah_20', unit: '%'   },
-  lux:   { label: 'Lux',   sensorId: 'al_20', unit: 'lux' },
-};
+function buildMetricConfig(numericId: string): Record<AmbientMetric, { label: string; sensorId: string; unit: string }> {
+  return {
+    temp:  { label: 'Temp',  sensorId: `at_${numericId}`, unit: '°C'  },
+    humid: { label: 'Humid', sensorId: `ah_${numericId}`, unit: '%'   },
+    lux:   { label: 'Lux',   sensorId: `al_${numericId}`, unit: 'lux' },
+  };
+}
 
 interface ChartPoint {
   timestamp: number;
@@ -50,8 +52,11 @@ const AmbientCard = ({
   deviceName,
   loading = false,
   error = null,
+  sensorId,
   sensorName,
 }: AmbientCardProps) => {
+  const numericId = sensorId ? sensorNumericId(sensorId) : '20';
+  const METRIC_CONFIG = buildMetricConfig(numericId);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [historyData, setHistoryData] = useState<History24hData[] | null>(null);
   const [chartRange, setChartRange] = useState<ChartRange>(() => {

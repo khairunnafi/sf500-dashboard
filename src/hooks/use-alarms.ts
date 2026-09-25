@@ -297,6 +297,11 @@ interface UseAlarmsParams {
   deviceStatus: 'online' | 'offline' | 'connecting';
   ecThreshold: { min: number; max: number };
   waterLevelSensors: WlSensorReading[];
+  // True once the async sensor-presence fetch (Dashboard.tsx's `sensorPresence`)
+  // has resolved at least once. waterLevelSensors is [] (not "one missing
+  // sensor") until then, which is a different signal than "not ready" for
+  // dataReady below to notice on its own — see the dataReady comment.
+  waterLevelSensorsReady: boolean;
   deviceName: string | null;
   currentUserName?: string | null;
   notificationsEnabled?: boolean;
@@ -310,6 +315,7 @@ export function useAlarms({
   deviceStatus,
   ecThreshold,
   waterLevelSensors,
+  waterLevelSensorsReady,
   deviceName,
   currentUserName,
   notificationsEnabled,
@@ -419,11 +425,18 @@ export function useAlarms({
   }, [ecMs, sensorStatus, autoDosingInfo, deviceStatus, deviceName, ecThreshold, waterLevelSensors]);
 
   // Live signals load in stages after mount/device-switch (deviceStatus starts
-  // 'connecting', sensorStatus starts null). Until both have reported real
-  // data at least once, activeAlarmIds is a conservative undercount — treat
-  // any hydrated-but-not-yet-reconfirmed alarm as "still open" rather than
-  // resolving it on incomplete information.
-  const dataReady = deviceStatus !== 'connecting' && sensorStatus !== null;
+  // 'connecting', sensorStatus starts null, waterLevelSensors is [] until the
+  // separate async sensorPresence fetch resolves). Until all three have
+  // reported real data at least once, activeAlarmIds is a conservative
+  // undercount — treat any hydrated-but-not-yet-reconfirmed alarm as "still
+  // open" rather than resolving it on incomplete information. Without
+  // waterLevelSensorsReady here, MQTT (sensorStatus/deviceStatus) arriving
+  // before the Supabase sensor-presence fetch resolves — common, since it's
+  // usually the faster of the two — would flip dataReady true while
+  // waterLevelSensors was still [], falsely "resolving" any already-open
+  // wl_sensor_missing alarm and then re-triggering it moments later as a
+  // brand-new event (wiping any prior ack) once presence data arrived.
+  const dataReady = deviceStatus !== 'connecting' && sensorStatus !== null && waterLevelSensorsReady;
 
   // Handle alarm lifecycle transitions
   useEffect(() => {

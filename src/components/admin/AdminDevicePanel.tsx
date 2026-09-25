@@ -96,6 +96,7 @@ const SENSOR_TYPES = [
   { value: 'wl',   label: 'Water Level (wl)', min: 13, max: 15, fixed: false },
   { value: 'amb',  label: 'Ambient (amb)',     min: 20, max: 22, fixed: false },
   { value: 'rain', label: 'Rain Sensor (rain)',min: 30, max: 30, fixed: true  },
+  { value: 'met',  label: 'Weather Station (met)', min: 33, max: 35, fixed: false },
 ];
 
 // Business rule: every device ships with exactly one wired EC and one wired
@@ -696,14 +697,14 @@ const AdminDevicePanel: React.FC = () => {
     refreshSensorPresence(device.device);
   };
 
-  // getDeviceSensorPresence() only ever parses ec/wl/amb/rain out of
+  // getDeviceSensorPresence() only ever parses ec/wl/amb/rain/met out of
   // device_management.sensor (firmware's Modbus/LoRa scan result) — relay
   // (r_xx) and pH (ph_xx) are valid SENSOR_TYPES an admin can add below, but
   // presence-detection structurally can never confirm or deny them. Exempt
   // those prefixes from the "hide undetected" filter entirely instead of
   // permanently hiding every relay/pH row the moment it's added.
   const isDetectableType = (sensorId: string) =>
-    sensorId.startsWith('ec_') || sensorId.startsWith('wl_') || sensorId.startsWith('amb_') || sensorId.startsWith('rain_');
+    sensorId.startsWith('ec_') || sensorId.startsWith('wl_') || sensorId.startsWith('amb_') || sensorId.startsWith('rain_') || sensorId.startsWith('met_');
   const detectedSensors = selected?.sensors.filter((s) => s.last_detected_at || !isDetectableType(s.sensor_id)) ?? [];
 
   return (
