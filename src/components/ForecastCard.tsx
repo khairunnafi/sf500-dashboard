@@ -126,8 +126,8 @@ const ForecastCard = ({ deviceName }: ForecastCardProps) => {
                 </div>
                 <WeatherAnimation weatherCode={d.weatherCode} isDay width={64} height={42} />
                 <div className="flex flex-col items-center -mt-1">
-                  <span className="text-[11px] text-muted-foreground">{weatherCodeLabel(d.weatherCode)}</span>
-                  <span className="text-sm font-semibold text-blue-500">{d.precipProbability}%</span>
+                  <span className="text-[10px] leading-tight text-center text-muted-foreground w-16">{weatherCodeLabel(d.weatherCode)}</span>
+                  <span className="text-sm font-semibold text-blue-500 mt-0.5">{d.precipProbability}%</span>
                 </div>
                 {d.usAqi != null && (
                   <div className="flex flex-col items-center gap-0.5">
