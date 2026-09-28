@@ -55,12 +55,12 @@ const NO_DEVICE_TOAST = {
   variant: "destructive" as const,
 };
 
+// One tank config (height + capacity) per WL sensor ID (e.g. 'wl_13').
+interface TankConfig { tankHeightMm: number; maxCapacityLitres: number }
+const DEFAULT_TANK_CONFIG: TankConfig = { tankHeightMm: 200, maxCapacityLitres: 0 };
+
 const Dashboard = () => {
-  const [tankHeightMm, setTankHeightMm] = useState(200);
-  const [maxCapacityLitres, setMaxCapacityLitres] = useState(() => {
-    const saved = localStorage.getItem('tankMaxCapacityLitres');
-    return saved ? parseFloat(saved) : 0;
-  });
+  const [wlConfigs, setWlConfigs] = useState<Record<string, TankConfig>>({});
   const [lastUpdate, setLastUpdate] = useState(new Date());
   const [showLoadingAnimation, setShowLoadingAnimation] = useState(false);
   const [ecThreshold, setECThreshold] = useState({ min: 1.2, max: 4.0 });
@@ -428,18 +428,22 @@ const Dashboard = () => {
   useEffect(() => {
     if (!selectedDeviceName) {
       // Reset to defaults if no device selected
-      setTankHeightMm(200);
+      setWlConfigs({});
       setECThreshold({ min: 1.2, max: 4.0 });
       setSensorPresence(null);
       return;
     }
 
+    // Tank configs are keyed by sensor ID only ('wl_13'), so they must not survive a
+    // device switch — a device whose sensor_config row doesn't exist yet would
+    // otherwise inherit the previous device's height/capacity.
+    setWlConfigs({});
+
     getDeviceSensorPresence(selectedDeviceName).then(setSensorPresence);
 
     const loadConfigs = async () => {
-      const [ecResult, wlResult, deviceConfigResult, mixingPumpResult, plugResult] = await Promise.all([
+      const [ecResult, deviceConfigResult, mixingPumpResult, plugResult] = await Promise.all([
         getECConfig(selectedDeviceName),
-        getWaterLevelConfig(selectedDeviceName),
         getDeviceAutoDosingConfig(selectedDeviceName),
         getDeviceMixingPump(selectedDeviceName),
         getTasmotaPlugConfig(selectedDeviceName),
@@ -447,13 +451,6 @@ const Dashboard = () => {
 
       if (ecResult.success && ecResult.min !== undefined && ecResult.max !== undefined) {
         setECThreshold({ min: ecResult.min, max: ecResult.max });
-      }
-      if (wlResult.success) {
-        if (wlResult.tankMax !== undefined) setTankHeightMm(wlResult.tankMax);
-        if (wlResult.tankCapacityLitres !== undefined) {
-          setMaxCapacityLitres(wlResult.tankCapacityLitres);
-          localStorage.setItem('tankMaxCapacityLitres', String(wlResult.tankCapacityLitres));
-        }
       }
       if (deviceConfigResult.success) {
         if (deviceConfigResult.auto_dosing !== undefined) setAutoDosingEnabled(deviceConfigResult.auto_dosing);
@@ -473,7 +470,46 @@ const Dashboard = () => {
 
     loadConfigs();
   }, [selectedDeviceName]);
-  
+
+  // Fetch tank config (height + capacity) per WL sensor once presence resolves —
+  // a multi-tank device needs one independent config per sensor_id, not a single
+  // device-wide value.
+  useEffect(() => {
+    const wlEntries = sensorPresence?.wl ?? [];
+    if (!selectedDeviceName || wlEntries.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const results = await Promise.all(wlEntries.map(e => getWaterLevelConfig(selectedDeviceName, e.id)));
+      if (cancelled) return;
+      setWlConfigs(prev => {
+        const next = { ...prev };
+        wlEntries.forEach((entry, i) => {
+          const r = results[i];
+          next[entry.id] = {
+            tankHeightMm: r.success && r.tankMax !== undefined ? r.tankMax : (prev[entry.id]?.tankHeightMm ?? DEFAULT_TANK_CONFIG.tankHeightMm),
+            maxCapacityLitres: r.success && r.tankCapacityLitres !== undefined ? r.tankCapacityLitres : (prev[entry.id]?.maxCapacityLitres ?? DEFAULT_TANK_CONFIG.maxCapacityLitres),
+          };
+        });
+        return next;
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [selectedDeviceName, sensorPresence]);
+
+  const getWlConfig = useCallback((sensorId?: string): TankConfig => {
+    if (!sensorId) return DEFAULT_TANK_CONFIG;
+    return wlConfigs[sensorId] ?? DEFAULT_TANK_CONFIG;
+  }, [wlConfigs]);
+
+  // Lowest Modbus ID = the dosing/mixing tank (matches firmware's own primary-WL
+  // rule) — used wherever a single device-wide tank value is still needed
+  // (RelayControlCard's refill-plug display).
+  const primaryWlSensorId = useMemo(() => {
+    const entries = sensorPresence?.wl ?? [];
+    if (entries.length === 0) return undefined;
+    return [...entries].sort((a, b) => parseInt(sensorNumericId(a.id), 10) - parseInt(sensorNumericId(b.id), 10))[0].id;
+  }, [sensorPresence]);
+
   // Check if device is online based on MQTT data freshness
   // - If no device selected: offline
   // - If device selected but no message received yet: connecting (first 5s)
@@ -723,13 +759,12 @@ const Dashboard = () => {
     }
   };
 
-  const handleTankConfigChange = async (newHeight: number, newCapacity: number) => {
-    setTankHeightMm(newHeight);
-    setMaxCapacityLitres(newCapacity);
-    localStorage.setItem('tankMaxCapacityLitres', String(newCapacity));
+  const handleTankConfigChange = async (sensorId: string, newHeight: number, newCapacity: number) => {
+    const prevConfig = getWlConfig(sensorId);
+    setWlConfigs(prev => ({ ...prev, [sensorId]: { tankHeightMm: newHeight, maxCapacityLitres: newCapacity } }));
     if (selectedDeviceName) {
       const { saveTankConfig } = await import('@/lib/supabase');
-      const result = await saveTankConfig(selectedDeviceName, newHeight, newCapacity);
+      const result = await saveTankConfig(selectedDeviceName, newHeight, newCapacity, sensorId);
       if (result.success) {
         toast({
           title: "Tank settings updated",
@@ -741,11 +776,14 @@ const Dashboard = () => {
           description: result.error || "Could not save tank configuration.",
           variant: "destructive",
         });
-        const wlResult = await getWaterLevelConfig(selectedDeviceName);
-        if (wlResult.success) {
-          if (wlResult.tankMax !== undefined) setTankHeightMm(wlResult.tankMax);
-          if (wlResult.tankCapacityLitres !== undefined) setMaxCapacityLitres(wlResult.tankCapacityLitres);
-        }
+        const wlResult = await getWaterLevelConfig(selectedDeviceName, sensorId);
+        setWlConfigs(prev => ({
+          ...prev,
+          [sensorId]: {
+            tankHeightMm: wlResult.success && wlResult.tankMax !== undefined ? wlResult.tankMax : prevConfig.tankHeightMm,
+            maxCapacityLitres: wlResult.success && wlResult.tankCapacityLitres !== undefined ? wlResult.tankCapacityLitres : prevConfig.maxCapacityLitres,
+          },
+        }));
       }
     } else {
       toast({
@@ -844,31 +882,40 @@ const Dashboard = () => {
     }
   };
 
-  // Compatibility shim: wraps today's single water-level reading into the
-  // array shape use-alarms.ts now expects. One element until the companion
-  // workstream (firmware + MQTT payload + per-sensor config, tracked
-  // separately) supplies real multi-sensor data — see
-  // docs/superpowers/specs/2026-07-27-multi-wl-sensor-alerts-design.md.
-  //
-  // Empty until sensorPresence resolves at least once: sensorPresence starts
-  // null on mount/device-switch, and falling back to a synthetic 'wl' id
-  // during that window used to fire wl_sensor_missing under a different
-  // trackingKey than the real sensorId (e.g. 'wl_13') moments later —
-  // duplicate alarm rows + duplicate notifications for one real condition.
+  // One entry per detected WL sensor (multi-tank support). Empty until
+  // sensorPresence resolves at least once: sensorPresence starts null on
+  // mount/device-switch, and falling back to a synthetic 'wl' id during that
+  // window used to fire wl_sensor_missing under a different trackingKey than
+  // the real sensorId (e.g. 'wl_13') moments later — duplicate alarm rows +
+  // duplicate notifications for one real condition.
   const waterLevelSensors = useMemo<WlSensorReading[]>(() => {
     if (sensorPresence === null) return [];
-    const wlEntry = sensorPresence.wl?.[0];
-    const latestWl = dataHistory.length > 0 ? dataHistory[0].waterlevel : null;
-    return [{
-      sensorId: wlEntry?.id ?? 'wl',
-      sensorName: wlEntry?.name || undefined,
-      present: sensorStatus?.wl ?? false,
-      value: latestWl,
-      minThreshold: waterlevelMin,
-      tankHeightMm,
-      maxCapacityLitres,
-    }];
-  }, [sensorPresence, dataHistory, sensorStatus, waterlevelMin, tankHeightMm, maxCapacityLitres]);
+    const wlEntries = sensorPresence.wl;
+    if (wlEntries.length === 0) return [];
+    const latest = dataHistory.length > 0 ? dataHistory[0] : null;
+    return wlEntries.map((entry) => {
+      const isPrimary = entry.id === primaryWlSensorId;
+      const bareId = sensorNumericId(entry.id);
+      const byId = latest?.waterlevelsBySensorId;
+      const value = byId?.[bareId] !== undefined
+        ? byId[bareId]
+        : (isPrimary && latest ? latest.waterlevel : null);
+      // The primary sensor has a real boot-time presence flag from firmware
+      // (sensorStatus.wl); extras have no such flag yet, so derive "still
+      // reporting" from whether this cycle's live payload included its ID.
+      const present = isPrimary ? (sensorStatus?.wl ?? false) : byId?.[bareId] !== undefined;
+      const config = getWlConfig(entry.id);
+      return {
+        sensorId: entry.id,
+        sensorName: entry.name || undefined,
+        present,
+        value,
+        minThreshold: waterlevelMin,
+        tankHeightMm: config.tankHeightMm,
+        maxCapacityLitres: config.maxCapacityLitres,
+      };
+    });
+  }, [sensorPresence, dataHistory, sensorStatus, waterlevelMin, primaryWlSensorId, getWlConfig]);
 
   const { alarmEvents, ackAlarm, dataReady: alarmsDataReady } = useAlarms({
     dataHistory,
@@ -919,7 +966,8 @@ const Dashboard = () => {
           />
         );
 
-      case 'wl':
+      case 'wl': {
+        const wlConfig = getWlConfig(card.sensorId);
         return (
           <WaterLevelCard
             key={card.instanceId}
@@ -927,15 +975,18 @@ const Dashboard = () => {
             sensorName={card.sensorName}
             deviceName={selectedDeviceName}
             isConnected={isConn}
-            tankHeightMm={tankHeightMm}
-            maxCapacityLitres={maxCapacityLitres}
+            tankHeightMm={wlConfig.tankHeightMm}
+            maxCapacityLitres={wlConfig.maxCapacityLitres}
             lowThreshold={25}
-            onTankConfigChange={handleTankConfigChange}
+            onTankConfigChange={(heightMm, capacityLitres) => {
+              if (card.sensorId) handleTankConfigChange(card.sensorId, heightMm, capacityLitres);
+            }}
             sensorData={displayData}
             loading={false}
             error={null}
           />
         );
+      }
 
       case 'ambient':
         return (
@@ -1011,7 +1062,7 @@ const Dashboard = () => {
             ecTarget={ecTarget}
             autoDosingEnabled={autoDosingEnabled}
             autoDosingInfo={autoDosingInfo}
-            tankHeightMm={tankHeightMm}
+            tankHeightMm={getWlConfig(primaryWlSensorId).tankHeightMm}
             currentWlMm={dataHistory.length > 0 ? dataHistory[0].waterlevel : null}
             onAutoDosingChange={async (newValue) => {
               setAutoDosingEnabled(newValue);

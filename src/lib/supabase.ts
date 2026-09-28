@@ -477,11 +477,14 @@ export async function saveTankConfig(
   deviceName: string,
   tankHeightMm: number,
   maxCapacityLitres: number,
+  sensorId?: string,
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const sensors = await getDeviceSensorInfo(deviceName)
     if (!sensors || sensors.length === 0) return { success: false, error: `No sensors found for device: ${deviceName}` }
-    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
+    const wlSensor = sensorId
+      ? sensors.find(s => s.sensor_id === sensorId)
+      : sensors.find(s => s.sensor_id.startsWith('wl_'))
     if (!wlSensor) return { success: false, error: `Water Level sensor not found for device: ${deviceName}` }
     return upsertSensorConfig(deviceName, wlSensor.sensor_id, { max_thres: tankHeightMm, min_thres: maxCapacityLitres }, 'saveTankConfig')
   } catch (err: any) {
@@ -978,17 +981,20 @@ export function saveDeviceMinWlDosing(deviceName: string, min_wl_dosing: number)
 /**
  * Fetch Water Level sensor configuration (tank max) from sensor_config table
  */
-export async function getWaterLevelConfig(deviceName: string): Promise<{ success: boolean; tankMax?: number; tankCapacityLitres?: number; error?: string }> {
+export async function getWaterLevelConfig(deviceName: string, sensorId?: string): Promise<{ success: boolean; tankMax?: number; tankCapacityLitres?: number; error?: string }> {
   try {
     // Get device sensors to find Water Level sensor_id
     const sensors = await getDeviceSensorInfo(deviceName)
-    
+
     if (!sensors || sensors.length === 0) {
       return { success: false, error: `No sensors found for device: ${deviceName}` }
     }
 
-    // Find Water Level sensor
-    const wlSensor = sensors.find(s => s.sensor_id.startsWith('wl_'))
+    // Find Water Level sensor — a specific one when sensorId is given (multi-tank
+    // devices), otherwise the first wl_* match (single-tank default, unchanged).
+    const wlSensor = sensorId
+      ? sensors.find(s => s.sensor_id === sensorId)
+      : sensors.find(s => s.sensor_id.startsWith('wl_'))
     if (!wlSensor) {
       return { success: false, error: `Water Level sensor not found for device: ${deviceName}` }
     }

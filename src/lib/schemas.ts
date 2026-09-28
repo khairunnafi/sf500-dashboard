@@ -6,7 +6,12 @@ export const mqttPayloadSchema = z
   .object({
     ec:   z.number().optional(),
     temp: z.number().optional(),
-    wl:   z.number().optional(),
+    // `wl` is always the primary tank's scalar, unchanged from before multi-tank
+    // support, so an older cached dashboard bundle keeps parsing every message.
+    // `wls` (firmware >= 1.4.0, only when a device has extra tanks) is an object
+    // keyed by Modbus ID string, e.g. {"13": 450.0, "14": 610.0}.
+    wl: z.number().optional(),
+    wls: z.record(z.string(), z.number()).optional(),
     rain: z.number().optional(),
     wifi: z
       .object({
