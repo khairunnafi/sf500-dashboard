@@ -133,7 +133,18 @@ const WaterLevelCard = ({
 
   const refetch = () => { window.location.reload(); };
 
-  const latestReadingHeight = sensorData && sensorData.length > 0 ? sensorData[0].waterlevel : null;
+  // Multi-tank devices carry a per-sensor-ID map; single-tank/legacy-firmware
+  // devices only ever populate the scalar `waterlevel` (the primary sensor).
+  // A Modbus ID like "wl_13" needs the bare "13" to key into that map. When the
+  // map exists but has no entry for THIS tank, the tank isn't reporting — show no
+  // reading rather than borrowing the primary tank's scalar.
+  const bareSensorId = sensorId?.startsWith('wl_') ? sensorId.slice(3).replace(/^0+(?=\d)/, '') : sensorId;
+  const latestSample = sensorData && sensorData.length > 0 ? sensorData[0] : null;
+  const latestReadingHeight = !latestSample
+    ? null
+    : latestSample.waterlevelsBySensorId
+      ? (bareSensorId ? (latestSample.waterlevelsBySensorId[bareSensorId] ?? null) : null)
+      : latestSample.waterlevel;
 
   const level = latestReadingHeight !== null && tankHeightMm
     ? Number(((latestReadingHeight / tankHeightMm) * 100).toFixed(1))
@@ -174,7 +185,8 @@ const WaterLevelCard = ({
       return;
     }
     onTankConfigChange?.(newHeight, newCapacity);
-    logActivity({ device: deviceName, category: 'config', action: `Tank config updated: height ${newHeight}mm, max capacity ${newCapacity}L`, detail: { height: newHeight, maxCapacity: newCapacity } });
+    const tankLabel = sensorName || sensorId;
+    logActivity({ device: deviceName, category: 'config', action: `Tank config updated${tankLabel ? ` (${tankLabel})` : ''}: height ${newHeight}mm, max capacity ${newCapacity}L`, detail: { height: newHeight, maxCapacity: newCapacity, sensorId, sensorName } });
     toast({ title: "Tank settings updated", description: `Height: ${newHeight}mm · Max: ${newCapacity} L` });
     setIsDialogOpen(false);
   };

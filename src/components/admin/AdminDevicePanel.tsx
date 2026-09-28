@@ -87,7 +87,7 @@ interface DeviceWithMeta extends DeviceRow {
 
 // Worst-case, not typical-case: a full negative Modbus scan (every probed ID
 // times out) plus uploadSensorConfig()'s own HTTP call can run well past 10s.
-const RESCAN_POLL_DELAY_MS = 15000;
+const RESCAN_POLL_DELAY_MS = 25000; // measured 17s command-to-upload on a device with no ambient/rain/MET (three negative scans)
 
 const SENSOR_TYPES = [
   { value: 'r',    label: 'Relay (r)',        min: 0,  max: 2,  fixed: false },

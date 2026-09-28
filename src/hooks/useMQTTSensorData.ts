@@ -7,7 +7,8 @@ export interface SensorDataHistory {
   device_id: string;
   ec_val: number;        // µS/cm
   watertemp: number;     // °C
-  waterlevel: number;    // mmH2O
+  waterlevel: number;    // mmH2O — the primary (lowest-ID) WL sensor, for single-value consumers
+  waterlevelsBySensorId?: Record<string, number>; // mmH2O per WL sensor ID string, e.g. {"13": 450, "14": 610} — unset on legacy scalar payloads
   amb_temp?: number;     // °C
   amb_humid?: number;    // %
   amb_lux?: number;      // lux
@@ -46,7 +47,7 @@ function getStorageKey(deviceName: string | null): string {
 }
 
 // Helper function to load last values from localStorage
-type CachedSensorValues = { ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number; met_ws?: number; met_wd?: number; met_noise?: number; met_pm25?: number; met_pm10?: number };
+type CachedSensorValues = { ec_val: number; watertemp: number; waterlevel: number; waterlevelsBySensorId?: Record<string, number>; amb_temp?: number; amb_humid?: number; amb_lux?: number; met_ws?: number; met_wd?: number; met_noise?: number; met_pm25?: number; met_pm10?: number };
 
 function loadLastValues(deviceName: string | null): CachedSensorValues | null {
   try {
@@ -62,6 +63,7 @@ function loadLastValues(deviceName: string | null): CachedSensorValues | null {
           ec_val: data.ec_val || 0,
           watertemp: data.watertemp || 0,
           waterlevel: data.waterlevel || 0,
+          waterlevelsBySensorId: data.waterlevelsBySensorId,
           amb_temp: data.amb_temp,
           amb_humid: data.amb_humid,
           amb_lux: data.amb_lux,
@@ -127,7 +129,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
   const clientRef = useRef<MqttClient | null>(null);
   const forgettingRef = useRef(false);
 
-  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number; amb_temp?: number; amb_humid?: number; amb_lux?: number; met_ws?: number; met_wd?: number; met_noise?: number; met_pm25?: number; met_pm10?: number }>({
+  const latestDataRef = useRef<{ ec_val: number; watertemp: number; waterlevel: number; waterlevelsBySensorId?: Record<string, number>; amb_temp?: number; amb_humid?: number; amb_lux?: number; met_ws?: number; met_wd?: number; met_noise?: number; met_pm25?: number; met_pm10?: number }>({
     ec_val: 0, watertemp: 0, waterlevel: 0,
   });
 
@@ -164,6 +166,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
         ec_val: lastValues.ec_val,
         watertemp: lastValues.watertemp,
         waterlevel: lastValues.waterlevel,
+        waterlevelsBySensorId: lastValues.waterlevelsBySensorId,
         amb_temp: lastValues.amb_temp,
         amb_humid: lastValues.amb_humid,
         amb_lux: lastValues.amb_lux,
@@ -254,15 +257,38 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             }
           }
 
-          if (jsonData.wl !== undefined) {
-            const wlValue = Number(jsonData.wl);
-            if (!Number.isNaN(wlValue)) {
-              // Validate water level: if > 30,000, treat as invalid and set to 0
-              const validatedWl = wlValue > 30000 ? 0 : wlValue;
-              latestDataRef.current.waterlevel = validatedWl;
-              updated = true;
-              if (wlValue > 30000) {
-                console.warn(`⚠️ Invalid water level received: ${wlValue} mmH₂O (set to 0)`);
+          if (jsonData.wl !== undefined || jsonData.wls !== undefined) {
+            const validate = (raw: number): number => {
+              if (raw > 30000) {
+                console.warn(`⚠️ Invalid water level received: ${raw} mmH₂O (set to 0)`);
+                return 0;
+              }
+              return raw;
+            };
+
+            if (jsonData.wls !== undefined) {
+              // Multi-tank payload: per-ID map. Lowest ID is the primary/dosing tank,
+              // mirrored into `waterlevel` so every single-value consumer keeps working.
+              const byId: Record<string, number> = {};
+              for (const [id, raw] of Object.entries(jsonData.wls)) {
+                const v = Number(raw);
+                if (!Number.isNaN(v)) byId[id] = validate(v);
+              }
+              const lowestId = Object.keys(byId).sort((a, b) => Number(a) - Number(b))[0];
+              if (lowestId !== undefined) {
+                latestDataRef.current.waterlevel = byId[lowestId];
+                latestDataRef.current.waterlevelsBySensorId = byId;
+                updated = true;
+              }
+            } else if (jsonData.wl !== undefined) {
+              // Single-tank / legacy payload: scalar only. Clear any per-ID map left
+              // over from an earlier multi-tank message or the localStorage cache, so
+              // a stale map can't outrank this fresher scalar.
+              const wlValue = Number(jsonData.wl);
+              if (!Number.isNaN(wlValue)) {
+                latestDataRef.current.waterlevel = validate(wlValue);
+                latestDataRef.current.waterlevelsBySensorId = undefined;
+                updated = true;
               }
             }
           }
@@ -356,6 +382,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             ec_val: latestDataRef.current.ec_val,
             watertemp: latestDataRef.current.watertemp,
             waterlevel: latestDataRef.current.waterlevel,
+            waterlevelsBySensorId: latestDataRef.current.waterlevelsBySensorId,
             amb_temp: latestDataRef.current.amb_temp,
             amb_humid: latestDataRef.current.amb_humid,
             amb_lux: latestDataRef.current.amb_lux,
@@ -372,6 +399,7 @@ export function useMqttSensorData(deviceMAC: string | null = null, deviceName: s
             ec_val: latestDataRef.current.ec_val,
             watertemp: latestDataRef.current.watertemp,
             waterlevel: latestDataRef.current.waterlevel,
+            waterlevelsBySensorId: latestDataRef.current.waterlevelsBySensorId,
             amb_temp: latestDataRef.current.amb_temp,
             amb_humid: latestDataRef.current.amb_humid,
             amb_lux: latestDataRef.current.amb_lux,
