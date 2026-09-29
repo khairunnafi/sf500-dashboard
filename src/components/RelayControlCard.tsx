@@ -13,6 +13,7 @@ import { useToast } from '@/hooks/use-toast';
 import { logActivity } from '@/lib/supabase';
 import { getDeviceDosingTime, saveDeviceDosingTime, getDeviceMixingPump, saveDeviceMixingPump, getDeviceSmartDosing, saveDeviceSmartDosing, getDeviceMinWlDosing, saveDeviceMinWlDosing, disableSchedulesByRelay, supabase } from '@/lib/supabase';
 import mqtt from 'mqtt';
+import AutoDosingTimeline, { PRE_MIX_MS, POST_MIX_MS, type CycleTimes } from '@/components/AutoDosingTimeline';
 
 interface RelayState {
   relay1_input: boolean;
@@ -63,20 +64,12 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   });
   
   // Timer-based Control state
-  const [isFertigating, setIsFertigating] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
   const [fertigationDuration, setFertigationDuration] = useState('3');
   const [selectedRelay, setSelectedRelay] = useState('1');
-  const [fertigationTimer, setFertigationTimer] = useState<NodeJS.Timeout | null>(null);
-  const [remainingTime, setRemainingTime] = useState<number | null>(null);
-  const [startTime, setStartTime] = useState<number | null>(null);
-  const [countdown, setCountdown] = useState<number | null>(null);
-  // Track if relay is ON manually (without timer)
-  const [isManuallyOn, setIsManuallyOn] = useState(false);
-  // Track which relay is manually ON (to persist state)
-  const manuallyOnRelayRef = useRef<string | null>(null);
-  // Ref to prevent clearing state prematurely
-  const shouldMaintainManualStateRef = useRef(false);
+  // The device runs every relay timer; the dashboard never switches a relay off
+  // on its own clock. Pause is the one exception: the device has no pause, so a
+  // paused timer is an OFF relay plus the time left, held here until Resume.
+  const [paused, setPaused] = useState<{ relay: string; remainingMs: number } | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [dosingTime, setDosingTime] = useState<number>(30); // Default to 30s
   const [isLoadingDosingTime, setIsLoadingDosingTime] = useState(false);
@@ -105,36 +98,43 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [r2EndMs, setR2EndMs] = useState<number | null>(null);
   const [r3EndMs, setR3EndMs] = useState<number | null>(null);
   const [, setAutoTick] = useState(0);
+  // The device reports when the plug timer ends, not when it started: note the
+  // start when a new end time first appears (a later end = a new timer).
+  const plugTimerRef = useRef<{ endMs: number; startMs: number } | null>(null);
+  if (r3EndMs == null) plugTimerRef.current = null;
+  else if (!plugTimerRef.current || Math.abs(plugTimerRef.current.endMs - r3EndMs) > 2000) {
+    plugTimerRef.current = { endMs: r3EndMs, startMs: Date.now() };
+  }
 
-  // 1-second tick while either auto relay is active; self-clears once both timestamps expire
+  // Auto-dosing phase tracking. The payload says which phase is running but not
+  // when it started, so note when each phase was first seen. `observed` is false
+  // for the phase already running when the page loaded (its start is unknown).
+  const autoPhase = autoDosingInfo?.state ?? null;
+  const phaseSeenRef = useRef<{ device: string | null; state: string | null; at: number; observed: boolean }>({ device: null, state: null, at: 0, observed: false });
+  if (phaseSeenRef.current.device !== deviceName || phaseSeenRef.current.state !== autoPhase) {
+    const sameDevice = phaseSeenRef.current.device === deviceName;
+    phaseSeenRef.current = { device: deviceName, state: autoPhase, at: Date.now(), observed: sameDevice && phaseSeenRef.current.state !== null };
+  }
+  // Dose start/end carried across phases so post-mix and cooldown can be timed.
+  const doseTimesRef = useRef<{ device: string | null; doseStart: number | null; doseEnd: number | null }>({ device: null, doseStart: null, doseEnd: null });
+  if (doseTimesRef.current.device !== deviceName) doseTimesRef.current = { device: deviceName, doseStart: null, doseEnd: null };
+  const autoTicking = autoPhase === 'startup_wait' || autoPhase === 'pre_mix' || autoPhase === 'dosing'
+    || autoPhase === 'post_mix' || autoPhase === 'cooldown';
+
+  // 1-second tick while a relay timer or a timed auto-dosing phase is running
   useEffect(() => {
-    if (!r1EndMs && !r2EndMs && !r3EndMs) return;
+    if (!autoTicking && !r1EndMs && !r2EndMs && !r3EndMs) return;
     const id = setInterval(() => {
       const now = Date.now();
-      if ((!r1EndMs || r1EndMs - now <= 500) && (!r2EndMs || r2EndMs - now <= 500) && (!r3EndMs || r3EndMs - now <= 500)) {
+      if (!autoTicking && (!r1EndMs || r1EndMs - now <= 500) && (!r2EndMs || r2EndMs - now <= 500) && (!r3EndMs || r3EndMs - now <= 500)) {
         clearInterval(id);
         return;
       }
       setAutoTick(t => t + 1);
     }, 1000);
     return () => clearInterval(id);
-  }, [r1EndMs, r2EndMs, r3EndMs]);
+  }, [autoTicking, r1EndMs, r2EndMs, r3EndMs]);
 
-  // Refs to track timer state for MQTT message handler
-  const timerStateRef = useRef({ isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer });
-  // Ref to track if timer was manually stopped (prevents "Timer Complete" notification)
-  const isManuallyStoppedRef = useRef(false);
-  // Ref to track device-reported expected end time (ET) for robust timer sync
-  const expectedEndTimeRef = useRef<number | null>(null);
-  // Ref to always call the latest publishRelayCommand from the long-lived MQTT
-  // message handler below, without making the connection effect depend on it
-  // (publishRelayCommand itself depends on mqttClient, which this effect sets —
-  // depending on it directly would tear down and reconnect the socket on every render).
-  const publishRelayCommandRef = useRef<(relayNum: number, state: boolean, durationSeconds?: number, verifyAck?: boolean) => Promise<boolean>>(async () => false);
-  // Update refs when state changes
-  useEffect(() => {
-    timerStateRef.current = { isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer };
-  }, [isFertigating, isPaused, selectedRelay, startTime, remainingTime, fertigationTimer]);
   
   // Relay names state - load from localStorage or use defaults
   const [relayNames, setRelayNames] = useState<{ [key: string]: string }>(() => {
@@ -162,6 +162,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   // Temporary state for editing relay names in dialog
   const [editRelayNames, setEditRelayNames] = useState<{ [key: string]: string }>(relayNames);
   const [isAutoDosingEnabled, setIsAutoDosingEnabled] = useState(propAutoDosingEnabled ?? false);
+  const [showManualDuringCycle, setShowManualDuringCycle] = useState(false);
+  // Each new dosing cycle opens on the cycle view.
+  useEffect(() => {
+    if (autoPhase !== 'pre_mix' && autoPhase !== 'dosing' && autoPhase !== 'post_mix') setShowManualDuringCycle(false);
+  }, [autoPhase]);
 
   // Update local state when prop changes (e.g., device change or refresh)
   useEffect(() => {
@@ -325,9 +330,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       relay3_output: false,
       synced: true
     });
-    setIsManuallyOn(false);
-    manuallyOnRelayRef.current = null;
-    shouldMaintainManualStateRef.current = false;
+    setPaused(null);
     setR1EndMs(null);
     setR2EndMs(null);
     setR3EndMs(null);
@@ -386,17 +389,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             toast({ title: 'Refill stopped', description: 'Water level reached 95% — tank is full.' });
           }
 
-          // Parse expected end time (et) if present
-          let expectedEndTimeMs: number | null = null;
-          if (data.et) {
-            try {
-              expectedEndTimeMs = new Date(data.et).getTime();
-              expectedEndTimeRef.current = expectedEndTimeMs;
-            } catch (e) {
-              console.error('❌ Failed to parse expected end time:', e);
-            }
-          }
-
           if (data.et1) {
             const ms = new Date(data.et1).getTime();
             setR1EndMs(prev => prev === ms ? prev : ms);
@@ -412,237 +404,14 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             setR3EndMs(prev => prev === ms ? prev : ms);
           } else if (data.r3 === 0) setR3EndMs(null);
 
-          setRelayState((prevState) => {
-            const newState = {
-              relay1_input: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_input,
-              relay2_input: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_input,
-              relay1_output: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_output,
-              relay2_output: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_output,
-              relay3_output: data.r3 !== undefined ? data.r3 === 1 : prevState.relay3_output,
-              synced: true
-            };
-
-            // Check timer state using refs (current values)
-            const timerState = timerStateRef.current;
-            
-            // Handle expected end time (et) - device-reported timer sync
-            if (expectedEndTimeMs !== null) {
-              const now = Date.now();
-              const remainingFromEt = expectedEndTimeMs - now;
-              
-              // Determine which relay has the timer (r1, r2, or r3 that is ON)
-              let relayWithTimer: string | null = null;
-              if (newState.relay1_output && data.r1 === 1) {
-                relayWithTimer = '1';
-              } else if (newState.relay2_output && data.r2 === 1) {
-                relayWithTimer = '2';
-              } else if (newState.relay3_output && data.r3 === 1 && data.et3) {
-                relayWithTimer = '3';
-                // Use et3 directly so the plug timer syncs even when r1/r2 aren't running
-                try {
-                  const et3Ms = new Date(data.et3).getTime();
-                  expectedEndTimeMs = et3Ms;
-                  expectedEndTimeRef.current = et3Ms;
-                } catch (e) { /* keep expectedEndTimeMs from data.et */ }
-              }
-              
-              if (relayWithTimer) {
-                // Switch to the relay with timer if different
-                if (timerState.selectedRelay !== relayWithTimer) {
-                  setSelectedRelay(relayWithTimer);
-                }
-                
-                // Check if et is different from what we have stored
-                const storedEt = expectedEndTimeRef.current;
-                const etChanged = storedEt === null || storedEt !== expectedEndTimeMs;
-                
-                if (remainingFromEt <= 0) {
-                  // Timer expired - clear immediately
-                  setIsFertigating(false);
-                  setIsPaused(false);
-                  setRemainingTime(null);
-                  setStartTime(null);
-                  setCountdown(null);
-                  expectedEndTimeRef.current = null;
-                  if (timerState.fertigationTimer) {
-                    clearTimeout(timerState.fertigationTimer);
-                    setFertigationTimer(null);
-                  }
-                  if (deviceName) {
-                    localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                  }
-                } else if (etChanged || !timerState.isFertigating) {
-                  // New et or timer not active - sync timer from device
-                  const now = Date.now();
-                  setIsFertigating(true);
-                  setIsPaused(false);
-                  setStartTime(now);
-                  setRemainingTime(remainingFromEt);
-                  setCountdown(remainingFromEt);
-                  
-                  // Clear manual state since this is a timer-based operation
-                  setIsManuallyOn(false);
-                  manuallyOnRelayRef.current = null;
-                  shouldMaintainManualStateRef.current = false;
-                  
-                  // Store to localStorage with expectedEndTime
-                  if (deviceName) {
-                    localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
-                      isFertigating: true,
-                      isPaused: false,
-                      selectedRelay: relayWithTimer,
-                      startTime: now,
-                      remainingTime: remainingFromEt,
-                      expectedEndTime: expectedEndTimeMs
-                    }));
-                  }
-                  
-                  // Recreate auto-off timer
-                  if (timerState.fertigationTimer) {
-                    clearTimeout(timerState.fertigationTimer);
-                  }
-                  const relayNum = parseInt(relayWithTimer, 10);
-                  const timer = setTimeout(() => {
-                    if (isManuallyStoppedRef.current) {
-                      return;
-                    }
-                    publishRelayCommandRef.current(relayNum, false);
-                    setIsFertigating(false);
-                    setIsPaused(false);
-                    setRemainingTime(null);
-                    setStartTime(null);
-                    setCountdown(null);
-                    expectedEndTimeRef.current = null;
-                    if (deviceName) {
-                      localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                    }
-                    toast({
-                      title: "Timer Complete",
-                      description: `Timer cycle finished`,
-                    });
-                  }, remainingFromEt);
-                  setFertigationTimer(timer);
-                } else if (timerState.isPaused) {
-                  // Timer is paused but device sent new et - update remaining time
-                  setRemainingTime(remainingFromEt);
-                  setCountdown(remainingFromEt);
-                  if (deviceName) {
-                    const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                    if (saved) {
-                      const state = JSON.parse(saved);
-                      localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
-                        ...state,
-                        remainingTime: remainingFromEt,
-                        expectedEndTime: expectedEndTimeMs
-                      }));
-                    }
-                  }
-                }
-                
-                // Skip manual relay detection when et is present
-                return newState;
-              }
-            }
-            
-            const relayKey = `relay${timerState.selectedRelay}_output` as keyof RelayState;
-            const relayIsOn = newState[relayKey];
-
-            // Check if timer state is active but relay is off (timer expired while away)
-            // IMPORTANT: Don't reset if timer is paused - relay should be off when paused
-            if (timerState.isFertigating && timerState.startTime && timerState.remainingTime && !timerState.isPaused) {
-              if (!relayIsOn) {
-                // Relay is off but timer thinks it should be on - timer expired
-                setIsFertigating(false);
-                setIsPaused(false);
-                setRemainingTime(null);
-                setStartTime(null);
-                setCountdown(null);
-                expectedEndTimeRef.current = null;
-                if (timerState.fertigationTimer) {
-                  clearTimeout(timerState.fertigationTimer);
-                  setFertigationTimer(null);
-                }
-                if (deviceName) {
-                  localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                }
-              }
-            } else if (!timerState.isFertigating && !timerState.startTime) {
-              // No timer state - check if any relay is ON manually
-              if (newState.relay1_output) {
-                manuallyOnRelayRef.current = '1';
-                if (timerState.selectedRelay !== '1') {
-                  setSelectedRelay('1');
-                }
-                shouldMaintainManualStateRef.current = true;
-                setIsManuallyOn(true);
-              } else if (newState.relay2_output) {
-                manuallyOnRelayRef.current = '2';
-                if (timerState.selectedRelay !== '2') {
-                  setSelectedRelay('2');
-                }
-                shouldMaintainManualStateRef.current = true;
-                setIsManuallyOn(true);
-              } else {
-                // Both relays are OFF - clear state if the tracked relay is now OFF
-                const relayThatWasOn = manuallyOnRelayRef.current;
-                if (relayThatWasOn) {
-                  const relayKey = `relay${relayThatWasOn}_output` as keyof RelayState;
-                  if (!newState[relayKey]) {
-                    shouldMaintainManualStateRef.current = false;
-                    setIsManuallyOn(false);
-                    manuallyOnRelayRef.current = null;
-                  } else {
-                    shouldMaintainManualStateRef.current = true;
-                    setIsManuallyOn(true);
-                  }
-                }
-              }
-            } else if (!timerState.isFertigating && timerState.startTime && timerState.remainingTime && deviceName) {
-              // Timer state exists but isFertigating is false - check if relay is still on
-              if (relayIsOn) {
-                // Relay is on but timer state is lost - restore timer
-                const elapsed = Date.now() - timerState.startTime;
-                const newRemaining = Math.max(0, timerState.remainingTime - elapsed);
-                if (newRemaining > 0) {
-                  // CRITICAL FIX: Update startTime to NOW to prevent double-counting
-                  const now = Date.now();
-                  setIsFertigating(true);
-                  setIsPaused(false); // Ensure not paused when restoring
-                  setStartTime(now);
-                  setRemainingTime(newRemaining);
-                  setCountdown(newRemaining);
-                  // Restart the auto-off timer
-                  const timer = setTimeout(() => {
-                    // Check if timer was manually stopped - if so, don't execute
-                    if (isManuallyStoppedRef.current) {
-                      return;
-                    }
-                    
-                    const relayNum = parseInt(timerState.selectedRelay, 10);
-                    publishRelayCommandRef.current(relayNum, false);
-                    setIsFertigating(false);
-                    setIsPaused(false);
-                    setRemainingTime(null);
-                    setStartTime(null);
-                    setCountdown(null);
-                    expectedEndTimeRef.current = null;
-                    localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                  }, newRemaining);
-                  setFertigationTimer(timer);
-                } else {
-                  // Timer expired, turn off relay
-                  const relayNum = parseInt(timerState.selectedRelay, 10);
-                  publishRelayCommandRef.current(relayNum, false);
-                    setRemainingTime(null);
-                    setStartTime(null);
-                    expectedEndTimeRef.current = null;
-                    localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-                }
-              }
-            }
-
-            return newState;
-          });
+          setRelayState((prevState) => ({
+            relay1_input: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_input,
+            relay2_input: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_input,
+            relay1_output: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_output,
+            relay2_output: data.r2 !== undefined ? data.r2 === 1 : prevState.relay2_output,
+            relay3_output: data.r3 !== undefined ? data.r3 === 1 : prevState.relay3_output,
+            synced: true,
+          }));
         } catch (error) {
           console.error('❌ Failed to parse relay status:', error);
         }
@@ -729,133 +498,23 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     loadInitialRelayStatus();
   }, [deviceName]);
 
-  // Restore timer state on mount or device change
+  // Older builds cached timer state in localStorage; clear any leftover entry.
   useEffect(() => {
-    if (!deviceName) {
-      // Clear timer state when no device
-      setIsFertigating(false);
-      setIsPaused(false);
-        setRemainingTime(null);
-        setStartTime(null);
-        setCountdown(null);
-        expectedEndTimeRef.current = null;
-        if (timerStateRef.current.fertigationTimer) {
-          clearTimeout(timerStateRef.current.fertigationTimer);
-          setFertigationTimer(null);
-        }
-      return;
-    }
-
-    // Deliberately not restoring a "timer is active" display from localStorage
-    // on mount/device-switch: this cache isn't reconciled against the device's
-    // actual current state before being shown, so a stale entry (e.g. for a
-    // device that rarely reports) renders a countdown that looks live but
-    // isn't confirmed by anything. The live 'relay_status' MQTT handler above
-    // is fully self-sufficient — it sets isFertigating/countdown/the auto-off
-    // timer from a real message alone — so once the device actually reports
-    // in, the correct state appears on its own. Until then, showing nothing
-    // is the honest state: we don't know.
     if (!deviceName) return;
     try {
       localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-    } catch (e) {
-      console.error('Error clearing stale timer state:', e);
+    } catch {
+      // storage unavailable: nothing to clear
     }
-  }, [deviceName, selectedRelay, toast]);
+  }, [deviceName]);
 
-  // Monitor for manually turned-on relays (persist state)
-  // Check BOTH relays and automatically switch to the one that's ON
+  // A paused relay that comes back on (Resume, a schedule, another tab) is no longer paused.
   useEffect(() => {
-    if (!deviceName) {
-      setIsManuallyOn(false);
-      return;
-    }
-    
-    const hasTimer = isFertigating || startTime !== null;
-    
-    // If timer is active, don't check for manual ON
-    if (hasTimer) {
-      setIsManuallyOn(false);
-      return;
-    }
-    
-    // Check all relays - switch to the one that's ON and maintain state
-    if (relayState.relay1_output) {
-      manuallyOnRelayRef.current = '1';
-      setSelectedRelay((current) => current !== '1' ? '1' : current);
-      shouldMaintainManualStateRef.current = true;
-      setIsManuallyOn(true);
-    } else if (relayState.relay2_output) {
-      manuallyOnRelayRef.current = '2';
-      setSelectedRelay((current) => current !== '2' ? '2' : current);
-      shouldMaintainManualStateRef.current = true;
-      setIsManuallyOn(true);
-    } else if (relayState.relay3_output && plugAvailable) {
-      manuallyOnRelayRef.current = '3';
-      setSelectedRelay((current) => current !== '3' ? '3' : current);
-      shouldMaintainManualStateRef.current = true;
-      setIsManuallyOn(true);
-    } else {
-      // All relays are OFF - only clear if tracked relay is now OFF
-      const relayThatWasOn = manuallyOnRelayRef.current;
-      if (relayThatWasOn) {
-        const stillOn = relayThatWasOn === '1' ? relayState.relay1_output
-          : relayThatWasOn === '2' ? relayState.relay2_output
-          : relayThatWasOn === '3' ? relayState.relay3_output
-          : false;
-        if (!stillOn) {
-          if (!shouldMaintainManualStateRef.current) {
-            setIsManuallyOn(false);
-            manuallyOnRelayRef.current = null;
-          }
-        } else {
-          shouldMaintainManualStateRef.current = true;
-          setIsManuallyOn(true);
-        }
-      }
-    }
-  }, [deviceName, relayState.relay1_output, relayState.relay2_output, relayState.relay3_output, plugAvailable, isFertigating, startTime]);
-
-  // Countdown timer effect
-  useEffect(() => {
-    if (!isFertigating || !startTime || !remainingTime) {
-      return;
-    }
-
-    if (isPaused) {
-      // When paused, keep the countdown value as is (don't update it)
-      // The countdown should already be set to the correct remaining time
-      return;
-    }
-
-    // Initialize countdown immediately to prevent showing wrong value on resume
-    // This ensures the correct countdown is shown as soon as resume happens
-    const elapsed = Date.now() - startTime;
-    const initialRemaining = Math.max(0, remainingTime - elapsed);
-    setCountdown(initialRemaining);
-
-    const interval = setInterval(() => {
-      if (startTime && remainingTime) {
-        const elapsed = Date.now() - startTime;
-        const newRemaining = Math.max(0, remainingTime - elapsed);
-        setCountdown(newRemaining);
-        
-        if (newRemaining <= 0) {
-          setCountdown(0);
-          clearInterval(interval);
-          setIsFertigating(false);
-          setIsPaused(false);
-          setRemainingTime(null);
-          setStartTime(null);
-          if (deviceName) {
-            localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-          }
-        }
-      }
-    }, 100);
-
-    return () => clearInterval(interval);
-  }, [isFertigating, isPaused, remainingTime, startTime, deviceName]);
+    if (!paused) return;
+    const on = paused.relay === '1' ? relayState.relay1_output
+      : paused.relay === '2' ? relayState.relay2_output : relayState.relay3_output;
+    if (on) setPaused(null);
+  }, [paused, relayState.relay1_output, relayState.relay2_output, relayState.relay3_output]);
 
   // Publish relay command in JSON format: {"r1": 1, "t": 30} or {"r1": 0}
   // duration is in seconds, only included when turning relay ON
@@ -971,292 +630,71 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       });
     });
   };
-  publishRelayCommandRef.current = publishRelayCommand;
 
   const handleRelayToggle = (relayNum: number, state: boolean) => {
     publishRelayCommand(relayNum, state);
   };
 
   const handleStart = async () => {
-      // Clear any existing timeout to prevent multiple timers
-      if (fertigationTimer) {
-        clearTimeout(fertigationTimer);
-        setFertigationTimer(null);
-      }
-      
-      // Reset manual stop flag when starting new timer
-      isManuallyStoppedRef.current = false;
-      
-    // Turn on relay based on selected relay
     const relayNum = parseInt(selectedRelay, 10);
-    // Calculate duration in seconds for MQTT message
     const durationSeconds = Math.round(parseFloat(fertigationDuration) * 60);
-    
-    // Calculate duration in ms (support fractional minutes)
-    const durationMs = Math.round(parseFloat(fertigationDuration) * 60 * 1000);
-    
-    // Send command and WAIT for acknowledgment before starting timer
     const commandSent = await publishRelayCommand(relayNum, true, durationSeconds, true);
-    
     if (!commandSent) {
       toast({
         title: "Command Failed",
         description: "Failed to send relay command or no acknowledgment received. Please check connection.",
         variant: "destructive"
       });
-      // Don't start timer if command failed or no ACK received
       return;
     }
-    
-    // Only start timer AFTER receiving acknowledgment
-    // Record the exact time when ACK was received (for accurate timer sync)
-    const ackReceivedTime = Date.now();
-    
-    // Start timer now that we've confirmed the relay is ON
-    setIsFertigating(true);
-    setIsPaused(false);
-    setRemainingTime(durationMs);
-    setStartTime(ackReceivedTime);
-    setCountdown(durationMs);
+    setPaused(null);
 
-    // Save timer state to localStorage
-    // Note: expectedEndTime will be set when we receive et from device
-    if (deviceName) {
-      localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
-        isFertigating: true,
-        isPaused: false,
-        selectedRelay,
-        startTime: ackReceivedTime,
-        remainingTime: durationMs
-      }));
-    }
-      let durationLabel = '';
-      const min = Math.floor(parseFloat(fertigationDuration));
-      const sec = Math.round((parseFloat(fertigationDuration) - min) * 60);
-      if (min === 0 && sec === 0) durationLabel = '0 second';
-      else if (min === 0) durationLabel = `${sec} seconds`;
-      else if (sec === 0) durationLabel = `${min} minute${min > 1 ? 's' : ''}`;
-      else durationLabel = `${min} minute${min > 1 ? 's' : ''} ${sec} seconds`;
-      
-      toast({
-      title: "Timer Started",
-        description: `Running for ${durationLabel}`,
-      });
-    
+    const min = Math.floor(parseFloat(fertigationDuration));
+    const sec = Math.round((parseFloat(fertigationDuration) - min) * 60);
+    const durationLabel = min === 0 ? `${sec} seconds`
+      : sec === 0 ? `${min} minute${min > 1 ? 's' : ''}`
+      : `${min} minute${min > 1 ? 's' : ''} ${sec} seconds`;
+    toast({ title: "Timer Started", description: `Running for ${durationLabel}` });
     logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned ON for ${durationLabel}`, detail: { relay: selectedRelay, duration: fertigationDuration } });
-
-      // Set auto-off timer
-      const timer = setTimeout(() => {
-        // Check if timer was manually stopped - if so, don't show "Timer Complete"
-        if (isManuallyStoppedRef.current) {
-          return;
-        }
-        
-        const relayNum = parseInt(selectedRelay, 10);
-        publishRelayCommand(relayNum, false);
-        setIsFertigating(false);
-      setIsPaused(false);
-      setRemainingTime(null);
-      setStartTime(null);
-      setCountdown(null);
-      expectedEndTimeRef.current = null;
-        // Clear timer state from localStorage
-        if (deviceName) {
-          localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-        }
-        toast({
-        title: "Timer Complete",
-        description: `Timer cycle finished`,
-      });
-      
-      logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned OFF (timer complete)`, detail: { relay: selectedRelay } });
-      }, durationMs);
-
-      clearTimeout(fertigationTimer ?? undefined);
-      setFertigationTimer(timer);
   };
 
   const handlePause = async () => {
-    if (isPaused) {
-      // Resume
-      // Clear any existing timeout to prevent multiple timers
-      if (fertigationTimer) {
-        clearTimeout(fertigationTimer);
-        setFertigationTimer(null);
-      }
-      
-      // Reset manual stop flag when resuming
-      isManuallyStoppedRef.current = false;
-      
-      if (remainingTime && remainingTime > 0) {
-        const relayNum = parseInt(selectedRelay, 10);
-        // Convert remaining time from ms to seconds for MQTT message
-        const remainingSeconds = Math.round(remainingTime / 1000);
-        
-        // Send command and verify acknowledgment
-        const commandSent = await publishRelayCommand(relayNum, true, remainingSeconds, true);
-        
-        if (!commandSent) {
-          toast({
-            title: "Resume Failed",
-            description: "Failed to resume relay. Please check connection.",
-            variant: "destructive"
-          });
-          // Revert to paused state
-          setIsPaused(true);
-          setIsFertigating(true);
-          return;
-        }
-        
-        // CRITICAL: Set startTime and countdown BEFORE setting isPaused to false
-        // This prevents the countdown effect from running with stale data
-        const now = Date.now();
-        setStartTime(now);
-        setCountdown(remainingTime);
-        
-        // Now set isFertigating and isPaused after countdown is set
-        // This ensures the countdown effect uses the correct values
-        setIsFertigating(true);
-        setIsPaused(false);
-        
-        // CRITICAL FIX: Save resumed state to localStorage
-        // Note: expectedEndTime will be updated when we receive et from device
-        if (deviceName) {
-          const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-          const existingState = saved ? JSON.parse(saved) : {};
-          localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
-            ...existingState,
-            isFertigating: true,
-            isPaused: false,
-            selectedRelay,
-            startTime: now,
-            remainingTime: remainingTime
-          }));
-        }
-        
-        const timer = setTimeout(() => {
-          // Check if timer was manually stopped - if so, don't show "Timer Complete"
-          if (isManuallyStoppedRef.current) {
-            return;
-          }
-          
-          publishRelayCommand(relayNum, false);
-        setIsFertigating(false);
-      setIsPaused(false);
-      setRemainingTime(null);
-      setStartTime(null);
-      setCountdown(null);
-      expectedEndTimeRef.current = null;
-        // Clear timer state from localStorage
-        if (deviceName) {
-          localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-        }
-        toast({
-          title: "Timer Complete",
-          description: `Timer cycle finished`,
-        });
-        }, remainingTime);
-
-        clearTimeout(fertigationTimer ?? undefined);
-        setFertigationTimer(timer);
-        logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} resumed`, detail: { relay: selectedRelay } });
-      }
-    } else {
-      // Pause
-      // IMPORTANT: Keep isFertigating as true so buttons remain visible
-      // Set isPaused FIRST to stop the countdown effect from running
-      // This prevents the effect from recalculating when we update remainingTime
-      setIsPaused(true);
-      // Ensure isFertigating stays true when paused
-      setIsFertigating(true);
-      
-      if (fertigationTimer) {
-        clearTimeout(fertigationTimer);
-        setFertigationTimer(null);
-      }
-      
-      // Capture the current countdown value as the remaining time
-      // This is the exact time remaining at the moment of pause
-      // Use countdown if available, otherwise fall back to remainingTime
-      const pausedRemainingTime = countdown !== null && countdown > 0 ? countdown : (remainingTime || 0);
-      
-      // Update remainingTime to the current countdown value
-      // This will be used when resuming to continue from the correct point
-      // Since isPaused is already true, the countdown effect won't recalculate
-      setRemainingTime(pausedRemainingTime);
-      // Keep countdown at its current value (don't reset it)
-      
-      const relayNum = parseInt(selectedRelay, 10);
-      
-      // Send command to turn off relay (pause)
-      const commandSent = await publishRelayCommand(relayNum, false, undefined, true);
-      
+    if (paused) {
+      const { relay, remainingMs } = paused;
+      const commandSent = await publishRelayCommand(parseInt(relay, 10), true, Math.max(1, Math.round(remainingMs / 1000)), true);
       if (!commandSent) {
-        toast({
-          title: "Pause Failed",
-          description: "Failed to pause relay. Please check connection.",
-          variant: "destructive"
-        });
-        // Revert pause state
-        setIsPaused(false);
+        toast({ title: "Resume Failed", description: "Failed to resume relay. Please check connection.", variant: "destructive" });
         return;
       }
-      
-      // Update timer state in localStorage
-      // Preserve expectedEndTime if it exists
-      if (deviceName && startTime && pausedRemainingTime > 0) {
-        const saved = localStorage.getItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
-        const existingState = saved ? JSON.parse(saved) : {};
-        localStorage.setItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`, JSON.stringify({
-          ...existingState,
-          isFertigating: true,
-          isPaused: true,
-          selectedRelay,
-          startTime: startTime,
-          remainingTime: pausedRemainingTime
-        }));
-      }
-      logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} paused`, detail: { relay: selectedRelay } });
+      setPaused(null);
+      logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(relay)} resumed`, detail: { relay } });
+      return;
     }
+    if (!activeRelay || activeRemainingMs === null) return;
+    const relay = activeRelay;
+    const remainingMs = activeRemainingMs;
+    const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true);
+    if (!commandSent) {
+      toast({ title: "Pause Failed", description: "Failed to pause relay. Please check connection.", variant: "destructive" });
+      return;
+    }
+    setPaused({ relay, remainingMs });
+    logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(relay)} paused`, detail: { relay } });
   };
 
   const handleStop = async () => {
-      // Set flag to prevent "Timer Complete" notification
-      isManuallyStoppedRef.current = true;
-      
-      if (fertigationTimer) {
-        clearTimeout(fertigationTimer);
-        setFertigationTimer(null);
-      }
-      
-      const relayNum = parseInt(selectedRelay, 10);
-      
-      // Send command to turn off relay and verify acknowledgment
-      const commandSent = await publishRelayCommand(relayNum, false, undefined, true);
-      
+    const relay = paused?.relay ?? activeRelay;
+    if (!relay) return;
+    const wasPaused = paused !== null;
+    setPaused(null);
+    if (!wasPaused) {
+      const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true);
       if (!commandSent) {
-        toast({
-          title: "Stop Failed",
-          description: "Failed to stop relay. Please check connection.",
-          variant: "destructive"
-        });
-        // Still clear the timer state even if command failed
+        toast({ title: "Stop Failed", description: "Failed to stop relay. Please check connection.", variant: "destructive" });
+        return;
       }
-      setIsFertigating(false);
-      setIsPaused(false);
-      shouldMaintainManualStateRef.current = false;
-      setIsManuallyOn(false); // Clear manual flag when stopping
-      manuallyOnRelayRef.current = null; // Clear the ref
-      setRemainingTime(null);
-      setStartTime(null);
-      setCountdown(null);
-      expectedEndTimeRef.current = null;
-    // Clear timer state from localStorage
-    if (deviceName) {
-      localStorage.removeItem(`${STORAGE_KEYS.TIMER_STATE_PREFIX}${deviceName}`);
     }
-      
-    logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(selectedRelay)} turned OFF`, detail: { relay: selectedRelay } });
+    logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(relay)} turned OFF`, detail: { relay } });
   };
 
   const handleToggleAutoDosing = async () => {
@@ -1378,6 +816,102 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     });
   };
 
+  // ── Auto-dosing status (header slot + cycle view) ──────────────────────────
+  // Firmware timings (Microcontroller config.h): INITIAL_WAIT, POST_DOSE_DELAY_*,
+  // EC_SAMPLES. Cooldown ends a fixed delay after the dose ends, not after post-mix.
+  const STARTUP_WAIT_MS = 60_000;
+  const COOLDOWN_AFTER_DOSE_MS = isMixingPumpEnabled ? 60_000 : 120_000;
+  const EC_SAMPLES = 30;
+  const nowMs = Date.now();
+
+  // ── Manual timer state, derived from the device (relay_status r*/et*) ──────
+  const endMsByRelay: Record<string, number | null> = { '1': r1EndMs, '2': r2EndMs, '3': r3EndMs };
+  const isRelayOn = (r: string) => r === '1' ? relayState.relay1_output : r === '2' ? relayState.relay2_output : relayState.relay3_output;
+  // While a dosing cycle runs, the relays it drives belong to the cycle view, not
+  // the manual timer. Outside a cycle any running relay stays stoppable here (e.g.
+  // a manual R2 timer that was running when the mixing pump got switched on).
+  const inCycle = isAutoDosingEnabled && (autoPhase === 'pre_mix' || autoPhase === 'dosing' || autoPhase === 'post_mix');
+  const autoOwns = (r: string) => inCycle && (r === '1' || (r === '2' && isMixingPumpEnabled));
+  const runningManual = ['1', '2', ...(plugAvailable ? ['3'] : [])].filter(r => !autoOwns(r) && isRelayOn(r));
+  const activeRelay: string | null = paused?.relay
+    ?? (runningManual.includes(selectedRelay) ? selectedRelay : runningManual[0] ?? null);
+  const activeEndMs = activeRelay && !paused ? endMsByRelay[activeRelay] : null;
+  const activeRemainingMs: number | null = paused ? paused.remainingMs
+    : activeEndMs != null ? Math.max(0, activeEndMs - nowMs) : null;
+  const timerBusy = activeRelay !== null;
+  const displayRelay = activeRelay ?? selectedRelay;
+  const seen = phaseSeenRef.current;
+  const fmtClock = (ms: number) => {
+    const sec = Math.max(0, Math.round(ms / 1000));
+    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  };
+  const cycleActive = isAutoDosingEnabled && (autoPhase === 'pre_mix' || autoPhase === 'dosing' || autoPhase === 'post_mix');
+
+  const cycleTimes: CycleTimes | null = (() => {
+    if (!cycleActive) return null;
+    const doseMs = dosingTime * 1000;
+    const carried = doseTimesRef.current;
+    if (autoPhase === 'pre_mix') {
+      // Unobserved start: anchor to when the phase was first seen, so the view
+      // keeps counting (it may run long by the part of the phase we missed).
+      const preStart = seen.at;
+      const doseStart = preStart + PRE_MIX_MS;
+      return { preStart, doseStart, doseEnd: doseStart + doseMs, postEnd: doseStart + doseMs + POST_MIX_MS };
+    }
+    if (autoPhase === 'dosing') {
+      const doseEnd = r1EndMs ?? seen.at + doseMs;
+      const doseStart = seen.observed ? seen.at : doseEnd - doseMs;
+      doseTimesRef.current = { device: deviceName, doseStart, doseEnd };
+      return { preStart: doseStart - PRE_MIX_MS, doseStart, doseEnd, postEnd: r2EndMs ?? doseEnd + POST_MIX_MS };
+    }
+    const postEnd = r2EndMs ?? seen.at + POST_MIX_MS;
+    const doseEnd = seen.observed ? seen.at : (carried.doseEnd ?? postEnd - POST_MIX_MS);
+    const doseStart = carried.doseStart ?? doseEnd - doseMs;
+    doseTimesRef.current = { device: deviceName, doseStart, doseEnd };
+    return { preStart: doseStart - PRE_MIX_MS, doseStart, doseEnd, postEnd };
+  })();
+
+  const autoStatus: { label: string; value: string; tone: 'time' | 'reading' | 'stopped'; busy: boolean } | null = (() => {
+    if (!isAutoDosingEnabled || !autoDosingInfo) return null;
+    const left = (endMs: number | null | undefined) => (endMs != null && endMs > nowMs ? fmtClock(endMs - nowMs) : '');
+    switch (autoPhase) {
+      case 'startup_wait':
+        return { label: 'Starting up', value: seen.observed ? left(seen.at + STARTUP_WAIT_MS) : '', tone: 'time', busy: true };
+      case 'sampling':
+        return autoDosingInfo.samples < EC_SAMPLES
+          ? { label: 'Sampling', value: `${autoDosingInfo.samples}/${EC_SAMPLES}`, tone: 'reading', busy: true }
+          : { label: 'Monitoring', value: `EC ${Number(autoDosingInfo.avg).toFixed(2)}`, tone: 'reading', busy: false };
+      case 'pre_mix':
+        return { label: 'Pre-mix', value: seen.observed ? left(cycleTimes?.doseStart) : '', tone: 'time', busy: true };
+      case 'dosing':
+        return { label: 'Dosing', value: left(cycleTimes?.doseEnd), tone: 'time', busy: true };
+      case 'post_mix':
+        return { label: 'Post-mix', value: left(cycleTimes?.postEnd), tone: 'time', busy: true };
+      case 'cooldown': {
+        const end = doseTimesRef.current.doseEnd != null
+          ? doseTimesRef.current.doseEnd + COOLDOWN_AFTER_DOSE_MS
+          : seen.observed ? seen.at + (isMixingPumpEnabled ? COOLDOWN_AFTER_DOSE_MS - POST_MIX_MS : COOLDOWN_AFTER_DOSE_MS) : null;
+        return { label: 'Cooldown', value: left(end), tone: 'time', busy: true };
+      }
+      case 'stabilising':
+        return { label: 'Settling', value: ecValue != null ? `EC ${ecValue.toFixed(2)}` : '', tone: 'reading', busy: true };
+      case 'alarm':
+        return { label: 'Auto-dosing', value: 'Stopped', tone: 'stopped', busy: false };
+      default:
+        return null;
+    }
+  })();
+
+  // Manual timer during a cycle: only relays auto-dosing isn't driving.
+  const manualRelayFree = plugAvailable || !isMixingPumpEnabled;
+  const cycleVisible = cycleActive && cycleTimes !== null && !showManualDuringCycle;
+  // Cycle view <-> timer controls swap: the outgoing layer fades out first
+  // (100ms), then the incoming one fades in, so the two never overlap. Hidden
+  // layers keep their layout (the box keeps its height) but can't be focused.
+  const swapLayer = (visible: boolean): React.CSSProperties => visible
+    ? { opacity: 1, visibility: 'visible', transition: 'opacity 150ms ease-out 100ms, visibility 0s linear 100ms' }
+    : { opacity: 0, visibility: 'hidden', transition: 'opacity 100ms ease-out, visibility 0s linear 100ms' };
+
   return (
     <Dialog open={isDialogOpen} onOpenChange={handleDialogOpenChange}>
       <Card className="shadow hover:shadow-md border border-gray-300 bg-card backdrop-blur-sm 
@@ -1399,11 +933,6 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             </CardTitle>
           </div>
             {(() => {
-              const autoActiveStates = ['pre_mix', 'dosing', 'post_mix'];
-              const isAutoActive = autoDosingInfo && autoActiveStates.includes(autoDosingInfo.state);
-              const isAutoCooldown = autoDosingInfo?.state === 'cooldown';
-              const isAutoSettling = autoDosingInfo?.state === 'stabilising';
-
               const msRemaining = (endMs: number | null) => {
                 if (!endMs) return null;
                 const r = endMs - Date.now();
@@ -1415,39 +944,25 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                 return `${m}:${s.toString().padStart(2, '0')}`;
               };
 
-              if (isAutoActive) {
-                const r1ms = msRemaining(r1EndMs);
-                const r2ms = msRemaining(r2EndMs);
-                const timeMs = r1ms ?? r2ms;
+              if (autoStatus) {
+                const toneClass = autoStatus.tone === 'time' ? 'text-primary'
+                  : autoStatus.tone === 'stopped' ? 'text-destructive' : 'text-foreground';
                 return (
                   <div className="text-right leading-none">
-                    <div className="flex items-center justify-end gap-1.5 mb-0.5">
-                      <span className="text-[11px] font-medium text-muted-foreground">Auto</span>
-                      <div className="auto-dosing-loader"><div /><div /><div /><div /></div>
+                    <div className="flex items-center justify-end gap-1.5 mb-1">
+                      {autoStatus.busy && <div className="auto-dosing-loader"><div /><div /><div /><div /></div>}
+                      <span className="text-xs font-medium text-muted-foreground">{autoStatus.label}</span>
                     </div>
-                    <div className="text-xl font-bold tabular-nums text-primary">
-                      {timeMs ? fmt(timeMs) : '—'}
-                    </div>
-                  </div>
-                );
-              }
-
-              if (isAutoCooldown || isAutoSettling) {
-                return (
-                  <div className="text-right leading-none">
-                    <div className="flex items-center justify-end gap-1.5 mb-0.5">
-                      <span className="text-[11px] font-medium text-muted-foreground">Auto</span>
-                      <div className="auto-dosing-loader"><div /><div /><div /><div /></div>
-                    </div>
-                    <div className="text-sm font-medium text-muted-foreground">
-                      {isAutoCooldown ? 'Cooldown' : 'Settling'}
+                    <div className={`text-2xl font-bold tabular-nums ${toneClass}`}>
+                      {autoStatus.value || '—'}
                     </div>
                   </div>
                 );
               }
 
               // Manual timer — unchanged behaviour
-              if (isFertigating && countdown !== null) {
+              if (activeRelay && activeRemainingMs !== null) {
+                const countdown = activeRemainingMs;
                 const minutes = Math.floor(countdown / 60000);
                 const seconds = Math.floor((countdown % 60000) / 1000);
                 const isLowTime = minutes === 0 && seconds <= 10;
@@ -1484,38 +999,80 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
       <CardContent className="relative z-10 flex-1">
         <div className="space-y-6">
         {/* Timer-based Control Section */}
-        <div className="p-5 rounded-xl border border-gray-300 bg-muted/30">
-          <h3 className="text-lg font-bold text-foreground mb-4">
-            Timer-based Control
-          </h3>
+        <div className="relative p-5 rounded-xl border border-gray-300 bg-muted/30">
+          {/* The cycle view overlays the timer controls, which stay in the DOM
+              (invisible) so the box, and the card, keep their exact height. */}
+          {cycleActive && cycleTimes && (
+            <div className="absolute inset-0 p-5" style={swapLayer(cycleVisible)} aria-hidden={!cycleVisible || undefined}>
+              <AutoDosingTimeline
+                phase={autoPhase as 'pre_mix' | 'dosing' | 'post_mix'}
+                mixing={isMixingPumpEnabled}
+                times={cycleTimes}
+                now={nowMs}
+                dosingName={getRelayName('1')}
+                mixingName={getRelayName('2')}
+                plug={plugAvailable && relayState.relay3_output && plugTimerRef.current
+                  ? { name: plugLabel, startMs: plugTimerRef.current.startMs, endMs: plugTimerRef.current.endMs }
+                  : null}
+                action={manualRelayFree ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowManualDuringCycle(true)}
+                    className="h-7 rounded-full border-slate-300 px-3 text-xs font-medium active:scale-[0.96] transition-transform"
+                  >
+                    Manual timer
+                  </Button>
+                ) : null}
+              />
+            </div>
+          )}
+          <div style={swapLayer(!cycleVisible)} aria-hidden={cycleVisible || undefined}>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <h3 className="text-lg font-bold text-foreground">
+              Timer-based Control
+            </h3>
+            {cycleActive && showManualDuringCycle ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowManualDuringCycle(false)}
+                className="h-7 rounded-full border-slate-300 px-3 text-xs font-medium active:scale-[0.96] transition-transform"
+              >
+                Back to cycle
+              </Button>
+            ) : isAutoDosingEnabled && activeRelay && activeRemainingMs !== null ? (
+              // The header shows the auto-dosing phase, so the manual countdown lives here.
+              <span className="text-lg font-bold tabular-nums text-primary">
+                {getRelayName(activeRelay)} {fmtClock(activeRemainingMs)}
+              </span>
+            ) : null}
+          </div>
           
           <div className="grid grid-cols-2 gap-4 mb-4">
             <div>
-              <label className={`text-sm font-semibold mb-2 block ${(() => {
-                const selectedRelayNum = parseInt(selectedRelay, 10);
-                const selectedRelayKey = `relay${selectedRelayNum}_output` as keyof RelayState;
-                const relayIsOnManually = relayState[selectedRelayKey] && !isFertigating && !startTime;
-                return (isFertigating || relayIsOnManually) ? 'text-muted-foreground' : 'text-foreground';
-              })()}`}>
+              <label className={`text-sm font-semibold mb-2 block ${timerBusy ? 'text-muted-foreground' : 'text-foreground'}`}>
                 Relay
               </label>
               <Select 
-                value={selectedRelay} 
+                value={displayRelay} 
                 onValueChange={(value) => {
                   setSelectedRelay(value);
                   // When relay changes, the monitoring useEffect will handle isManuallyOn
                   // Don't set it here to avoid conflicts
                 }}
-                disabled={isFertigating || isManuallyOn}
+                disabled={timerBusy}
               >
-                <SelectTrigger className={`bg-card border-2 border-border ${(isFertigating || isManuallyOn) ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                <SelectTrigger className={`bg-card border-2 border-border ${timerBusy ? 'opacity-50 cursor-not-allowed' : ''}`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {!isAutoDosingEnabled && (
+                  {(!isAutoDosingEnabled || activeRelay === '1') && (
                     <SelectItem value="1">{relayNames['1'] || 'Relay 1'}</SelectItem>
                   )}
-                  {!(isAutoDosingEnabled && isMixingPumpEnabled) && (
+                  {(!(isAutoDosingEnabled && isMixingPumpEnabled) || activeRelay === '2') && (
                     <SelectItem value="2">{relayNames['2'] || 'Relay 2'}</SelectItem>
                   )}
                   {plugAvailable && (
@@ -1526,11 +1083,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
             </div>
             
             <div>
-              <label className={`text-sm font-semibold mb-2 block ${(isFertigating || isManuallyOn) ? 'text-muted-foreground' : 'text-foreground'}`}>
+              <label className={`text-sm font-semibold mb-2 block ${timerBusy ? 'text-muted-foreground' : 'text-foreground'}`}>
               Duration
             </label>
-              <Select value={fertigationDuration} onValueChange={setFertigationDuration} disabled={isFertigating || isManuallyOn}>
-                <SelectTrigger className={`bg-card border-2 border-border ${(isFertigating || isManuallyOn) ? 'opacity-50 cursor-not-allowed' : ''}`}>
+              <Select value={fertigationDuration} onValueChange={setFertigationDuration} disabled={timerBusy}>
+                <SelectTrigger className={`bg-card border-2 border-border ${timerBusy ? 'opacity-50 cursor-not-allowed' : ''}`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1572,22 +1129,22 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           {(() => {
             // Check if selected relay is ON manually (no timer active)
             // Use isManuallyOn flag which is maintained by the monitoring useEffect
-            const showControls = isFertigating || isManuallyOn;
+            const showControls = timerBusy;
 
             if (showControls) {
               return (
                 <div className="flex gap-3">
                   <Button
                     onClick={handlePause}
-                    disabled={isManuallyOn} // Disable pause when relay is ON manually
+                    disabled={activeRemainingMs === null} // no timer to pause when a relay is simply on
                     className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-amber-500 text-white hover:bg-amber-600 hover:opacity-90 active:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {isPaused ? (
+                    {paused ? (
                       <Play className="h-5 w-5 mr-2" />
                     ) : (
                       <Pause className="h-5 w-5 mr-2" />
                     )}
-                    {isPaused ? 'Resume' : 'Pause'}
+                    {paused ? 'Resume' : 'Pause'}
                   </Button>
                   <Button
                     onClick={handleStop}
@@ -1639,6 +1196,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
               </div>
             );
           })()}
+          </div>
           </div>
         </div>
                 
