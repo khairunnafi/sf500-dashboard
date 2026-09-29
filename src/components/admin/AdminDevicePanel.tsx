@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
-import { supabase, saveTasmotaPlugMode, saveTasmotaPlugName, saveTasmotaPlugHost, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence } from '@/lib/supabase';
+import { supabase, saveTasmotaPlugConfig, saveTasmotaPlugMode, saveTasmotaPlugName, saveTasmotaPlugHost, logActivity, getDeviceSensorPresence, syncSensorConfigFromPresence } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -13,8 +13,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile';
 import { createDeviceSchema } from '@/lib/schemas';
 import { formatMacAddress, unformatMacAddress } from '@/lib/deviceApi';
-import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight, Wifi, SignalHigh, HardDrive } from 'lucide-react';
-import { Switch } from '@/components/ui/switch';
+import { Plus, Filter, Loader2, Search, X, Monitor, ChevronDown, Check, ChevronLeft, ChevronRight, Wifi, SignalHigh, HardDrive, Pencil } from 'lucide-react';
 import MalaysiaDeviceMap from './MalaysiaDeviceMap';
 import { normalizeStateName } from '@/lib/malaysia-states';
 import { MQTT_BROKER, MQTT_CREDENTIALS } from '@/lib/mqtt-config';
@@ -171,6 +170,7 @@ const AdminDevicePanel: React.FC = () => {
   const [addingLoraNode, setAddingLoraNode] = useState(false);
   const [plugOpen, setPlugOpen] = useState(false);
   const [plugEnabled, setPlugEnabled] = useState(false);
+  const [plugEditing, setPlugEditing] = useState(false);
   const [plugTopic, setPlugTopic] = useState('');
   const [savingPlug, setSavingPlug] = useState(false);
   const [plugMode, setPlugMode] = useState<'refill' | 'fertigate' | 'custom'>('custom');
@@ -617,6 +617,59 @@ const AdminDevicePanel: React.FC = () => {
     }
   };
 
+  // ── Smart Plug ────────────────────────────────────────────────────────────
+  const handleAddPlug = async () => {
+    if (!selected || !plugTopic.trim()) return;
+    setSavingPlug(true);
+    const sel = selected;
+    const topic = plugTopic.trim();
+    try {
+      const configRes = await saveTasmotaPlugConfig(sel.device, true, topic);
+      if (!configRes.success) throw new Error(configRes.error);
+      const modeRes = await saveTasmotaPlugMode(sel.device, plugMode);
+      if (!modeRes.success) throw new Error(modeRes.error);
+      setPlugEnabled(true);
+      setPlugTopic(topic);
+      toast({ title: 'Smart plug added' });
+      const updated = await load();
+      setSelected(updated.find((d) => d.device === sel.device) ?? null);
+    } catch (err: any) {
+      toast({ title: 'Failed to add smart plug', description: err.message, variant: 'destructive' });
+    } finally {
+      setSavingPlug(false);
+    }
+  };
+
+  const handleRemovePlug = async () => {
+    if (!selected) return;
+    if (!window.confirm('Remove this device\'s smart plug configuration?')) return;
+    setSavingPlug(true);
+    const sel = selected;
+    try {
+      const configRes = await saveTasmotaPlugConfig(sel.device, false, null);
+      if (!configRes.success) throw new Error(configRes.error);
+      const modeRes = await saveTasmotaPlugMode(sel.device, 'custom');
+      if (!modeRes.success) throw new Error(modeRes.error);
+      const nameRes = await saveTasmotaPlugName(sel.device, null);
+      if (!nameRes.success) throw new Error(nameRes.error);
+      const hostRes = await saveTasmotaPlugHost(sel.device, null);
+      if (!hostRes.success) throw new Error(hostRes.error);
+      setPlugEnabled(false);
+      setPlugEditing(false);
+      setPlugMode('custom');
+      setPlugName('');
+      setPlugHost('');
+      setPlugTopic(`${sel.device}_plug`);
+      toast({ title: 'Smart plug removed' });
+      const updated = await load();
+      setSelected(updated.find((d) => d.device === sel.device) ?? null);
+    } catch (err: any) {
+      toast({ title: 'Failed to remove smart plug', description: err.message, variant: 'destructive' });
+    } finally {
+      setSavingPlug(false);
+    }
+  };
+
   // ── Delete Device ──────────────────────────────────────────────────────────
   const handleDeleteDevice = async () => {
     if (!selected) return;
@@ -685,6 +738,7 @@ const AdminDevicePanel: React.FC = () => {
     setLoraAddress('');
     setLoraLabel('');
     setPlugOpen(false);
+    setPlugEditing(false);
     setPlugEnabled(device.tasmota_plug_enabled ?? false);
     setPlugTopic(device.tasmota_plug_topic ?? `${device.device}_plug`);
     setPlugMode((device.tasmota_plug_mode as 'refill' | 'fertigate' | 'custom') ?? 'custom');
@@ -1306,9 +1360,7 @@ const AdminDevicePanel: React.FC = () => {
                                     <X className="h-4 w-4" />
                                   </Button>
                                 </div>
-                                {nodeSensors.length === 0 ? (
-                                  <p className="text-xs text-muted-foreground italic">No sensors detected yet</p>
-                                ) : (
+                                {nodeSensors.length > 0 && (
                                   <div className="flex flex-wrap gap-1">
                                     {nodeSensors.map((s) => (
                                       <Badge key={s.id} variant="secondary"
@@ -1384,122 +1436,173 @@ const AdminDevicePanel: React.FC = () => {
                     <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${plugOpen ? 'rotate-180' : ''}`} />
                   </button>
 
-                  {plugOpen && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between rounded-xl border border-border p-4">
-                        <Label className="text-sm font-medium">Enable</Label>
-                        <Switch
-                          className="data-[state=unchecked]:bg-slate-300"
-                          checked={plugEnabled}
-                          onCheckedChange={async (val) => {
-                            setPlugEnabled(val);
-                            setSavingPlug(true);
-                            try {
-                              await supabase
-                                .from('device_management')
-                                .update({
-                                  tasmota_plug_enabled: val,
-                                  tasmota_plug_topic: val ? plugTopic.trim() || null : null,
-                                })
-                                .eq('device', selected.device);
-                            } finally {
-                              setSavingPlug(false);
-                            }
-                          }}
-                          disabled={savingPlug}
-                        />
-                      </div>
+                  {plugOpen && (() => {
+                    const hasWlSensor = detectedSensors.some((s) => s.sensor_id.startsWith('wl_'));
+                    const hasEcSensor = detectedSensors.some((s) => s.sensor_id.startsWith('ec_'));
+                    const modeLabel = plugMode === 'refill' ? 'Refill' : plugMode === 'fertigate' ? 'Fertigate' : 'Custom';
+                    const modeSelect = (
+                      <Select
+                        value={plugMode}
+                        onValueChange={async (val: 'refill' | 'fertigate' | 'custom') => {
+                          setPlugMode(val);
+                          if (!plugEnabled) return;   // add-row: saved together on "+"
+                          setSavingPlug(true);
+                          try {
+                            await saveTasmotaPlugMode(selected.device, val);
+                          } finally {
+                            setSavingPlug(false);
+                          }
+                        }}
+                        disabled={savingPlug}
+                      >
+                        <SelectTrigger className="h-9 text-sm border-slate-300">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="refill" disabled={!hasWlSensor} title={!hasWlSensor ? 'Requires water-level sensor' : undefined}>
+                            Refill
+                          </SelectItem>
+                          <SelectItem value="fertigate" disabled={!hasEcSensor} title={!hasEcSensor ? 'Requires EC sensor' : undefined}>
+                            Fertigate
+                          </SelectItem>
+                          <SelectItem value="custom">Custom</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    );
 
-                      {plugEnabled && (() => {
-                        const hasWlSensor = detectedSensors.some((s) => s.sensor_id.startsWith('wl_'));
-                        const hasEcSensor = detectedSensors.some((s) => s.sensor_id.startsWith('ec_'));
-                        return (
-                          <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
-                            <Label className="text-sm font-medium shrink-0">Mode</Label>
-                            <Select
-                              value={plugMode}
-                              onValueChange={async (val: 'refill' | 'fertigate' | 'custom') => {
-                                setPlugMode(val);
-                                setSavingPlug(true);
-                                try {
-                                  await saveTasmotaPlugMode(selected.device, val);
-                                } finally {
-                                  setSavingPlug(false);
-                                }
-                              }}
-                              disabled={savingPlug}
-                            >
-                              <SelectTrigger className="flex-1 h-9 text-sm border-slate-300">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="refill" disabled={!hasWlSensor} title={!hasWlSensor ? 'Requires water-level sensor' : undefined}>
-                                  Refill
-                                </SelectItem>
-                                <SelectItem value="fertigate" disabled={!hasEcSensor} title={!hasEcSensor ? 'Requires EC sensor' : undefined}>
-                                  Fertigate
-                                </SelectItem>
-                                <SelectItem value="custom">Custom</SelectItem>
-                              </SelectContent>
-                            </Select>
+                    // Rendered as a list (like selected.loraNodes) even though the schema
+                    // (single device_management columns) caps it at one item today. If a
+                    // future smart_plugs table lifts that cap, only the data source and the
+                    // `plugs.length === 0` add-row gate below need to change — not this JSX.
+                    const plugs = plugEnabled
+                      ? [{ mode: plugMode, name: plugName, topic: plugTopic, host: plugHost }]
+                      : [];
+
+                    return (
+                      <>
+                        {plugs.length > 0 && !plugEditing && (
+                          <div className="space-y-2">
+                            {plugs.map((plug, idx) => (
+                              // ── Configured — summary card, mirrors a LoRa node card ──
+                              <div key={idx} className="p-3 bg-muted rounded-xl border border-border">
+                                <div className="flex items-center justify-between">
+                                  <div>
+                                    <div className="font-medium text-sm">{plug.name || 'Plug'}</div>
+                                    <div className="text-xs text-muted-foreground">
+                                      {modeLabel} · <span className="font-mono">{plug.host || 'MQTT'}</span>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center">
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="text-muted-foreground hover:text-foreground"
+                                      onClick={() => setPlugEditing(true)}
+                                    >
+                                      <Pencil className="h-4 w-4" />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="text-red-400 hover:text-red-600 hover:bg-red-50"
+                                      onClick={handleRemovePlug}
+                                    >
+                                      <X className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
                           </div>
-                        );
-                      })()}
+                        )}
 
-                      {plugEnabled && plugMode === 'custom' && (
-                        <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
-                          <Label className="text-sm font-medium shrink-0">Plug Name</Label>
-                          <Input
-                            value={plugName}
-                            onChange={(e) => setPlugName(e.target.value)}
-                            onBlur={async () => {
-                              if (plugMode !== 'custom') return;
-                              await saveTasmotaPlugName(selected.device, plugName.trim() || null);
-                            }}
-                            placeholder="Plug"
-                            className="h-8 text-sm border-slate-300"
-                          />
-                        </div>
-                      )}
+                        {plugs.length === 0 && (
+                          // ── Not configured — compact inline add-row, mirrors "Add LoRa Node" ──
+                          <div className="pt-2 space-y-2">
+                            <Label className="text-xs text-muted-foreground">Add Smart Plug</Label>
+                            <div className="flex gap-2">
+                              <div className="w-28 shrink-0">{modeSelect}</div>
+                              <Input
+                                placeholder={`${selected.device}_plug`}
+                                value={plugTopic}
+                                onChange={(e) => setPlugTopic(e.target.value)}
+                                className="flex-1 h-9 text-sm font-mono border-slate-300"
+                              />
+                              <Button
+                                size="sm"
+                                onClick={handleAddPlug}
+                                disabled={savingPlug || !plugTopic.trim()}
+                                className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white"
+                              >
+                                {savingPlug ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
 
-                      {plugEnabled && (
-                        <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
-                          <Label className="text-sm font-medium shrink-0">MQTT Topic</Label>
-                          <Input
-                            value={plugTopic}
-                            onChange={(e) => setPlugTopic(e.target.value)}
-                            onBlur={async () => {
-                              if (!plugEnabled) return;
-                              await supabase
-                                .from('device_management')
-                                .update({ tasmota_plug_topic: plugTopic.trim() || null })
-                                .eq('device', selected.device);
-                            }}
-                            className="h-8 text-sm border-slate-300 font-mono"
-                          />
-                        </div>
-                      )}
+                        {plugs.length > 0 && plugEditing && (
+                          // ── Editing — one card holding the full field set ──
+                          <div className="rounded-xl border border-border p-4 space-y-3">
+                            <div className="flex items-center gap-3">
+                              <Label className="text-sm font-medium w-24 shrink-0">Mode</Label>
+                              <div className="flex-1">{modeSelect}</div>
+                            </div>
 
-                      {plugEnabled && (
-                        <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-3">
-                          <Label className="text-sm font-medium shrink-0">Plug IP</Label>
-                          <Input
-                            value={plugHost}
-                            onChange={(e) => setPlugHost(e.target.value)}
-                            onBlur={async () => {
-                              if (!plugEnabled || !isValidPlugHost(plugHost.trim())) return;
-                              const res = await saveTasmotaPlugHost(selected.device, plugHost.trim() || null);
-                              if (res.success) {
-                                const updated = await load(true);
-                                setSelected(updated.find((d) => d.device === selected.device) ?? null);
-                              }
-                            }}
-                            className={`h-8 text-sm font-mono ${isValidPlugHost(plugHost.trim()) ? 'border-slate-300' : 'border-red-500'}`}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
+                            {plugMode === 'custom' && (
+                              <div className="flex items-center gap-3">
+                                <Label className="text-sm font-medium w-24 shrink-0">Plug Name</Label>
+                                <Input
+                                  value={plugName}
+                                  onChange={(e) => setPlugName(e.target.value)}
+                                  onBlur={async () => {
+                                    if (plugMode !== 'custom') return;
+                                    await saveTasmotaPlugName(selected.device, plugName.trim() || null);
+                                  }}
+                                  placeholder="Plug"
+                                  className="h-8 text-sm border-slate-300"
+                                />
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-3">
+                              <Label className="text-sm font-medium w-24 shrink-0">MQTT Topic</Label>
+                              <Input
+                                value={plugTopic}
+                                onChange={(e) => setPlugTopic(e.target.value)}
+                                onBlur={async () => {
+                                  await saveTasmotaPlugConfig(selected.device, true, plugTopic.trim() || null);
+                                }}
+                                className="h-8 text-sm border-slate-300 font-mono"
+                              />
+                            </div>
+
+                            <div className="flex items-center gap-3">
+                              <Label className="text-sm font-medium w-24 shrink-0">Plug IP</Label>
+                              <Input
+                                value={plugHost}
+                                onChange={(e) => setPlugHost(e.target.value)}
+                                onBlur={async () => {
+                                  if (!isValidPlugHost(plugHost.trim())) return;
+                                  const res = await saveTasmotaPlugHost(selected.device, plugHost.trim() || null);
+                                  if (res.success) {
+                                    const updated = await load(true);
+                                    setSelected(updated.find((d) => d.device === selected.device) ?? null);
+                                  }
+                                }}
+                                className={`h-8 text-sm font-mono ${isValidPlugHost(plugHost.trim()) ? 'border-slate-300' : 'border-red-500'}`}
+                              />
+                            </div>
+
+                            <div className="flex justify-end pt-1">
+                              <Button variant="ghost" size="sm" onClick={() => setPlugEditing(false)}>
+                                Done
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </section>
 
                 {/* ── Danger Zone ── */}

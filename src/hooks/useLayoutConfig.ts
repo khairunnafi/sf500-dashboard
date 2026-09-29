@@ -16,8 +16,12 @@ export interface UseLayoutConfigReturn {
   moveCard: (fromId: string, toId: string) => void
   /** Toggle a card's visibility in the draft */
   toggleVisibility: (instanceId: string) => void
-  /** Persist draft to Supabase and exit edit mode */
-  saveLayout: () => Promise<void>
+  /** Grid columns from the lg breakpoint up (always 1 below it) — active value: draft while editing, else saved */
+  columns: 2 | 3
+  /** Set the draft column count — only meaningful in edit mode */
+  setColumns: (n: 2 | 3) => void
+  /** Persist draft to Supabase and exit edit mode. Returns false (and stays in edit mode) on failure. */
+  saveLayout: () => Promise<boolean>
   isSaving: boolean
 }
 
@@ -54,6 +58,8 @@ export function useLayoutConfig(
 ): UseLayoutConfigReturn {
   const [savedLayout, setSavedLayout]   = useState<LayoutEntry[] | null>(null)
   const [draftLayout, setDraftLayout]   = useState<LayoutEntry[] | null>(null)
+  const [savedColumns, setSavedColumns] = useState<2 | 3>(2)
+  const [draftColumns, setDraftColumns] = useState<2 | 3 | null>(null)
   const [isEditMode, setIsEditMode]     = useState(false)
   const [isSaving, setIsSaving]         = useState(false)
 
@@ -62,14 +68,18 @@ export function useLayoutConfig(
 
   // Load saved layout from Supabase when device changes
   useEffect(() => {
-    if (!deviceName) { setSavedLayout(null); return }
-    getDashboardLayout(deviceName).then(layout => setSavedLayout(layout))
+    if (!deviceName) { setSavedLayout(null); setSavedColumns(2); return }
+    getDashboardLayout(deviceName).then(config => {
+      setSavedLayout(config?.entries ?? null)
+      setSavedColumns(config?.columns ?? 2)
+    })
   }, [deviceName])
 
   // Auto-cancel edit mode if device changes
   useEffect(() => {
     if (isEditMode) {
       setDraftLayout(null)
+      setDraftColumns(null)
       setIsEditMode(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -98,12 +108,14 @@ export function useLayoutConfig(
 
   const enterEditMode = useCallback(() => {
     setDraftLayout([...mergedLayout])
+    setDraftColumns(savedColumns)
     setIsEditMode(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(mergedLayout)])
+  }, [JSON.stringify(mergedLayout), savedColumns])
 
   const cancelEdit = useCallback(() => {
     setDraftLayout(null)
+    setDraftColumns(null)
     setIsEditMode(false)
   }, [])
 
@@ -128,14 +140,19 @@ export function useLayoutConfig(
   }, [])
 
   const saveLayout = useCallback(async () => {
-    if (!deviceName || !draftLayout) return
+    if (!deviceName || !draftLayout) return false
+    const columnsToSave = draftColumns ?? savedColumns
     setIsSaving(true)
-    await saveDashboardLayout(deviceName, draftLayout)
-    setSavedLayout(draftLayout)
-    setDraftLayout(null)
-    setIsEditMode(false)
+    const res = await saveDashboardLayout(deviceName, { entries: draftLayout, columns: columnsToSave })
     setIsSaving(false)
-  }, [deviceName, draftLayout])
+    if (!res.success) return false   // stay in edit mode — draft is preserved, nothing silently lost
+    setSavedLayout(draftLayout)
+    setSavedColumns(columnsToSave)
+    setDraftLayout(null)
+    setDraftColumns(null)
+    setIsEditMode(false)
+    return true
+  }, [deviceName, draftLayout, draftColumns, savedColumns])
 
   return {
     visibleCards,
@@ -145,6 +162,8 @@ export function useLayoutConfig(
     cancelEdit,
     moveCard,
     toggleVisibility,
+    columns: isEditMode && draftColumns ? draftColumns : savedColumns,
+    setColumns: setDraftColumns,
     saveLayout,
     isSaving,
   }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -11,8 +12,14 @@ import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
   Tooltip as RechartsTooltip, ReferenceArea, ReferenceLine,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, getDeviceDosingTime, getEffectiveECThreshold, getEffectiveECTarget } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECThreshold, getEffectiveECTarget } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
+import { AQI_BREAKPOINTS, aqiCategory, NOISE_LEVELS, noiseLevel } from '@/lib/aqi-noise-bands'
+
+// "Low" noise intentionally has no fixed color in NoiseCard (renders with the
+// theme's primary color there) — a heatmap cell needs a concrete color, so this
+// substitutes the same green used for AQI's "Good" band.
+const NOISE_LOW_COLOR = '#22c55e'
 import { STORAGE_KEYS } from '@/lib/storage-keys'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -26,7 +33,13 @@ interface AnalyticsCardProps {
 
 interface HeatmapDay {
   date:          string   // 'YYYY-MM-DD'
-  stability_pct: number   // 0–100
+  // 0-100 "% of day in range" for every metric EXCEPT 'aqi'/'noise', where this
+  // holds the day's raw average reading (µg/m³ / dB) instead — those two are
+  // colored categorically by band (see their colorFn/tooltipFn/heroFn below),
+  // not by a percentage gradient. Computed server-side in Supabase's
+  // refresh_analytics_daily_stats() (live DB function, not in this repo) —
+  // see docs/analytics-aqi-noise-heatmaps.md for the exact SQL.
+  stability_pct: number
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -40,7 +53,7 @@ const DEFAULT_DOSING_TIME_SEC  = 60    // fallback until the device's actual dos
 
 // ─── Metric config ────────────────────────────────────────────────────────────
 
-type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'nutrient_usage'
+type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'nutrient_usage' | 'aqi' | 'noise'
 
 interface DrillConfig {
   fetchFn:      (device: string, date: string) => Promise<{ time: number; value: number }[]>
@@ -236,6 +249,56 @@ const METRICS: MetricConfig[] = [
       }
     },
   },
+  {
+    id:    'aqi',
+    label: 'Air Quality',
+    // Categorical, not a gradient — colors each day by the same EPA PM2.5 band/color
+    // AqiCard itself uses, not a 0-100 percentage.
+    colorFn: (raw) => aqiCategory('pm25', raw).color,
+    tooltipFn: (raw, label) => `${label}: ${raw} µg/m³ (${aqiCategory('pm25', raw).label})`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct <= AQI_BREAKPOINTS.pm25[0].max).length),
+      sub:  `/ ${data.length} days in Good range`,
+    }),
+    legendStops: [4.5, 22, 45, 90, 175, 300],   // representative points inside each band, for the legend swatches
+    drillable: true,
+    isAvailable: (sp) => (sp?.weather.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.weather.length === 0) return null
+      const numPart = sp.weather[0].id.split('_')[1]
+      return {
+        fetchFn: (device, date) => fetchDayAqiDetail(device, date, `p1_${numPart}`),
+        unit:    'µg/m³',
+        color:   AQI_BREAKPOINTS.pm25[0].color,
+        refBand: { min: 0, max: AQI_BREAKPOINTS.pm25[0].max },
+      }
+    },
+  },
+  {
+    id:    'noise',
+    label: 'Noise',
+    // Categorical, not a gradient — colors each day by the same WHO/NIOSH/OSHA-anchored
+    // band NoiseCard itself uses, not a 0-100 percentage.
+    colorFn: (raw) => noiseLevel(raw).color ?? NOISE_LOW_COLOR,
+    tooltipFn: (raw, label) => `${label}: ${raw} dB (${noiseLevel(raw).label})`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct < NOISE_LEVELS[0].max).length),
+      sub:  `/ ${data.length} days in Low range`,
+    }),
+    legendStops: [25, 67, 87, 100],   // representative points inside each band, for the legend swatches
+    drillable: true,
+    isAvailable: (sp) => (sp?.weather.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.weather.length === 0) return null
+      const numPart = sp.weather[0].id.split('_')[1]
+      return {
+        fetchFn: (device, date) => fetchDayNoiseDetail(device, date, `no_${numPart}`),
+        unit:    'dB',
+        color:   NOISE_LOW_COLOR,
+        refBand: { min: 0, max: NOISE_LEVELS[0].max },
+      }
+    },
+  },
 ]
 
 // ─── Metric metadata (dialog display) ────────────────────────────────────────
@@ -270,6 +333,14 @@ const METRIC_META: Record<MetricId, { fullName: string; subtitle: string; estima
   lux: {
     fullName: 'Light Intensity',
     subtitle: 'Percentage of daytime hours with sufficient light intensity (≥5,000 lux), read from the ambient light sensor.',
+  },
+  aqi: {
+    fullName: 'Air Quality (PM2.5)',
+    subtitle: 'Percentage of time PM2.5 stayed in the "Good" range (<9.0 µg/m³), read from the weather sensor.',
+  },
+  noise: {
+    fullName: 'Noise Level',
+    subtitle: 'Percentage of time ambient noise stayed in the "Low" range (<50 dB), read from the weather sensor.',
   },
 }
 
@@ -710,6 +781,11 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
 
   const isCurrentMonth = navYear === now.getFullYear() && navMonth === now.getMonth() + 1
 
+  // Heatmap data is only retained ~90 days — cap backward navigation at 2 months
+  // before the current one (3 visible months total, roughly matching retention).
+  const earliestNav = offsetMonth(now.getFullYear(), now.getMonth() + 1, -2)
+  const isEarliestMonth = navYear === earliestNav.year && navMonth === earliestNav.month
+
   // Measure carousel container (responsive)
   useLayoutEffect(() => {
     const el = containerRef.current
@@ -723,6 +799,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
   const panelW = Math.min(Math.max(containerW - 0, 0), MAX_PANEL_W)
   const peekW  = containerW > 0 ? (containerW - panelW) / 2 : 0
   const normalX = peekW - panelW - SLIDE_PX
+  const step    = panelW + SLIDE_PX   // px distance between adjacent panel positions
 
   // ── Per-metric fetch helper ───────────────────────────────────────────────
   const fetchMonth = (y: number, m: number, metricId: MetricId): Promise<HeatmapDay[]> => {
@@ -742,6 +819,16 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       if (!sensorPresence || sensorPresence.ambient.length === 0) return Promise.resolve([])
       const numPart = sensorPresence.ambient[0].id.split('_')[1]
       return fetchLuxHeatmap(deviceName, y, m, `al_${numPart}`)
+    }
+    if (metricId === 'aqi') {
+      if (!sensorPresence || sensorPresence.weather.length === 0) return Promise.resolve([])
+      const numPart = sensorPresence.weather[0].id.split('_')[1]
+      return fetchAqiHeatmap(deviceName, y, m, `p1_${numPart}`)
+    }
+    if (metricId === 'noise') {
+      if (!sensorPresence || sensorPresence.weather.length === 0) return Promise.resolve([])
+      const numPart = sensorPresence.weather[0].id.split('_')[1]
+      return fetchNoiseHeatmap(deviceName, y, m, `no_${numPart}`)
     }
     if (metricId === 'water_usage') {
       if (!sensorPresence || sensorPresence.wl.length === 0) return Promise.resolve([])
@@ -777,6 +864,11 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       setPrevData([]); setCurrData([]); setNextData([])
       return
     }
+    if ((selectedMetric === 'aqi' || selectedMetric === 'noise') &&
+        (!sensorPresence || sensorPresence.weather.length === 0)) {
+      setPrevData([]); setCurrData([]); setNextData([])
+      return
+    }
     if (selectedMetric === 'water_usage' &&
         (!sensorPresence || sensorPresence.wl.length === 0)) {
       setPrevData([]); setCurrData([]); setNextData([])
@@ -807,24 +899,23 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
   // ── Navigation ────────────────────────────────────────────────────────────
 
   const handlePrevClick = () => {
-    if (animating || containerW === 0) return
+    if (animating || containerW === 0 || isEarliestMonth) return
     pendingDirRef.current = 'prev'
     setAnimating(true)
-    setSlideX(peekW)   // slide right → prev month enters from left
+    setSlideX(normalX + step)   // slide right → prev month enters from left
   }
 
   const handleNextClick = () => {
     if (animating || isCurrentMonth || containerW === 0) return
     pendingDirRef.current = 'next'
     setAnimating(true)
-    setSlideX(peekW - 2 * (panelW + SLIDE_PX))   // slide left → next month enters from right
+    setSlideX(normalX - step)   // slide left → next month enters from right
   }
 
-  const handleTransitionEnd = () => {
-    const dir = pendingDirRef.current
-    if (!dir) return
-    pendingDirRef.current = null
-
+  // Rotates the 3-month buffer and updates navYear/navMonth — shared by the
+  // click handlers (via handleTransitionEnd) and the drag handler's
+  // no-visual-movement fast path (see handlePointerUp).
+  const finishNav = (dir: 'prev' | 'next') => {
     if (dir === 'prev') {
       const newMonth = offsetMonth(navYear, navMonth, -1)
       const newPrev  = offsetMonth(navYear, navMonth, -2)
@@ -844,10 +935,90 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       setNavMonth(newMonth.month)
       fetchAdjacent(newNext.year, newNext.month, setNextData)
     }
+  }
 
+  const handleTransitionEnd = () => {
+    const dir = pendingDirRef.current
+    pendingDirRef.current = null
+    if (dir) finishNav(dir)
     setAnimating(false)
     setSlideX(null)
     hardDismiss()
+  }
+
+  // ── Drag / swipe navigation ──────────────────────────────────────────────
+  // Native Pointer Events cover touch (thumb swipe) and mouse (click-drag)
+  // identically, so no gesture library is needed. Dragging anywhere on the
+  // carousel tracks the pointer 1:1; only 3 months are buffered, so movement
+  // is clamped to one `step` past center in either direction and further
+  // clamped at the current/earliest-month boundary.
+  const dragRef = useRef<{ startX: number; startSlide: number; dragging: boolean } | null>(null)
+  const suppressClickRef = useRef(false)
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (animating) return
+    dragRef.current = { startX: e.clientX, startSlide: slideX ?? normalX, dragging: false }
+  }
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const ds = dragRef.current
+    if (!ds) return
+    const delta = e.clientX - ds.startX
+    if (!ds.dragging) {
+      if (Math.abs(delta) < 6) return   // small-movement threshold distinguishes drag from tap
+      ds.dragging = true
+      e.currentTarget.setPointerCapture(e.pointerId)
+    }
+    const maxX = isEarliestMonth ? normalX : normalX + step   // right limit (toward prev month)
+    const minX = isCurrentMonth  ? normalX : normalX - step   // left limit (toward next month)
+    setSlideX(Math.min(maxX, Math.max(minX, ds.startSlide + delta)))
+  }
+
+  const handlePointerUp = () => {
+    const ds = dragRef.current
+    dragRef.current = null
+    if (!ds || !ds.dragging) return
+
+    suppressClickRef.current = true   // swallow the click a real drag would otherwise fire on a day cell
+
+    const current   = slideX ?? normalX
+    const committed = current - normalX
+    const threshold = step * 0.3
+
+    let dir: 'prev' | 'next' | null = null
+    if (committed <= -threshold && !isCurrentMonth)  dir = 'next'
+    if (committed >=  threshold && !isEarliestMonth) dir = 'prev'
+
+    const target = dir === 'next' ? normalX - step : dir === 'prev' ? normalX + step : normalX
+
+    if (Math.abs(target - current) < 0.5) {
+      // Already at the target position (e.g. released at a clamped boundary) —
+      // no transform will change, so onTransitionEnd would never fire. Resolve now.
+      if (dir) finishNav(dir)
+      setSlideX(null)
+      hardDismiss()
+      return
+    }
+    pendingDirRef.current = dir
+    setAnimating(true)
+    setSlideX(target)
+  }
+
+  const handlePointerCancel = () => {
+    // Gesture aborted (e.g. the browser took it over for native scroll) — snap back
+    // without arming suppressClickRef, since no click will follow this to clear it.
+    const ds = dragRef.current
+    dragRef.current = null
+    if (!ds || !ds.dragging) return
+    setSlideX(null)
+  }
+
+  const handleContainerClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false
+      e.preventDefault()
+      e.stopPropagation()
+    }
   }
 
   const hero   = metric.heroFn(loading ? [] : currData)
@@ -856,6 +1027,8 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       (!sensorPresence || sensorPresence.ec.length === 0)) ||
     ((selectedMetric === 'vpd' || selectedMetric === 'lux') &&
       (!sensorPresence || sensorPresence.ambient.length === 0)) ||
+    ((selectedMetric === 'aqi' || selectedMetric === 'noise') &&
+      (!sensorPresence || sensorPresence.weather.length === 0)) ||
     (selectedMetric === 'water_usage' &&
       (!sensorPresence || sensorPresence.wl.length === 0))
 
@@ -886,7 +1059,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
             <Button
               variant="ghost" size="icon" className="h-8 w-8"
               onClick={handlePrevClick}
-              disabled={animating}
+              disabled={animating || isEarliestMonth}
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -954,19 +1127,26 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
                 <p className="text-sm text-muted-foreground text-center py-8">
                   {selectedMetric === 'vpd' || selectedMetric === 'lux'
                     ? 'No ambient sensor detected.'
-                    : selectedMetric === 'water_usage'
-                      ? 'No water level sensor detected.'
-                      : 'No EC sensor detected.'}
+                    : selectedMetric === 'aqi' || selectedMetric === 'noise'
+                      ? 'No weather sensor detected.'
+                      : selectedMetric === 'water_usage'
+                        ? 'No water level sensor detected.'
+                        : 'No EC sensor detected.'}
                 </p>
               ) : containerW > 0 ? (
                 <div
-                  className="flex"
+                  className="flex cursor-grab active:cursor-grabbing touch-pan-y"
                   style={{
                     gap:        `${SLIDE_PX}px`,
                     transform:  `translateX(${slideX ?? normalX}px)`,
                     transition: animating ? 'transform 0.35s ease' : 'none',
                   }}
                   onTransitionEnd={handleTransitionEnd}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerCancel}
+                  onClickCapture={handleContainerClickCapture}
                 >
                   {panels.map(({ ym, data }, panelIdx) => {
                     const isCurrPanel = panelIdx === 1

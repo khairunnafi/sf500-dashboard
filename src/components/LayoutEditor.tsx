@@ -109,6 +109,9 @@ interface LayoutEditorProps {
   /** Called with instanceIds (not array indices) — useLayoutConfig resolves positions internally */
   onMove: (fromId: string, toId: string) => void
   onToggle: (instanceId: string) => void
+  /** Grid columns from the lg breakpoint up (always 1 below it, on phone/tablet-portrait) */
+  columns: 2 | 3
+  onColumnsChange: (n: 2 | 3) => void
   onSave: () => Promise<void>
   onCancel: () => void
   isSaving: boolean
@@ -119,6 +122,8 @@ export function LayoutEditor({
   hiddenCards,
   onMove,
   onToggle,
+  columns,
+  onColumnsChange,
   onSave,
   onCancel,
   isSaving,
@@ -168,7 +173,7 @@ export function LayoutEditor({
       {/* Hidden cards */}
       {hiddenCards.length > 0 && (
         <>
-          <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-5 mb-2 px-1">
+          <p className="text-xs font-bold text-slate-400 mt-5 mb-2 px-1">
             Hidden
           </p>
           {hiddenCards.map(card => (
@@ -180,6 +185,34 @@ export function LayoutEditor({
           ))}
         </>
       )}
+
+      {/* Columns — applies from the laptop / iPad-landscape breakpoint up; phone and
+          iPad-portrait always stay single-column regardless of this setting */}
+      <div className="flex items-center justify-between border border-slate-200 rounded-xl bg-white p-3 mt-5">
+        <span className="text-sm font-semibold text-slate-800">Columns</span>
+        <div className="relative grid grid-cols-2 w-20 bg-slate-100 border border-slate-200 rounded-full overflow-hidden">
+          <div
+            className="absolute inset-y-0.5 left-0 rounded-full bg-emerald-600 shadow-sm"
+            style={{
+              width: 'calc(100% / 2)',
+              transform: `translateX(calc(${columns === 3 ? 1 : 0} * 100%))`,
+              transition: 'transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
+            }}
+          />
+          {([2, 3] as const).map((n) => (
+            <button
+              key={n}
+              type="button"
+              onClick={() => onColumnsChange(n)}
+              className={`relative z-10 py-1.5 text-xs text-center transition-colors duration-300 ${
+                columns === n ? 'text-white font-bold' : 'text-slate-500 font-medium'
+              }`}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Action buttons */}
       <div className="flex gap-3 pt-5">

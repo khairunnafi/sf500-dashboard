@@ -1498,6 +1498,110 @@ export async function fetchDayLuxDetail(
     .filter(r => !isNaN(r.value))
 }
 
+// ─── Air Quality (PM2.5) heatmap + day detail ────────────────────────────────
+
+const AQI_PM25_GOOD_MAX = 9.0   // µg/m³ — EPA "Good" 24h breakpoint, matches AqiCard.tsx
+
+export async function fetchAqiHeatmap(
+  device:      string,
+  year:        number,
+  month:       number,
+  pm25SensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: [pm25SensorId],
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        0,
+    p_max:        AQI_PM25_GOOD_MAX,
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayAqiDetail(
+  device:      string,
+  date:        string,   // 'YYYY-MM-DD' KL local
+  pm25SensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !pm25SensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', pm25SensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
+// ─── Noise heatmap + day detail ───────────────────────────────────────────────
+
+const NOISE_LOW_MAX = 50   // dB — matches NoiseCard.tsx's "Low" band
+
+export async function fetchNoiseHeatmap(
+  device:       string,
+  year:         number,
+  month:        number,
+  noiseSensorId: string,
+): Promise<{ date: string; stability_pct: number }[]> {
+  if (!device) return []
+  const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(year, month, 0, 15, 59, 59))
+  const { data, error } = await supabase.rpc('get_stability_heatmap', {
+    p_device:     device,
+    p_sensor_ids: [noiseSensorId],
+    p_start_utc:  startUTC.toISOString(),
+    p_end_utc:    endUTC.toISOString(),
+    p_min:        0,
+    p_max:        NOISE_LOW_MAX,
+  })
+  if (error || !data) return []
+  return (data as { date: string; stability_pct: number }[])
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function fetchDayNoiseDetail(
+  device:       string,
+  date:         string,   // 'YYYY-MM-DD' KL local
+  noiseSensorId: string,
+): Promise<{ time: number; value: number }[]> {
+  if (!device || !noiseSensorId) return []
+  const [yr, mo, da] = date.split('-').map(Number)
+  const startUTC = new Date(Date.UTC(yr, mo - 1, da) - 8 * 3600 * 1000)
+  const endUTC   = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
+  const { data, error } = await supabase
+    .from('sensor_metrics')
+    .select('value, updated_at')
+    .eq('device', device)
+    .eq('sensor_id', noiseSensorId)
+    .gte('updated_at', startUTC.toISOString())
+    .lte('updated_at', endUTC.toISOString())
+    .order('updated_at', { ascending: true })
+  if (error || !data) return []
+  return data
+    .map(row => ({
+      time:  new Date(row.updated_at).getTime(),
+      value: parseMetricVal(row.value),
+    }))
+    .filter(r => !isNaN(r.value))
+}
+
 export async function fetchWaterLevelHistory(
   deviceName: string,
   hours: number = 6,
@@ -3212,25 +3316,37 @@ export interface LayoutEntry {
   visible: boolean
 }
 
-export async function getDashboardLayout(deviceName: string): Promise<LayoutEntry[] | null> {
+export interface DashboardLayoutConfig {
+  entries: LayoutEntry[]
+  columns: 2 | 3   // grid columns from the lg breakpoint (1024px) up; always 1 below that
+}
+
+// dashboard_layout used to store a bare LayoutEntry[]. Older rows still have that
+// shape, so a plain array is read as columns: 2 (today's fixed behaviour) rather
+// than losing the saved order/visibility.
+export async function getDashboardLayout(deviceName: string): Promise<DashboardLayoutConfig | null> {
   const { data, error } = await supabase
     .from('device_management')
     .select('dashboard_layout')
     .eq('device', deviceName)
     .maybeSingle()
 
-  if (error || !data) return null
-  if (!Array.isArray(data.dashboard_layout)) return null
-  return data.dashboard_layout as LayoutEntry[]
+  if (error || !data || !data.dashboard_layout) return null
+  const raw = data.dashboard_layout as unknown
+
+  if (Array.isArray(raw)) return { entries: raw as LayoutEntry[], columns: 2 }
+  const obj = raw as { entries?: unknown; columns?: unknown }
+  if (!Array.isArray(obj.entries)) return null
+  return { entries: obj.entries as LayoutEntry[], columns: obj.columns === 3 ? 3 : 2 }
 }
 
 export async function saveDashboardLayout(
   deviceName: string,
-  layout: LayoutEntry[]
+  config: DashboardLayoutConfig
 ): Promise<{ success: boolean; error?: string }> {
   const { error } = await supabase
     .from('device_management')
-    .update({ dashboard_layout: layout, updated_at: new Date().toISOString() })
+    .update({ dashboard_layout: config, updated_at: new Date().toISOString() })
     .eq('device', deviceName)
 
   if (error) return { success: false, error: error.message }
