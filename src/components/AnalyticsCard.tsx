@@ -12,8 +12,14 @@ import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
   Tooltip as RechartsTooltip, ReferenceArea, ReferenceLine,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, getDeviceDosingTime, getEffectiveECThreshold, getEffectiveECTarget } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECThreshold, getEffectiveECTarget } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
+import { AQI_BREAKPOINTS, aqiCategory, NOISE_LEVELS, noiseLevel } from '@/lib/aqi-noise-bands'
+
+// "Low" noise intentionally has no fixed color in NoiseCard (renders with the
+// theme's primary color there) — a heatmap cell needs a concrete color, so this
+// substitutes the same green used for AQI's "Good" band.
+const NOISE_LOW_COLOR = '#22c55e'
 import { STORAGE_KEYS } from '@/lib/storage-keys'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -27,7 +33,13 @@ interface AnalyticsCardProps {
 
 interface HeatmapDay {
   date:          string   // 'YYYY-MM-DD'
-  stability_pct: number   // 0–100
+  // 0-100 "% of day in range" for every metric EXCEPT 'aqi'/'noise', where this
+  // holds the day's raw average reading (µg/m³ / dB) instead — those two are
+  // colored categorically by band (see their colorFn/tooltipFn/heroFn below),
+  // not by a percentage gradient. Computed server-side in Supabase's
+  // refresh_analytics_daily_stats() (live DB function, not in this repo) —
+  // see docs/analytics-aqi-noise-heatmaps.md for the exact SQL.
+  stability_pct: number
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -41,7 +53,7 @@ const DEFAULT_DOSING_TIME_SEC  = 60    // fallback until the device's actual dos
 
 // ─── Metric config ────────────────────────────────────────────────────────────
 
-type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'nutrient_usage'
+type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'nutrient_usage' | 'aqi' | 'noise'
 
 interface DrillConfig {
   fetchFn:      (device: string, date: string) => Promise<{ time: number; value: number }[]>
@@ -237,6 +249,56 @@ const METRICS: MetricConfig[] = [
       }
     },
   },
+  {
+    id:    'aqi',
+    label: 'Air Quality',
+    // Categorical, not a gradient — colors each day by the same EPA PM2.5 band/color
+    // AqiCard itself uses, not a 0-100 percentage.
+    colorFn: (raw) => aqiCategory('pm25', raw).color,
+    tooltipFn: (raw, label) => `${label}: ${raw} µg/m³ (${aqiCategory('pm25', raw).label})`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct <= AQI_BREAKPOINTS.pm25[0].max).length),
+      sub:  `/ ${data.length} days in Good range`,
+    }),
+    legendStops: [4.5, 22, 45, 90, 175, 300],   // representative points inside each band, for the legend swatches
+    drillable: true,
+    isAvailable: (sp) => (sp?.weather.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.weather.length === 0) return null
+      const numPart = sp.weather[0].id.split('_')[1]
+      return {
+        fetchFn: (device, date) => fetchDayAqiDetail(device, date, `p1_${numPart}`),
+        unit:    'µg/m³',
+        color:   AQI_BREAKPOINTS.pm25[0].color,
+        refBand: { min: 0, max: AQI_BREAKPOINTS.pm25[0].max },
+      }
+    },
+  },
+  {
+    id:    'noise',
+    label: 'Noise',
+    // Categorical, not a gradient — colors each day by the same WHO/NIOSH/OSHA-anchored
+    // band NoiseCard itself uses, not a 0-100 percentage.
+    colorFn: (raw) => noiseLevel(raw).color ?? NOISE_LOW_COLOR,
+    tooltipFn: (raw, label) => `${label}: ${raw} dB (${noiseLevel(raw).label})`,
+    heroFn: (data) => ({
+      stat: String(data.filter(d => d.stability_pct < NOISE_LEVELS[0].max).length),
+      sub:  `/ ${data.length} days in Low range`,
+    }),
+    legendStops: [25, 67, 87, 100],   // representative points inside each band, for the legend swatches
+    drillable: true,
+    isAvailable: (sp) => (sp?.weather.length ?? 0) > 0,
+    buildDrillConfig: (sp) => {
+      if (sp.weather.length === 0) return null
+      const numPart = sp.weather[0].id.split('_')[1]
+      return {
+        fetchFn: (device, date) => fetchDayNoiseDetail(device, date, `no_${numPart}`),
+        unit:    'dB',
+        color:   NOISE_LOW_COLOR,
+        refBand: { min: 0, max: NOISE_LEVELS[0].max },
+      }
+    },
+  },
 ]
 
 // ─── Metric metadata (dialog display) ────────────────────────────────────────
@@ -271,6 +333,14 @@ const METRIC_META: Record<MetricId, { fullName: string; subtitle: string; estima
   lux: {
     fullName: 'Light Intensity',
     subtitle: 'Percentage of daytime hours with sufficient light intensity (≥5,000 lux), read from the ambient light sensor.',
+  },
+  aqi: {
+    fullName: 'Air Quality (PM2.5)',
+    subtitle: 'Percentage of time PM2.5 stayed in the "Good" range (<9.0 µg/m³), read from the weather sensor.',
+  },
+  noise: {
+    fullName: 'Noise Level',
+    subtitle: 'Percentage of time ambient noise stayed in the "Low" range (<50 dB), read from the weather sensor.',
   },
 }
 
@@ -750,6 +820,16 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       const numPart = sensorPresence.ambient[0].id.split('_')[1]
       return fetchLuxHeatmap(deviceName, y, m, `al_${numPart}`)
     }
+    if (metricId === 'aqi') {
+      if (!sensorPresence || sensorPresence.weather.length === 0) return Promise.resolve([])
+      const numPart = sensorPresence.weather[0].id.split('_')[1]
+      return fetchAqiHeatmap(deviceName, y, m, `p1_${numPart}`)
+    }
+    if (metricId === 'noise') {
+      if (!sensorPresence || sensorPresence.weather.length === 0) return Promise.resolve([])
+      const numPart = sensorPresence.weather[0].id.split('_')[1]
+      return fetchNoiseHeatmap(deviceName, y, m, `no_${numPart}`)
+    }
     if (metricId === 'water_usage') {
       if (!sensorPresence || sensorPresence.wl.length === 0) return Promise.resolve([])
       return fetchWaterUsageHeatmap(deviceName, y, m)
@@ -781,6 +861,11 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
     }
     if ((selectedMetric === 'vpd' || selectedMetric === 'lux') &&
         (!sensorPresence || sensorPresence.ambient.length === 0)) {
+      setPrevData([]); setCurrData([]); setNextData([])
+      return
+    }
+    if ((selectedMetric === 'aqi' || selectedMetric === 'noise') &&
+        (!sensorPresence || sensorPresence.weather.length === 0)) {
       setPrevData([]); setCurrData([]); setNextData([])
       return
     }
@@ -919,6 +1004,15 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
     setSlideX(target)
   }
 
+  const handlePointerCancel = () => {
+    // Gesture aborted (e.g. the browser took it over for native scroll) — snap back
+    // without arming suppressClickRef, since no click will follow this to clear it.
+    const ds = dragRef.current
+    dragRef.current = null
+    if (!ds || !ds.dragging) return
+    setSlideX(null)
+  }
+
   const handleContainerClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (suppressClickRef.current) {
       suppressClickRef.current = false
@@ -933,6 +1027,8 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       (!sensorPresence || sensorPresence.ec.length === 0)) ||
     ((selectedMetric === 'vpd' || selectedMetric === 'lux') &&
       (!sensorPresence || sensorPresence.ambient.length === 0)) ||
+    ((selectedMetric === 'aqi' || selectedMetric === 'noise') &&
+      (!sensorPresence || sensorPresence.weather.length === 0)) ||
     (selectedMetric === 'water_usage' &&
       (!sensorPresence || sensorPresence.wl.length === 0))
 
@@ -1031,9 +1127,11 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
                 <p className="text-sm text-muted-foreground text-center py-8">
                   {selectedMetric === 'vpd' || selectedMetric === 'lux'
                     ? 'No ambient sensor detected.'
-                    : selectedMetric === 'water_usage'
-                      ? 'No water level sensor detected.'
-                      : 'No EC sensor detected.'}
+                    : selectedMetric === 'aqi' || selectedMetric === 'noise'
+                      ? 'No weather sensor detected.'
+                      : selectedMetric === 'water_usage'
+                        ? 'No water level sensor detected.'
+                        : 'No EC sensor detected.'}
                 </p>
               ) : containerW > 0 ? (
                 <div
@@ -1047,7 +1145,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
-                  onPointerCancel={handlePointerUp}
+                  onPointerCancel={handlePointerCancel}
                   onClickCapture={handleContainerClickCapture}
                 >
                   {panels.map(({ ym, data }, panelIdx) => {

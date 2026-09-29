@@ -624,8 +624,10 @@ const AdminDevicePanel: React.FC = () => {
     const sel = selected;
     const topic = plugTopic.trim();
     try {
-      await saveTasmotaPlugConfig(sel.device, true, topic);
-      await saveTasmotaPlugMode(sel.device, plugMode);
+      const configRes = await saveTasmotaPlugConfig(sel.device, true, topic);
+      if (!configRes.success) throw new Error(configRes.error);
+      const modeRes = await saveTasmotaPlugMode(sel.device, plugMode);
+      if (!modeRes.success) throw new Error(modeRes.error);
       setPlugEnabled(true);
       setPlugTopic(topic);
       toast({ title: 'Smart plug added' });
@@ -644,9 +646,12 @@ const AdminDevicePanel: React.FC = () => {
     setSavingPlug(true);
     const sel = selected;
     try {
-      await saveTasmotaPlugConfig(sel.device, false, null);
-      await saveTasmotaPlugMode(sel.device, 'custom');
-      await saveTasmotaPlugName(sel.device, null);
+      const configRes = await saveTasmotaPlugConfig(sel.device, false, null);
+      if (!configRes.success) throw new Error(configRes.error);
+      const modeRes = await saveTasmotaPlugMode(sel.device, 'custom');
+      if (!modeRes.success) throw new Error(modeRes.error);
+      const nameRes = await saveTasmotaPlugName(sel.device, null);
+      if (!nameRes.success) throw new Error(nameRes.error);
       const hostRes = await saveTasmotaPlugHost(sel.device, null);
       if (!hostRes.success) throw new Error(hostRes.error);
       setPlugEnabled(false);

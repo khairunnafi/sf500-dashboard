@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useState, useEffect } from 'react';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 import { fetchNoiseDailyRange, sensorNumericId } from '@/lib/supabase';
+import { NOISE_LEVELS, noiseLevel } from '@/lib/aqi-noise-bands';
 
 interface DayNoise {
   date: string;
@@ -17,23 +18,6 @@ interface DayNoise {
 }
 
 const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-// Anchored to real published standards rather than interpolated guesses:
-// - WHO: daytime community noise should not exceed 50 dB LAeq (avoids moderate annoyance)
-// - NIOSH: Recommended Exposure Limit 85 dB (8h TWA) — hearing-protection threshold
-// - OSHA: Permissible Exposure Limit 90 dB TWA — the legal occupational limit
-// "Low" intentionally has no fixed color — it renders with the theme's primary
-// color, matching the "Normal" badge on EC/WL/Rain cards elsewhere in this app.
-const NOISE_LEVELS: { max: number; label: string; color: string | null }[] = [
-  { max: 50,  label: 'Low',      color: null },
-  { max: 85,  label: 'Moderate', color: '#eab308' },
-  { max: 90,  label: 'Warning',  color: '#f97316' },
-  { max: Infinity, label: 'High', color: '#ef4444' },
-];
-
-function noiseLevel(db: number) {
-  return NOISE_LEVELS.find(l => db < l.max) ?? NOISE_LEVELS[NOISE_LEVELS.length - 1];
-}
 
 function utc8DateForOffset(daysBack: number): Date {
   return new Date(Date.now() + 8 * 3600 * 1000 - daysBack * 86400 * 1000);

@@ -8,9 +8,9 @@ import { useState, useEffect } from 'react';
 import { SensorDataHistory } from '@/hooks/useMQTTSensorData';
 import { fetchAqiHistory, sensorNumericId } from '@/lib/supabase';
 import { STORAGE_KEYS } from '@/lib/storage-keys';
+import { AQI_BREAKPOINTS, aqiCategory, type Pollutant } from '@/lib/aqi-noise-bands';
 
 type ChartRange = '6h' | '12h' | '24h';
-type Pollutant = 'pm25' | 'pm10';
 
 // slotMinutes keeps total bar count fixed at ~30 across every range (rather than
 // a fixed bars-per-hour, which would make 24h render 120 hairline-thin bars) —
@@ -21,33 +21,6 @@ const RANGE_CONFIG: Record<ChartRange, { hours: number; slotMinutes: number }> =
   '24h': { hours: 24, slotMinutes: 48 },
 };
 const HOUR_TICK_STEP: Record<ChartRange, number> = { '6h': 1, '12h': 2, '24h': 4 };
-
-// US EPA AQI breakpoints (2024 revision), 24-hour concentration basis — PM2.5 and
-// PM10 use different concentration scales for the same category, so each pollutant
-// needs its own breakpoint table; colors follow the standard EPA AQI palette.
-const AQI_BREAKPOINTS: Record<Pollutant, { max: number; label: string; color: string }[]> = {
-  pm25: [
-    { max: 9.0,   label: 'Good',                            color: '#22c55e' },
-    { max: 35.4,  label: 'Moderate',                         color: '#eab308' },
-    { max: 55.4,  label: 'Unhealthy for Sensitive Groups',    color: '#f97316' },
-    { max: 125.4, label: 'Unhealthy',                         color: '#ef4444' },
-    { max: 225.4, label: 'Very Unhealthy',                    color: '#a855f7' },
-    { max: Infinity, label: 'Hazardous',                      color: '#7f1d1d' },
-  ],
-  pm10: [
-    { max: 54.0,  label: 'Good',                            color: '#22c55e' },
-    { max: 154.0, label: 'Moderate',                         color: '#eab308' },
-    { max: 254.0, label: 'Unhealthy for Sensitive Groups',    color: '#f97316' },
-    { max: 354.0, label: 'Unhealthy',                         color: '#ef4444' },
-    { max: 424.0, label: 'Very Unhealthy',                    color: '#a855f7' },
-    { max: Infinity, label: 'Hazardous',                      color: '#7f1d1d' },
-  ],
-};
-
-function aqiCategory(pollutant: Pollutant, value: number) {
-  const table = AQI_BREAKPOINTS[pollutant];
-  return table.find(b => value <= b.max) ?? table[table.length - 1];
-}
 
 // WHO 2021 AQG annual guideline values (distinct from the 24-hour guideline)
 const WHO_ANNUAL_GUIDELINE: Record<Pollutant, number> = { pm25: 5, pm10: 15 };

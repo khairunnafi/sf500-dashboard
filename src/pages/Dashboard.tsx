@@ -121,9 +121,13 @@ const Dashboard = () => {
     cancelEdit,
     moveCard,
     toggleVisibility,
+    columns,
+    setColumns,
     saveLayout,
     isSaving,
   } = useLayoutConfig(selectedDeviceName, sensorPresence);
+
+  const gridColsClass = columns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2';
 
   const handleDeviceSelect = (deviceMac: string, deviceName?: string | null) => {
     setSelectedDeviceMAC(deviceMac);
@@ -1223,7 +1227,7 @@ const Dashboard = () => {
       
       <div className="min-h-screen p-4 sm:p-6 font-sans relative overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200">
         
-        <div className="relative z-10 max-w-7xl mx-auto space-y-8">
+        <div className={`relative z-10 mx-auto space-y-8 ${columns === 3 ? 'max-w-none' : 'max-w-7xl'}`}>
           {isInitialLoading ? (
             // Skeleton loader - mirrors exact layout, card anatomy, and grid structure of the real dashboard
             <>
@@ -1265,7 +1269,7 @@ const Dashboard = () => {
                 added, so it can't go stale the way it did before (Ambient,
                 Rain, and Analytics were previously missing entirely).
               */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
+              <div className={`grid grid-cols-1 ${gridColsClass} gap-8 auto-rows-fr`}>
 
                 {/* EC Monitor Card Skeleton */}
                 <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
@@ -1754,12 +1758,17 @@ const Dashboard = () => {
             hiddenCards={hiddenCards}
             onMove={moveCard}
             onToggle={toggleVisibility}
-            onSave={saveLayout}
+            columns={columns}
+            onColumnsChange={setColumns}
+            onSave={async () => {
+              const ok = await saveLayout();
+              if (!ok) toast({ title: 'Failed to save layout', description: 'Please try again.', variant: 'destructive' });
+            }}
             onCancel={cancelEdit}
             isSaving={isSaving}
           />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 auto-rows-fr">
+          <div className={`grid grid-cols-1 ${gridColsClass} gap-8 auto-rows-fr`}>
             {visibleCards.map(card => renderCard(card))}
           </div>
         )}
