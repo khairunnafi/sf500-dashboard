@@ -1,4 +1,4 @@
-import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, SignalHigh, ClipboardList, Wrench, LayoutGrid, Bell, Terminal, ChevronsDown, ChevronsUp, Check } from 'lucide-react';
+import { LogOut, User, Shield, Settings, Download, Smartphone, Calendar, Loader2, HelpCircle, Wifi, SignalHigh, ClipboardList, Wrench, LayoutGrid, Bell, Terminal, ChevronsDown, ChevronsUp, CheckCircle2 } from 'lucide-react';
 import DeviceConsole from '@/components/DeviceConsole';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -17,7 +17,7 @@ import WifiConfigDialog from '@/components/wifi-config-dialog';
 import WeatherAnimation from '@/components/WeatherAnimation';
 import { useWeather } from '@/hooks/useWeather';
 import type { AlarmEvent } from '@/hooks/use-alarms';
-import { severityIcon, severityIconColor, fmtTime } from '@/lib/alarm-display';
+import { displayMessage, fmtTime } from '@/lib/alarm-display';
 import { useIsMobile } from '@/hooks/use-mobile';
 import type { CellularInfo } from '@/hooks/useMQTTSensorData';
 
@@ -230,6 +230,10 @@ const DashboardHeader = ({
 
   const activeAlarms = alarmEvents.filter(a => a.status === 'active');
   const hasCriticalAlarm = activeAlarms.some(a => a.severity === 'critical');
+  const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
+  const sortedActiveAlarms = [...activeAlarms].sort(
+    (a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || b.triggeredAt - a.triggeredAt,
+  );
   const alarmStatusLabel = activeAlarms.length === 0
     ? 'No active alarms'
     : `${activeAlarms.length} active alarm${activeAlarms.length === 1 ? '' : 's'}${hasCriticalAlarm ? ' (critical)' : ''}. Click to view.`;
@@ -409,7 +413,7 @@ const DashboardHeader = ({
                     )}
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align={isMobile ? 'start' : 'end'} collisionPadding={12} className="w-80 max-w-[calc(100vw-24px)] bg-card shadow-xl border-border p-2">
+                <DropdownMenuContent align={isMobile ? 'start' : 'end'} collisionPadding={12} className="w-80 max-w-[calc(100vw-24px)] bg-card shadow-xl border-border p-2 rounded-2xl">
                   <div className="flex items-center justify-between px-3 py-2">
                     <p className="text-sm font-semibold text-foreground">Alarms</p>
                     {activeAlarms.length > 0 && onAckAlarm && (
@@ -417,33 +421,38 @@ const DashboardHeader = ({
                         type="button"
                         onClick={handleAckAll}
                         disabled={acking}
-                        title="Acknowledge all"
-                        aria-label="Acknowledge all"
-                        className="h-6 w-6 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        title={activeAlarms.some(a => a.alarmId === 'auto_dosing_alarm') ? 'Acknowledge all (also resets auto-dosing)' : 'Acknowledge all'}
+                        aria-label="Acknowledge all alarms"
+                        className="h-6 px-3 rounded-full bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        <Check className="h-4 w-4" aria-hidden="true" />
+                        Ack
                       </button>
                     )}
                   </div>
                   {activeAlarms.length === 0 ? (
-                    <div className="px-3 py-4 text-center text-sm text-muted-foreground">No active alarms</div>
-                  ) : (
-                    <div className="max-h-[260px] overflow-y-auto space-y-1">
-                      {activeAlarms.map((a) => {
-                        const Icon = severityIcon[a.severity];
-                        return (
-                          <div key={a.eventId} className="flex items-start gap-2 px-3 py-2 rounded-lg hover:bg-muted transition-colors">
-                            <Icon className={`h-4 w-4 mt-0.5 shrink-0 ${severityIconColor[a.severity]}`} aria-hidden="true" />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm text-foreground break-words">
-                                {a.message.replace(/\s*\((?:min|max)[^)]*\)$/i, '')}
-                              </p>
-                              <p className="text-xs text-muted-foreground">{fmtTime(a.triggeredAt)}</p>
-                            </div>
-                          </div>
-                        );
-                      })}
+                    <div className="flex flex-col items-center gap-1 px-3 py-5">
+                      <CheckCircle2 className="h-7 w-7 text-emerald-500" aria-hidden="true" />
+                      <p className="text-sm font-semibold text-foreground">All clear</p>
+                      <p className="text-xs text-muted-foreground">No active alarms</p>
                     </div>
+                  ) : (
+                    <div className="max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto space-y-1.5">
+                      {sortedActiveAlarms.map((a) => (
+                        <div key={a.eventId} className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5">
+                          <p className="text-sm font-medium text-foreground line-clamp-2">{displayMessage(a.message)}</p>
+                          <p className="text-xs text-muted-foreground whitespace-nowrap pt-0.5">{fmtTime(a.triggeredAt)}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {onEditLayoutClick && (
+                    <button
+                      type="button"
+                      onClick={onEditLayoutClick}
+                      className="w-full text-left px-3 pt-3 pb-1 text-xs font-medium text-emerald-700 hover:text-emerald-800"
+                    >
+                      Show Alarm card →
+                    </button>
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
