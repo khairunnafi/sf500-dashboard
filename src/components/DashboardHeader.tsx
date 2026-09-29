@@ -446,13 +446,12 @@ const DashboardHeader = ({
                     </div>
                   )}
                   {onEditLayoutClick && (
-                    <button
-                      type="button"
+                    <DropdownMenuItem
                       onClick={onEditLayoutClick}
-                      className="w-full text-left px-3 pt-3 pb-1 text-xs font-medium text-emerald-700 hover:text-emerald-800"
+                      className="cursor-pointer px-3 pt-3 pb-1 text-xs font-medium text-emerald-700 hover:text-emerald-800 focus:bg-transparent focus:text-emerald-800"
                     >
                       Show Alarm card →
-                    </button>
+                    </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
