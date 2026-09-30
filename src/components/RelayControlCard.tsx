@@ -738,14 +738,13 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const handleStop = async () => {
     const relay = effPaused?.relay ?? activeRelay;
     if (!relay) return;
-    const wasPaused = effPaused !== null;
     setPaused(null);
-    if (!wasPaused) {
-      const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true);
-      if (!commandSent) {
-        toast({ title: "Stop Failed", description: "Failed to stop relay. Please check connection.", variant: "destructive" });
-        return;
-      }
+    // Always send OFF, even for a paused relay: firmware >= 1.3.2 holds the pause
+    // and only clears it on an explicit OFF (older firmware: relay is already off).
+    const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true);
+    if (!commandSent) {
+      toast({ title: "Stop Failed", description: "Failed to stop relay. Please check connection.", variant: "destructive" });
+      return;
     }
     logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(relay)} turned OFF`, detail: { relay } });
   };
