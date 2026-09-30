@@ -102,12 +102,20 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const [r3EndMs, setR3EndMs] = useState<number | null>(null);
   // Timer start times (firmware >= 1.3.2 sends st1/st2/st3; older firmware doesn't).
   const [r1StartMs, setR1StartMs] = useState<number | null>(null);
+  // Paused timers as reported by the device (pr1/pr2/pr3, firmware >= 1.3.2):
+  // relay -> ms left. Lets a reload or another tab show the pause.
+  const [devicePaused, setDevicePaused] = useState<Record<string, number>>({});
+  const [devicePauseAware, setDevicePauseAware] = useState(false);
+  // The pause this tab acts on: its own (in flight or old firmware), else the device's.
+  const devicePausedRelay = (['1', '2', '3'] as const).find(r => devicePaused[r] != null);
+  const effPaused: { relay: string; remainingMs: number; resumedAt?: number; pausing?: boolean } | null =
+    paused ?? (devicePausedRelay ? { relay: devicePausedRelay, remainingMs: devicePaused[devicePausedRelay] } : null);
   const [r3StartMs, setR3StartMs] = useState<number | null>(null);
   const [, setAutoTick] = useState(0);
   // Plug ring progress = 1 - remaining / total, where total is the timer's full
   // planned length. It survives Pause/Resume (the device reports a resumed timer
   // as a new, shorter one) and resets when a new, longer timer starts.
-  const plugPause = paused?.relay === '3' ? paused : null;
+  const plugPause = effPaused?.relay === '3' ? effPaused : null;
   const plugRemainingMs = plugPause
     ? Math.max(0, plugPause.remainingMs - (plugPause.resumedAt ? Date.now() - plugPause.resumedAt : 0))
     : relayState.relay3_output && r3EndMs ? Math.max(0, r3EndMs - Date.now()) : null;
@@ -349,6 +357,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     setR3EndMs(null);
     setR1StartMs(null);
     setR3StartMs(null);
+    setDevicePaused({});
+    setDevicePauseAware(false);
     setSelectedRelay('1');
   }, [deviceName]);
 
@@ -423,6 +433,15 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
           const st3 = data.st3 ? new Date(data.st3).getTime() : null;
           setR1StartMs(prev => prev === st1 ? prev : st1);
           setR3StartMs(prev => prev === st3 ? prev : st3);
+
+          const pausedNow: Record<string, number> = {};
+          (['1', '2', '3'] as const).forEach(r => {
+            const sec = data[`pr${r}`];
+            if (typeof sec === 'number' && sec > 0) pausedNow[r] = sec * 1000;
+          });
+          setDevicePaused(prev => JSON.stringify(prev) === JSON.stringify(pausedNow) ? prev : pausedNow);
+          // Firmware that knows st*/pr* also keeps pauses itself.
+          if (data.st1 || data.st2 || data.st3 || data.pr1 || data.pr2 || data.pr3) setDevicePauseAware(true);
 
           setRelayState((prevState) => ({
             relay1_input: data.r1 !== undefined ? data.r1 === 1 : prevState.relay1_input,
@@ -528,6 +547,12 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
   }, [deviceName]);
 
+  // Device keeps pauses (firmware >= 1.3.2): once it stops reporting this relay as
+  // paused (resumed or stopped from another tab), drop this tab's copy.
+  useEffect(() => {
+    if (devicePauseAware && paused && !paused.pausing && !paused.resumedAt && devicePaused[paused.relay] == null) setPaused(null);
+  }, [devicePauseAware, paused, devicePaused]);
+
   // A paused relay that comes back on (Resume, a schedule, another tab) is no longer paused.
   useEffect(() => {
     if (!paused || paused.pausing) return;
@@ -543,7 +568,8 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     relayNum: number, 
     state: boolean, 
     durationSeconds?: number,
-    verifyAck: boolean = true
+    verifyAck: boolean = true,
+    extra?: Record<string, string>
   ): Promise<boolean> => {
     const macSuffix = deriveDeviceSuffix(deviceName);
     if (!mqttClient || !isConnected || !macSuffix) {
@@ -571,7 +597,9 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     }
     
     // Build command object
-    const commandObj: any = { [relayKey]: state ? 1 : 0 };
+    // extra: e.g. { pause: 'r3' }. Firmware >= 1.3.2 acts on it; older firmware
+    // ignores it and just applies the plain rN/t fields sent alongside.
+    const commandObj: any = { ...extra, [relayKey]: state ? 1 : 0 };
     
     // Include duration (in seconds) when turning relay ON
     if (state && durationSeconds !== undefined && durationSeconds > 0) {
@@ -679,10 +707,10 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   };
 
   const handlePause = async () => {
-    if (paused) {
-      const { relay, remainingMs } = paused;
+    if (effPaused) {
+      const { relay, remainingMs } = effPaused;
       setPaused({ relay, remainingMs, resumedAt: Date.now() });
-      const commandSent = await publishRelayCommand(parseInt(relay, 10), true, Math.max(1, Math.round(remainingMs / 1000)), true);
+      const commandSent = await publishRelayCommand(parseInt(relay, 10), true, Math.max(1, Math.round(remainingMs / 1000)), true, { resume: `r${relay}` });
       if (!commandSent) {
         setPaused({ relay, remainingMs });
         toast({ title: "Resume Failed", description: "Failed to resume relay. Please check connection.", variant: "destructive" });
@@ -697,7 +725,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
     // Measured at the click, not at the last 1s render tick.
     const remainingMs = activeEndMs != null ? Math.max(0, activeEndMs - Date.now()) : activeRemainingMs;
     setPaused({ relay, remainingMs, pausing: true });
-    const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true);
+    const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true, { pause: `r${relay}` });
     if (!commandSent) {
       setPaused(null);
       toast({ title: "Pause Failed", description: "Failed to pause relay. Please check connection.", variant: "destructive" });
@@ -708,16 +736,15 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   };
 
   const handleStop = async () => {
-    const relay = paused?.relay ?? activeRelay;
+    const relay = effPaused?.relay ?? activeRelay;
     if (!relay) return;
-    const wasPaused = paused !== null;
     setPaused(null);
-    if (!wasPaused) {
-      const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true);
-      if (!commandSent) {
-        toast({ title: "Stop Failed", description: "Failed to stop relay. Please check connection.", variant: "destructive" });
-        return;
-      }
+    // Always send OFF, even for a paused relay: firmware >= 1.3.2 holds the pause
+    // and only clears it on an explicit OFF (older firmware: relay is already off).
+    const commandSent = await publishRelayCommand(parseInt(relay, 10), false, undefined, true);
+    if (!commandSent) {
+      toast({ title: "Stop Failed", description: "Failed to stop relay. Please check connection.", variant: "destructive" });
+      return;
     }
     logActivity({ device: deviceName, category: 'relay', action: `${getRelayName(relay)} turned OFF`, detail: { relay } });
   };
@@ -858,11 +885,11 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
   const inCycle = isAutoDosingEnabled && (autoPhase === 'pre_mix' || autoPhase === 'dosing' || autoPhase === 'post_mix');
   const autoOwns = (r: string) => inCycle && (r === '1' || (r === '2' && isMixingPumpEnabled));
   const runningManual = ['1', '2', ...(plugAvailable ? ['3'] : [])].filter(r => !autoOwns(r) && isRelayOn(r));
-  const activeRelay: string | null = paused?.relay
+  const activeRelay: string | null = effPaused?.relay
     ?? (runningManual.includes(selectedRelay) ? selectedRelay : runningManual[0] ?? null);
-  const activeEndMs = activeRelay && !paused ? endMsByRelay[activeRelay] : null;
-  const activeRemainingMs: number | null = paused
-    ? Math.max(0, paused.remainingMs - (paused.resumedAt ? nowMs - paused.resumedAt : 0))
+  const activeEndMs = activeRelay && !effPaused ? endMsByRelay[activeRelay] : null;
+  const activeRemainingMs: number | null = effPaused
+    ? Math.max(0, effPaused.remainingMs - (effPaused.resumedAt ? nowMs - effPaused.resumedAt : 0))
     : activeEndMs != null ? Math.max(0, activeEndMs - nowMs) : null;
   const timerBusy = activeRelay !== null;
   const displayRelay = activeRelay ?? selectedRelay;
@@ -1165,12 +1192,12 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                     disabled={activeRemainingMs === null || resuming || !!paused?.pausing} // nothing to pause when a relay is simply on
                     className="flex-1 py-6 text-lg font-bold shadow-lg transition-all duration-300 border border-gray-600 bg-amber-500 text-white hover:bg-amber-600 hover:opacity-90 active:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {paused && !resuming ? (
+                    {effPaused && !resuming ? (
                       <Play className="h-5 w-5 mr-2" />
                     ) : (
                       <Pause className="h-5 w-5 mr-2" />
                     )}
-                    {paused && !resuming ? 'Resume' : 'Pause'}
+                    {effPaused && !resuming ? 'Resume' : 'Pause'}
                   </Button>
                   <Button
                     onClick={handleStop}
