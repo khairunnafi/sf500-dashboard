@@ -1,18 +1,10 @@
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import {
-  Bell,
-  Check,
-  RotateCcw,
-  ChevronLeft,
-  ChevronRight,
-} from 'lucide-react';
+import { Bell } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AlarmEvent } from '@/hooks/use-alarms';
-import { fmtTime } from '@/lib/alarm-display';
+import { displayMessage, fmtTime } from '@/lib/alarm-display';
 
 interface AlarmsCardProps {
   alarmEvents: AlarmEvent[];
@@ -21,34 +13,13 @@ interface AlarmsCardProps {
   dataReady: boolean;
 }
 
-const ITEMS_PER_PAGE = 4;
+const STATUS_BADGE: Record<AlarmEvent['status'], string> = {
+  active: 'border-red-600 bg-red-50 text-red-600',
+  acked: 'border-gray-400 bg-gray-100 text-gray-600',
+  normalized: 'border-emerald-600 bg-emerald-50 text-emerald-700',
+};
 
-// ─── Sub-components ───────────────────────────────────────────────────────────
-
-function StatusBadge({ status }: { status: AlarmEvent['status'] }) {
-  if (status === 'active') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-600 border border-red-200 whitespace-nowrap">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
-        Active
-      </span>
-    );
-  }
-  if (status === 'acked') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-500 border border-gray-200 whitespace-nowrap">
-        <span className="h-1.5 w-1.5 rounded-full bg-gray-400" />
-        Acknowledged
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-600 border border-emerald-200 whitespace-nowrap">
-      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-      Normalized
-    </span>
-  );
-}
+const PILL_BUTTON = 'h-6 px-3 shrink-0 self-center rounded-full bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 
 function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (id: string) => void; onResetAutoDosing?: () => Promise<void> }) {
   const [resetting, setResetting] = useState(false);
@@ -57,94 +28,73 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (
   const isAcked = evt.status === 'acked';
   const isNormalized = evt.status === 'normalized';
 
-  const resolvedTime =
-    isNormalized && evt.normalizedAt
-      ? fmtTime(evt.normalizedAt)
-      : isAcked && evt.ackedAt
-      ? fmtTime(evt.ackedAt)
-      : null;
+  const statusLabel = isActive
+    ? 'Active'
+    : isAcked
+    ? `Acknowledged${evt.ackedAt ? ` ${fmtTime(evt.ackedAt)}` : ''}`
+    : `Normalized${evt.normalizedAt ? ` ${fmtTime(evt.normalizedAt)}` : ''}`;
 
   const byName =
     isAcked || isNormalized
       ? (evt.ackedByName ?? (isNormalized ? 'System' : null))
       : null;
 
+  const message = displayMessage(evt.message);
+
   return (
-    <TableRow className={cn(isAcked && 'opacity-60')}>
-      {/* py-2 on all cells = compact rows; remove py-2 to restore default p-4 row height */}
-      <TableCell className="text-sm pl-4 py-2">
-        {evt.message}
-      </TableCell>
-      <TableCell className="w-[72px] text-xs text-muted-foreground whitespace-nowrap text-center py-2">
-        {fmtTime(evt.triggeredAt)}
-      </TableCell>
-      <TableCell className="w-[120px] py-2">
-        <div className="flex flex-col items-center gap-0.5">
-          <StatusBadge status={evt.status} />
-          {resolvedTime && (
-            <span className="text-[10px] text-muted-foreground">{resolvedTime}</span>
-          )}
-        </div>
-      </TableCell>
-      <TableCell className="w-[80px] text-xs text-muted-foreground text-center py-2">
-        {byName ?? <span className="italic text-slate-400">—</span>}
-      </TableCell>
-      <TableCell className="w-[44px] pr-3 py-2">
-        {isActive && evt.alarmId === 'auto_dosing_alarm' && onResetAutoDosing ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={resetting}
-            onClick={async () => {
-              setResetting(true);
-              try {
-                await onResetAutoDosing();
-                onAck(evt.eventId);
-              } finally {
-                setResetting(false);
-              }
-            }}
-            className="h-6 w-6 p-0 rounded-full text-muted-foreground hover:text-foreground"
-            title="Reset auto-dosing"
-          >
-            <RotateCcw className={cn('h-3 w-3', resetting && 'animate-spin')} />
-          </Button>
-        ) : isActive ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => onAck(evt.eventId)}
-            className="h-6 w-6 p-0 rounded-full text-muted-foreground hover:text-foreground"
-            title="Acknowledge"
-          >
-            <Check className="h-3 w-3" />
-          </Button>
-        ) : null}
-      </TableCell>
-    </TableRow>
+    <li className={cn('flex items-start gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5', isAcked && 'opacity-60')}>
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] leading-snug font-medium text-foreground line-clamp-2" title={message}>
+          {message}
+        </p>
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>{fmtTime(evt.triggeredAt)}</span>
+          <span className={cn('rounded-full border px-2 py-px text-[11px] font-semibold', STATUS_BADGE[evt.status])}>
+            {statusLabel}
+          </span>
+          {byName && <span>by {byName}</span>}
+        </p>
+      </div>
+      {isActive && evt.alarmId === 'auto_dosing_alarm' && onResetAutoDosing ? (
+        <button
+          type="button"
+          disabled={resetting}
+          onClick={async () => {
+            setResetting(true);
+            try {
+              await onResetAutoDosing();
+              onAck(evt.eventId);
+            } finally {
+              setResetting(false);
+            }
+          }}
+          aria-label="Reset auto-dosing"
+          className={PILL_BUTTON}
+        >
+          Reset
+        </button>
+      ) : isActive ? (
+        <button
+          type="button"
+          onClick={() => onAck(evt.eventId)}
+          aria-label="Acknowledge"
+          className={PILL_BUTTON}
+        >
+          Ack
+        </button>
+      ) : null}
+    </li>
   );
 }
 
-// ─── Card ────────────────────────────────────────────────────────────────────
-
 const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: AlarmsCardProps) => {
-  const [page, setPage] = useState(1);
-
   const ordered = [
     ...alarmEvents.filter(e => e.status === 'active'),
     ...alarmEvents.filter(e => e.status === 'acked'),
     ...alarmEvents.filter(e => e.status === 'normalized'),
   ];
 
-  const totalPages = Math.max(1, Math.ceil(ordered.length / ITEMS_PER_PAGE));
-  const safePage = Math.min(page, totalPages);
-  const pageEvents = ordered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
-
   const activeCount = alarmEvents.filter(e => e.status === 'active').length;
-  // "Clear" claims a completed check — while we're still waiting on the first
-  // live reading this session, an empty list just means "nothing hydrated
-  // yet," not "confirmed fine." Only show that distinction when the badge
-  // would otherwise be green with nothing to back it up.
   const isChecking = activeCount === 0 && !dataReady;
 
   return (
@@ -176,7 +126,7 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: Alarms
         </div>
       </CardHeader>
 
-      <CardContent className="relative z-10 flex-1 flex flex-col overflow-hidden min-h-0">
+      <CardContent className="relative z-10 flex-1 flex flex-col min-h-0">
         {ordered.length === 0 ? (
           <div className="flex-1 flex items-center justify-center text-center py-8 min-h-0">
             <div>
@@ -185,52 +135,14 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: Alarms
             </div>
           </div>
         ) : (
-          <div className="rounded-xl border border-slate-300 overflow-hidden">
-            <div className="overflow-x-auto">
-              <Table className="[&_tr]:border-slate-300">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="pl-4">Alarm</TableHead>
-                    <TableHead className="w-[72px] text-center">Since</TableHead>
-                    <TableHead className="w-[120px] text-center">Status</TableHead>
-                    <TableHead className="w-[80px] text-center">By</TableHead>
-                    <TableHead className="w-[44px]" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {pageEvents.map(evt => (
-                    <AlarmRow key={evt.eventId} evt={evt} onAck={onAck} onResetAutoDosing={onResetAutoDosing} />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between px-4 py-2 border-t border-slate-300 bg-muted/30">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={safePage === 1}
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5 mr-1" />
-                  Prev
-                </Button>
-                <span className="text-xs text-muted-foreground">
-                  Page {safePage} of {totalPages}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={safePage === totalPages}
-                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40"
-                >
-                  Next
-                  <ChevronRight className="h-3.5 w-3.5 ml-1" />
-                </Button>
-              </div>
-            )}
+          // Absolute inner box so the list never adds to the card's height:
+          // the grid (auto-rows-fr) sizes the card, the list scrolls inside it.
+          <div className="relative flex-1 min-h-0">
+            <ul className="absolute inset-0 overflow-y-auto overscroll-contain space-y-1.5 pr-3">
+              {ordered.map(evt => (
+                <AlarmRow key={evt.eventId} evt={evt} onAck={onAck} onResetAutoDosing={onResetAutoDosing} />
+              ))}
+            </ul>
           </div>
         )}
       </CardContent>

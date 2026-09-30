@@ -1,16 +1,7 @@
-import { AlertCircle, AlertTriangle, Info } from 'lucide-react';
-
-export const severityIcon = {
-  critical: AlertCircle,
-  warning: AlertTriangle,
-  info: Info,
-};
-
-export const severityIconColor: Record<string, string> = {
-  critical: 'text-red-500',
-  warning: 'text-amber-500',
-  info: 'text-blue-400',
-};
+// Drops the trailing "(min …)" / "(max …)" threshold hint from an alarm message.
+export function displayMessage(message: string): string {
+  return message.replace(/\s*\((?:min|max)[^)]*\)$/i, '');
+}
 
 export function fmtTime(ts: number): string {
   const d = new Date(ts);
