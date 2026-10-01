@@ -409,6 +409,25 @@ function HeatmapGrid({ year, month, data, loading, selectedDate, onSelectDate, c
   const today    = new Date()
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
 
+  // Radix tooltips never open on touch. On a touch/pen tap, the first tap "peeks"
+  // the day's tooltip and a second tap on the same day opens its drill-down.
+  // Only the peeked day's tooltip is controlled (forced open); every other one stays
+  // uncontrolled, so mouse hover/click behave exactly as before.
+  const [peek, setPeek] = useState<string | null>(null)
+  // Set by a cell's onPointerDown, consumed by its onClick. A click with no
+  // pointerdown before it (null) takes the mouse path.
+  const pointerRef = useRef<{ type: string; wasPeeked: boolean } | null>(null)
+
+  // Any pointerdown closes the peek: another day, outside the grid, or the start of
+  // a month swipe. Bubble phase on document runs after React's handlers, so the
+  // cell's onPointerDown has already recorded whether it was the peeked day.
+  useEffect(() => {
+    if (!peek) return
+    const close = () => setPeek(null)
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [peek])
+
   if (loading) {
     return (
       <div className="grid grid-cols-7 gap-1.5">
@@ -443,15 +462,39 @@ function HeatmapGrid({ year, month, data, loading, selectedDate, onSelectDate, c
             const cellLabel   = `${mmm} ${dd}`
             const isSelected  = dateStr === selectedDate
             const isClickable = !isFuture && drillable
+            const isPeeked    = dateStr === peek
+
+            const handleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+              const p = pointerRef.current
+              pointerRef.current = null
+              // detail 0 = a synthetic click with no real press (e.g. assistive tech):
+              // never treat it as a tap, even if a swallowed swipe left p behind.
+              if (p && p.type !== 'mouse' && e.detail !== 0) {
+                // Opt out of Radix's trigger onClick close (Radix skips its handler on
+                // defaultPrevented), so a hovering pen's tap doesn't un-peek itself.
+                e.preventDefault()
+                if (!p.wasPeeked) setPeek(dateStr)
+                else if (isClickable) onSelectDate(dateStr)
+                return
+              }
+              if (isClickable) onSelectDate(isSelected ? null : dateStr)
+            }
 
             return (
-              <Tooltip key={dateStr}>
+              <Tooltip
+                key={dateStr}
+                open={isPeeked ? true : undefined}
+                // Radix's own closes (Escape, page scroll, outside press) end the peek.
+                // Functional update: a stale close from the previous day must not
+                // clear a peek that has just moved to another day.
+                onOpenChange={o => { if (!o) setPeek(cur => (cur === dateStr ? null : cur)) }}
+              >
                 <TooltipTrigger asChild>
                   <div
                     className={`aspect-square rounded-sm select-none transition-opacity ${
                       isClickable ? 'cursor-pointer' : 'cursor-default'
                     } ${isFuture ? 'opacity-25' : ''} ${
-                      isSelected
+                      isSelected || isPeeked
                         ? 'ring-2 ring-slate-600 ring-offset-1'
                         : isToday
                           ? 'ring-2 ring-primary ring-offset-1'
@@ -462,13 +505,17 @@ function HeatmapGrid({ year, month, data, loading, selectedDate, onSelectDate, c
                         ? 'hsl(0,0%,88%)'
                         : colorFn(pct),
                     }}
-                    onClick={isClickable ? () => onSelectDate(isSelected ? null : dateStr) : undefined}
+                    onPointerDown={e => { pointerRef.current = { type: e.pointerType, wasPeeked: isPeeked } }}
+                    onClick={handleClick}
                   />
                 </TooltipTrigger>
                 <TooltipContent side="top" className="text-xs">
                   {pct !== undefined && !isFuture
                     ? tooltipFn(pct, cellLabel)
                     : cellLabel}
+                  {isPeeked && isClickable && (
+                    <div className="text-muted-foreground">Tap again to open</div>
+                  )}
                 </TooltipContent>
               </Tooltip>
             )
@@ -961,6 +1008,9 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
   const suppressClickRef = useRef(false)
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // A touch drag fires no click, so a flag armed by the last drag would swallow
+    // this press's tap. A mouse drag's click always lands before the next press.
+    suppressClickRef.current = false
     if (animating) return
     dragRef.current = { startX: e.clientX, startSlide: slideX ?? normalX, dragging: false }
   }
@@ -1163,7 +1213,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
                           onSelectDate={isCurrPanel ? setSelectedDate : () => {}}
                           colorFn={metric.colorFn}
                           tooltipFn={metric.tooltipFn}
-                          drillable={metric.drillable}
+                          drillable={isCurrPanel && metric.drillable}
                         />
                       </div>
                     )
