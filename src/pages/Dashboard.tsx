@@ -1099,7 +1099,6 @@ const Dashboard = () => {
             key="analytics"
             deviceName={selectedDeviceName}
             sensorPresence={sensorPresence}
-            ecThreshold={ecThreshold}
             ecTarget={ecTarget}
           />
         );

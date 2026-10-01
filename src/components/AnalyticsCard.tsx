@@ -12,7 +12,7 @@ import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
   Tooltip as RechartsTooltip, ReferenceArea, ReferenceLine,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECThreshold, getEffectiveECTarget } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECTarget } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
 import { AQI_BREAKPOINTS, aqiCategory, NOISE_LEVELS, noiseLevel } from '@/lib/aqi-noise-bands'
 
@@ -27,7 +27,6 @@ import { STORAGE_KEYS } from '@/lib/storage-keys'
 interface AnalyticsCardProps {
   deviceName:     string | null
   sensorPresence: SensorPresence | null
-  ecThreshold:    { min: number; max: number }
   ecTarget:       number
 }
 
@@ -78,8 +77,13 @@ interface MetricConfig {
   legendStops:      number[]   // raw values passed to colorFn for the legend swatches
   drillable:        boolean
   isAvailable?:     (sp: SensorPresence | null) => boolean  // undefined = always available
-  buildDrillConfig?: (sp: SensorPresence, ecTh: { min: number; max: number }, ecTarget: number) => DrillConfig | null
+  buildDrillConfig?: (sp: SensorPresence, ecTarget: number) => DrillConfig | null
 }
+
+// EC Stability scores a reading as in range when it is within ±EC_BAND of the EC
+// target active at that moment — the same band refresh_analytics_daily_stats()
+// uses server-side, and the firmware's dosing hysteresis (dose below target − 0.10).
+const EC_BAND = 0.1
 
 const METRICS: MetricConfig[] = [
   {
@@ -96,15 +100,16 @@ const METRICS: MetricConfig[] = [
     }),
     legendStops: [0, 25, 50, 75, 100],
     drillable: true,
-    buildDrillConfig: (sp, ecTh, ecTarget) => {
+    buildDrillConfig: (sp, ecTarget) => {
       if (sp.ec.length === 0) return null
       const ecSensorIds = sp.ec.map(e => e.id)
       return {
         fetchFn:         (device, date) => fetchDayECDetail(device, date, ecSensorIds),
         unit:            'mS/cm',
         color:           'hsl(142, 60%, 40%)',
-        refBand:         { min: ecTh.min, max: ecTh.max },  // fallback while resolving / no logged history
-        fetchRefBand:    (device, date) => getEffectiveECThreshold(device, date),
+        refBand:         { min: ecTarget - EC_BAND, max: ecTarget + EC_BAND },  // fallback while resolving / no logged history
+        fetchRefBand:    (device, date) => getEffectiveECTarget(device, date)
+                           .then(t => t === null ? null : { min: t - EC_BAND, max: t + EC_BAND }),
         targetLine:      ecTarget,  // fallback while resolving / no logged history
         fetchTargetLine: (device, date) => getEffectiveECTarget(device, date),
       }
@@ -306,7 +311,7 @@ const METRICS: MetricConfig[] = [
 const METRIC_META: Record<MetricId, { fullName: string; subtitle: string; estimation?: true }> = {
   ec_stability: {
     fullName: 'EC Stability',
-    subtitle: 'Percentage of time EC stayed within your target range, calculated from live sensor readings.',
+    subtitle: 'Percentage of time EC stayed within ±0.1 of your EC target, calculated from live sensor readings.',
   },
   dosing_freq: {
     fullName: 'Dosing Frequency',
@@ -404,6 +409,25 @@ function HeatmapGrid({ year, month, data, loading, selectedDate, onSelectDate, c
   const today    = new Date()
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
 
+  // Radix tooltips never open on touch. On a touch/pen tap, the first tap "peeks"
+  // the day's tooltip and a second tap on the same day opens its drill-down.
+  // Only the peeked day's tooltip is controlled (forced open); every other one stays
+  // uncontrolled, so mouse hover/click behave exactly as before.
+  const [peek, setPeek] = useState<string | null>(null)
+  // Set by a cell's onPointerDown, consumed by its onClick. A click with no
+  // pointerdown before it (null) takes the mouse path.
+  const pointerRef = useRef<{ type: string; wasPeeked: boolean } | null>(null)
+
+  // Any pointerdown closes the peek: another day, outside the grid, or the start of
+  // a month swipe. Bubble phase on document runs after React's handlers, so the
+  // cell's onPointerDown has already recorded whether it was the peeked day.
+  useEffect(() => {
+    if (!peek) return
+    const close = () => setPeek(null)
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [peek])
+
   if (loading) {
     return (
       <div className="grid grid-cols-7 gap-1.5">
@@ -438,15 +462,39 @@ function HeatmapGrid({ year, month, data, loading, selectedDate, onSelectDate, c
             const cellLabel   = `${mmm} ${dd}`
             const isSelected  = dateStr === selectedDate
             const isClickable = !isFuture && drillable
+            const isPeeked    = dateStr === peek
+
+            const handleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+              const p = pointerRef.current
+              pointerRef.current = null
+              // detail 0 = a synthetic click with no real press (e.g. assistive tech):
+              // never treat it as a tap, even if a swallowed swipe left p behind.
+              if (p && p.type !== 'mouse' && e.detail !== 0) {
+                // Opt out of Radix's trigger onClick close (Radix skips its handler on
+                // defaultPrevented), so a hovering pen's tap doesn't un-peek itself.
+                e.preventDefault()
+                if (!p.wasPeeked) setPeek(dateStr)
+                else if (isClickable) onSelectDate(dateStr)
+                return
+              }
+              if (isClickable) onSelectDate(isSelected ? null : dateStr)
+            }
 
             return (
-              <Tooltip key={dateStr}>
+              <Tooltip
+                key={dateStr}
+                open={isPeeked ? true : undefined}
+                // Radix's own closes (Escape, page scroll, outside press) end the peek.
+                // Functional update: a stale close from the previous day must not
+                // clear a peek that has just moved to another day.
+                onOpenChange={o => { if (!o) setPeek(cur => (cur === dateStr ? null : cur)) }}
+              >
                 <TooltipTrigger asChild>
                   <div
                     className={`aspect-square rounded-sm select-none transition-opacity ${
                       isClickable ? 'cursor-pointer' : 'cursor-default'
                     } ${isFuture ? 'opacity-25' : ''} ${
-                      isSelected
+                      isSelected || isPeeked
                         ? 'ring-2 ring-slate-600 ring-offset-1'
                         : isToday
                           ? 'ring-2 ring-primary ring-offset-1'
@@ -457,13 +505,17 @@ function HeatmapGrid({ year, month, data, loading, selectedDate, onSelectDate, c
                         ? 'hsl(0,0%,88%)'
                         : colorFn(pct),
                     }}
-                    onClick={isClickable ? () => onSelectDate(isSelected ? null : dateStr) : undefined}
+                    onPointerDown={e => { pointerRef.current = { type: e.pointerType, wasPeeked: isPeeked } }}
+                    onClick={handleClick}
                   />
                 </TooltipTrigger>
                 <TooltipContent side="top" className="text-xs">
                   {pct !== undefined && !isFuture
                     ? tooltipFn(pct, cellLabel)
                     : cellLabel}
+                  {isPeeked && isClickable && (
+                    <div className="text-muted-foreground">Tap again to open</div>
+                  )}
                 </TooltipContent>
               </Tooltip>
             )
@@ -656,7 +708,7 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
 
 // ─── AnalyticsCard ────────────────────────────────────────────────────────────
 
-const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: AnalyticsCardProps) => {
+const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardProps) => {
   const now = new Date()
   const [navYear,  setNavYear]  = useState(now.getFullYear())
   const [navMonth, setNavMonth] = useState(now.getMonth() + 1)
@@ -776,7 +828,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
   const metric = METRICS.find(m => m.id === selectedMetric)!
 
   const drillConfig: DrillConfig | null = (metric.drillable && metric.buildDrillConfig && sensorPresence)
-    ? metric.buildDrillConfig(sensorPresence, ecThreshold, ecTarget)
+    ? metric.buildDrillConfig(sensorPresence, ecTarget)
     : null
 
   const isCurrentMonth = navYear === now.getFullYear() && navMonth === now.getMonth() + 1
@@ -843,7 +895,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
     // ec_stability (default)
     if (!sensorPresence || sensorPresence.ec.length === 0) return Promise.resolve([])
     const ecIds = sensorPresence.ec.map(e => e.id)
-    return fetchECStabilityHeatmap(deviceName, y, m, ecIds, ecThreshold.min, ecThreshold.max)
+    return fetchECStabilityHeatmap(deviceName, y, m, ecIds, ecTarget - EC_BAND, ecTarget + EC_BAND)
   }
 
   // ── Full 3-month fetch (device / sensor / threshold / metric change, NOT nav) ──
@@ -887,7 +939,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       .finally(() => setLoading(false))
   // navYear / navMonth intentionally omitted — navigation handled by handleTransitionEnd
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deviceName, sensorPresence, ecThreshold.min, ecThreshold.max, selectedMetric, dosingTimeSec])
+  }, [deviceName, sensorPresence, ecTarget, selectedMetric, dosingTimeSec])
 
   // ── Background fetch of ONE adjacent month after navigation ──
   const fetchAdjacent = (year: number, month: number, setFn: (d: HeatmapDay[]) => void) => {
@@ -956,6 +1008,9 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
   const suppressClickRef = useRef(false)
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // A touch drag fires no click, so a flag armed by the last drag would swallow
+    // this press's tap. A mouse drag's click always lands before the next press.
+    suppressClickRef.current = false
     if (animating) return
     dragRef.current = { startX: e.clientX, startSlide: slideX ?? normalX, dragging: false }
   }
@@ -1158,7 +1213,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
                           onSelectDate={isCurrPanel ? setSelectedDate : () => {}}
                           colorFn={metric.colorFn}
                           tooltipFn={metric.tooltipFn}
-                          drillable={metric.drillable}
+                          drillable={isCurrPanel && metric.drillable}
                         />
                       </div>
                     )

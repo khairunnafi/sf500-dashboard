@@ -1108,13 +1108,12 @@ async function fetchECHistoryFallback(deviceName: string, sensorId: string, hour
 }
 
 /**
- * Per-day EC stability % for a calendar month.
- * Stability = readings within the EC range that was actually active at
- * each reading's true capture time / total readings × 100 — reconstructed
- * from activity_log's "EC range updated to X-Y" history, not today's
- * threshold. ecMin/ecMax are only a fallback, used for readings older
- * than the device's first logged threshold change (no earlier history
- * exists to reconstruct).
+ * Per-day EC stability % for a calendar month, read from the analytics_daily_stats
+ * rollup. Stability = readings within ±0.1 of the EC target that was active at
+ * each reading's true capture time / total readings × 100 (target reconstructed
+ * from activity_log's "EC target updated to X" history, else the device's
+ * current ec_target). ecMin/ecMax are required by the RPC signature but unused
+ * by it — the band is applied server-side in refresh_analytics_daily_stats().
  * Dates are KL local (UTC+8). Returns only days that have at least one reading.
  */
 export async function fetchECStabilityHeatmap(
@@ -1122,8 +1121,8 @@ export async function fetchECStabilityHeatmap(
   year: number,
   month: number,         // 1-indexed
   ecSensorIds: string[],
-  ecMin: number,         // mS/cm, fallback for pre-history readings
-  ecMax: number          // mS/cm, fallback for pre-history readings
+  ecMin: number,         // mS/cm, unused by the RPC (see above)
+  ecMax: number          // mS/cm, unused by the RPC (see above)
 ): Promise<{ date: string; stability_pct: number }[]> {
   if (!device || ecSensorIds.length === 0) return []
   const startUTC = new Date(Date.UTC(year, month - 1, 1) - 8 * 3600 * 1000)
@@ -1139,35 +1138,6 @@ export async function fetchECStabilityHeatmap(
   if (error || !data) return []
   return (data as { date: string; stability_pct: number }[])
     .sort((a, b) => a.date.localeCompare(b.date))
-}
-
-/**
- * The EC range that was actually active at the end of the given KL-local
- * day, reconstructed from activity_log's "EC range updated to X-Y" history.
- * Returns null if the device has no logged threshold change at or before
- * that day (caller should fall back to the device's current threshold).
- */
-export async function getEffectiveECThreshold(
-  device: string,
-  date: string,           // 'YYYY-MM-DD' KL local
-): Promise<{ min: number; max: number } | null> {
-  if (!device) return null
-  const [yr, mo, da] = date.split('-').map(Number)
-  const dayEndUTC = new Date(Date.UTC(yr, mo - 1, da, 15, 59, 59))
-  const { data, error } = await supabase
-    .from('activity_log')
-    .select('detail')
-    .eq('device', device)
-    .eq('category', 'config')
-    .like('action', 'EC range updated to %')
-    .lte('created_at', dayEndUTC.toISOString())
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (error || !data?.detail) return null
-  const { min, max } = data.detail as { min?: number; max?: number }
-  if (typeof min !== 'number' || typeof max !== 'number') return null
-  return { min, max }
 }
 
 /**
