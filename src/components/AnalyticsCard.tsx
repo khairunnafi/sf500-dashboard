@@ -12,7 +12,7 @@ import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
   Tooltip as RechartsTooltip, ReferenceArea, ReferenceLine,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECThreshold, getEffectiveECTarget } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECTarget } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
 import { AQI_BREAKPOINTS, aqiCategory, NOISE_LEVELS, noiseLevel } from '@/lib/aqi-noise-bands'
 
@@ -27,7 +27,6 @@ import { STORAGE_KEYS } from '@/lib/storage-keys'
 interface AnalyticsCardProps {
   deviceName:     string | null
   sensorPresence: SensorPresence | null
-  ecThreshold:    { min: number; max: number }
   ecTarget:       number
 }
 
@@ -78,8 +77,13 @@ interface MetricConfig {
   legendStops:      number[]   // raw values passed to colorFn for the legend swatches
   drillable:        boolean
   isAvailable?:     (sp: SensorPresence | null) => boolean  // undefined = always available
-  buildDrillConfig?: (sp: SensorPresence, ecTh: { min: number; max: number }, ecTarget: number) => DrillConfig | null
+  buildDrillConfig?: (sp: SensorPresence, ecTarget: number) => DrillConfig | null
 }
+
+// EC Stability scores a reading as in range when it is within ±EC_BAND of the EC
+// target active at that moment — the same band refresh_analytics_daily_stats()
+// uses server-side, and the firmware's dosing hysteresis (dose below target − 0.10).
+const EC_BAND = 0.1
 
 const METRICS: MetricConfig[] = [
   {
@@ -96,15 +100,16 @@ const METRICS: MetricConfig[] = [
     }),
     legendStops: [0, 25, 50, 75, 100],
     drillable: true,
-    buildDrillConfig: (sp, ecTh, ecTarget) => {
+    buildDrillConfig: (sp, ecTarget) => {
       if (sp.ec.length === 0) return null
       const ecSensorIds = sp.ec.map(e => e.id)
       return {
         fetchFn:         (device, date) => fetchDayECDetail(device, date, ecSensorIds),
         unit:            'mS/cm',
         color:           'hsl(142, 60%, 40%)',
-        refBand:         { min: ecTh.min, max: ecTh.max },  // fallback while resolving / no logged history
-        fetchRefBand:    (device, date) => getEffectiveECThreshold(device, date),
+        refBand:         { min: ecTarget - EC_BAND, max: ecTarget + EC_BAND },  // fallback while resolving / no logged history
+        fetchRefBand:    (device, date) => getEffectiveECTarget(device, date)
+                           .then(t => t === null ? null : { min: t - EC_BAND, max: t + EC_BAND }),
         targetLine:      ecTarget,  // fallback while resolving / no logged history
         fetchTargetLine: (device, date) => getEffectiveECTarget(device, date),
       }
@@ -306,7 +311,7 @@ const METRICS: MetricConfig[] = [
 const METRIC_META: Record<MetricId, { fullName: string; subtitle: string; estimation?: true }> = {
   ec_stability: {
     fullName: 'EC Stability',
-    subtitle: 'Percentage of time EC stayed within your target range, calculated from live sensor readings.',
+    subtitle: 'Percentage of time EC stayed within ±0.1 of your EC target, calculated from live sensor readings.',
   },
   dosing_freq: {
     fullName: 'Dosing Frequency',
@@ -656,7 +661,7 @@ function DayDrillDown({ device, date, config }: DayDrillDownProps) {
 
 // ─── AnalyticsCard ────────────────────────────────────────────────────────────
 
-const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: AnalyticsCardProps) => {
+const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardProps) => {
   const now = new Date()
   const [navYear,  setNavYear]  = useState(now.getFullYear())
   const [navMonth, setNavMonth] = useState(now.getMonth() + 1)
@@ -776,7 +781,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
   const metric = METRICS.find(m => m.id === selectedMetric)!
 
   const drillConfig: DrillConfig | null = (metric.drillable && metric.buildDrillConfig && sensorPresence)
-    ? metric.buildDrillConfig(sensorPresence, ecThreshold, ecTarget)
+    ? metric.buildDrillConfig(sensorPresence, ecTarget)
     : null
 
   const isCurrentMonth = navYear === now.getFullYear() && navMonth === now.getMonth() + 1
@@ -843,7 +848,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
     // ec_stability (default)
     if (!sensorPresence || sensorPresence.ec.length === 0) return Promise.resolve([])
     const ecIds = sensorPresence.ec.map(e => e.id)
-    return fetchECStabilityHeatmap(deviceName, y, m, ecIds, ecThreshold.min, ecThreshold.max)
+    return fetchECStabilityHeatmap(deviceName, y, m, ecIds, ecTarget - EC_BAND, ecTarget + EC_BAND)
   }
 
   // ── Full 3-month fetch (device / sensor / threshold / metric change, NOT nav) ──
@@ -887,7 +892,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecThreshold, ecTarget }: An
       .finally(() => setLoading(false))
   // navYear / navMonth intentionally omitted — navigation handled by handleTransitionEnd
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deviceName, sensorPresence, ecThreshold.min, ecThreshold.max, selectedMetric, dosingTimeSec])
+  }, [deviceName, sensorPresence, ecTarget, selectedMetric, dosingTimeSec])
 
   // ── Background fetch of ONE adjacent month after navigation ──
   const fetchAdjacent = (year: number, month: number, setFn: (d: HeatmapDay[]) => void) => {
