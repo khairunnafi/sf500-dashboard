@@ -2279,15 +2279,13 @@ export async function createNewUser(userData: {
   status: 'active' | 'inactive' | 'suspended'
 }): Promise<boolean> {
   try {
-    // Create auth user
-    const { data: authData, error: authError } = await supabase.auth.signUp({
+    // Throwaway client: signUp on the shared client would replace the admin's session.
+    // DB triggers create the profile row (always role 'user'), so no insert here (user_id is the PK).
+    const tmp = createClient(supabaseUrl, supabaseAnonKey, { auth: { persistSession: false, autoRefreshToken: false } })
+    const { data: authData, error: authError } = await tmp.auth.signUp({
       email: userData.email,
       password: userData.password,
-      options: {
-        data: {
-          full_name: userData.full_name
-        }
-      }
+      options: { data: { full_name: userData.full_name } }
     })
 
     if (authError || !authData.user) {
@@ -2295,21 +2293,23 @@ export async function createNewUser(userData: {
       return false
     }
 
-    // Create user profile
-    const { error: profileError } = await supabase
-      .from('user_profiles')
-      .insert([{
-        user_id: authData.user.id,
-        email: userData.email,
-        name: userData.full_name,
-        role: userData.role,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      }])
-
-    if (profileError) {
-      console.error('❌ createNewUser profile error:', profileError)
+    // Supabase hides duplicates: an already-registered email returns a fake user with no identities.
+    if (!authData.user.identities?.length) {
+      console.error('❌ createNewUser: email already registered')
       return false
+    }
+
+    // Elevate under the admin's session; RLS + prevent_role_self_escalation allow admins only.
+    if (userData.role !== 'user') {
+      const { data: updated, error: roleError } = await supabase
+        .from('user_profiles')
+        .update({ role: userData.role })
+        .eq('user_id', authData.user.id)
+        .select('user_id')
+      if (roleError || !updated?.length) {
+        console.error('❌ createNewUser role error:', roleError)
+        return false
+      }
     }
 
     return true
