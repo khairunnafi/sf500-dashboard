@@ -14,6 +14,7 @@ export const STORAGE_KEYS = {
   WL_CHART_RANGE: 'wl_chart_range',
   ALARM_LOG_PREFIX: 'alarm_log_',
   ALARM_EVENTS_PREFIX: 'alarm_events_',
+  MAINTENANCE_ACK_PREFIX: 'maint_ack_',
   SCHEDULE_EXEC_PREFIX: 'schedule_exec_',
   MIXING_PUMP_PREF_PREFIX: 'mixing_pump_pref_',
   ONBOARDING_SKIPPED_PREFIX: 'onboarding_skipped_',

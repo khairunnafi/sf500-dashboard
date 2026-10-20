@@ -21,6 +21,7 @@ import AlarmsCard from '@/components/alarms-card';
 import AnalyticsCard from '@/components/AnalyticsCard';
 import ForecastCard from '@/components/ForecastCard';
 import { useAlarms, type WlSensorReading } from '@/hooks/use-alarms';
+import { useMaintenanceAlerts, type DisplayAlarm } from '@/hooks/use-maintenance-alerts';
 import { useLayoutConfig } from '@/hooks/useLayoutConfig';
 import { LayoutEditor } from '@/components/LayoutEditor';
 import type { CardInstance } from '@/lib/card-registry';
@@ -935,6 +936,12 @@ const Dashboard = () => {
     sendNotification,
   });
 
+  const { events: maintenanceEvents, ack: ackMaintenance } = useMaintenanceAlerts(selectedDeviceName);
+  const displayAlarms = useMemo<DisplayAlarm[]>(() => [...alarmEvents, ...maintenanceEvents], [alarmEvents, maintenanceEvents]);
+  const ackAny = useCallback((eventId: string) => {
+    if (eventId.startsWith('maint:')) ackMaintenance(eventId); else ackAlarm(eventId);
+  }, [ackAlarm, ackMaintenance]);
+
   // ─── Dynamic card renderer ────────────────────────────────────────────────────
 
   const renderCard = (card: CardInstance) => {
@@ -1086,8 +1093,8 @@ const Dashboard = () => {
         return (
           <AlarmsCard
             key="alarms"
-            alarmEvents={alarmEvents}
-            onAck={ackAlarm}
+            alarmEvents={displayAlarms}
+            onAck={ackAny}
             dataReady={alarmsDataReady}
             onResetAutoDosing={handleResetAutoDosing}
           />
@@ -1467,9 +1474,9 @@ const Dashboard = () => {
               toast({ title: "WiFi Reset", description: "Device is restarting into setup mode." });
             }}
             onWifiPortal={() => publishWifiCommand('portal')}
-            alarmEvents={alarmEvents}
+            alarmEvents={displayAlarms}
             alarmsCardVisible={visibleCards.some(c => c.definitionId === 'alarms')}
-            onAckAlarm={ackAlarm}
+            onAckAlarm={ackAny}
             onResetAutoDosing={handleResetAutoDosing}
             onScheduleClick={() => navigate('/schedule')}
             onExportClick={() => setIsExportDialogOpen(true)}
