@@ -23,6 +23,8 @@ export interface UseLayoutConfigReturn {
   /** Persist draft to Supabase and exit edit mode. Returns false (and stays in edit mode) on failure. */
   saveLayout: () => Promise<boolean>
   isSaving: boolean
+  /** True only if the saved layout explicitly shows this card. Known before sensor presence loads, so the loading skeleton can use it. */
+  isSavedVisible: (instanceId: string) => boolean
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -166,5 +168,6 @@ export function useLayoutConfig(
     setColumns: setDraftColumns,
     saveLayout,
     isSaving,
+    isSavedVisible: (instanceId: string) => savedLayout?.some(e => e.id === instanceId && e.visible) ?? false,
   }
 }
