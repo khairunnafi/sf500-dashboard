@@ -269,8 +269,8 @@ function persistAlarmEvents(deviceName: string | null, events: AlarmEvent[]): vo
   }
 }
 
-// Alarms the database already detects and logs (check_sensor_alarm, the
-// device-offline and sensor-missing crons, handle_auto_dosing_alarm). The DB is their single writer:
+// Alarms the database already detects and logs (check_sensor_alarm: ec_low, ec_high,
+// wl_high; the device-offline and sensor-missing crons; handle_auto_dosing_alarm). The DB is their single writer:
 // every "Alarm triggered" row dispatches email + Telegram, and a dashboard row
 // for the same event (from each open browser) double-sent it. The card, acks and
 // browser notifications still work for these here — only the log row is skipped.

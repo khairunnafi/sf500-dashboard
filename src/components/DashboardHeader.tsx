@@ -229,7 +229,7 @@ const DashboardHeader = ({
     : 'Not connected';
 
   const activeAlarms = alarmEvents.filter(a => a.status === 'active' && !a.upcoming);
-  const upcomingAlarms = alarmEvents.filter(a => a.upcoming);
+  const upcomingAlarms = alarmEvents.filter(a => a.upcoming && a.status === 'active');
   const hasCriticalAlarm = activeAlarms.some(a => a.severity === 'critical');
   const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
   const sortedActiveAlarms = [...activeAlarms].sort(

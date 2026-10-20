@@ -194,17 +194,9 @@ const METRICS: MetricConfig[] = [
       return { stat: `${total.toFixed(2)} L`, sub: 'per crop this month' }
     },
     legendStops: [0, 0.25, 0.5, 0.75, 1],
-    drillable: true,
+    // No drill-down: the only day detail is tank level in mm, which doesn't match litres per crop.
+    drillable: false,
     isAvailable: (sp) => (sp?.wl.length ?? 0) > 0,
-    buildDrillConfig: (sp) => {
-      if (sp.wl.length === 0) return null
-      const wlSensorId = sp.wl[0].id
-      return {
-        fetchFn: (device, date) => fetchDayWLDetail(device, date, wlSensorId),
-        unit:    'mm',
-        color:   'hsl(210, 70%, 40%)',
-      }
-    },
   },
   {
     id:    'water_temp',
@@ -826,10 +818,14 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
   const openCropDialog = async () => {
     if (!deviceName) return
     const d = new Date()
-    const current = await getCropCount(deviceName, d.getFullYear(), d.getMonth() + 1)
-    setCropSaved(current)
-    setCropText(String(current))
-    setCropDialogOpen(true)
+    try {
+      const current = await getCropCount(deviceName, d.getFullYear(), d.getMonth() + 1)
+      setCropSaved(current)
+      setCropText(String(current))
+      setCropDialogOpen(true)
+    } catch {
+      toast({ variant: 'destructive', title: 'Could not load crop count', description: 'Try again in a moment.' })
+    }
   }
 
   const handleSaveCrop = async () => {

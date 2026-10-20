@@ -1220,6 +1220,7 @@ export const DEFAULT_CROP_COUNT = 1000
 const cropMonthStart = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}-01`
 
 // Crops for a month: that month's row, else the latest earlier month's, else DEFAULT_CROP_COUNT.
+// Throws on a query error so callers never mistake a failed lookup for the default.
 export async function getCropCount(device: string, year: number, month: number): Promise<number> {
   const { data, error } = await supabase
     .from('device_crop_count')
@@ -1229,7 +1230,7 @@ export async function getCropCount(device: string, year: number, month: number):
     .order('month', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (error) { console.error('❌ getCropCount:', error); return DEFAULT_CROP_COUNT }
+  if (error) { console.error('❌ getCropCount:', error); throw new Error(error.message) }
   return data?.crops ?? DEFAULT_CROP_COUNT
 }
 
