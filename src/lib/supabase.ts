@@ -2370,7 +2370,16 @@ export async function createNewUser(userData: {
  */
 export async function deleteUser(userId: string): Promise<boolean> {
   try {
-    // Delete from user_profiles table using user_id (not id)
+    // The RPC goes first: it archives the user's helpdesk history, then deletes the auth user, and the
+    // profile row follows by cascade. If it fails nothing has been deleted yet. (supabase.rpc resolves
+    // with { error } rather than throwing, so check it.)
+    const { error: authError } = await supabase.rpc('delete_user_auth', { user_id: userId })
+    if (authError) {
+      console.error('❌ deleteUser auth error:', authError)
+      return false
+    }
+
+    // Normally a no-op by now (the cascade removed it); covers a profile row with no matching auth user
     const { error: profileError } = await supabase
       .from('user_profiles')
       .delete()
@@ -2378,14 +2387,6 @@ export async function deleteUser(userId: string): Promise<boolean> {
 
     if (profileError) {
       console.error('❌ deleteUser profile error:', profileError)
-      return false
-    }
-
-    // supabase.rpc resolves with { error } rather than throwing, so check it: a failure here
-    // leaves a working login behind
-    const { error: authError } = await supabase.rpc('delete_user_auth', { user_id: userId })
-    if (authError) {
-      console.error('❌ deleteUser auth error:', authError)
       return false
     }
 
