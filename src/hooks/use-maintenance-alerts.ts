@@ -28,7 +28,8 @@ function buildAlerts(schedules: CalibrationSchedule[], warranty: DeviceWarranty 
   const out: DisplayAlarm[] = [];
   const add = (eventId: string, alarmId: MaintenanceAlarmId, message: string, upcoming: boolean, daily: boolean) => {
     // Calibration acks last for the day; a warranty ack lasts until its end date changes (the id carries it).
-    const acked = !upcoming && (daily ? acks[eventId] === today : eventId in acks);
+    const acked = daily ? acks[eventId] === today : eventId in acks;
+    if (upcoming && acked) return; // an acknowledged upcoming notice disappears
     out.push({
       eventId, alarmId, severity: 'warning', message, triggeredAt: now, upcoming,
       status: acked ? 'acked' : 'active', ackedAt: acked ? now : undefined,
@@ -42,9 +43,9 @@ function buildAlerts(schedules: CalibrationSchedule[], warranty: DeviceWarranty 
     else if (daysUntil(s.next_due_date) <= UPCOMING_DAYS) add(id, 'calibration_due', `${s.sensor_label} ${what} due (${inDays(daysUntil(s.next_due_date))})`, true, true);
   }
   if (warranty) {
-    const id = `maint:warranty:${warranty.end_date}`;
-    if (isWarrantyExpired(warranty.end_date)) add(id, 'warranty_expired', 'Warranty expired', false, false);
-    else if (daysUntil(warranty.end_date) <= UPCOMING_DAYS) add(id, 'warranty_due', `Warranty ends (${inDays(daysUntil(warranty.end_date))})`, true, false);
+    // Separate ids: acknowledging the upcoming notice must not pre-acknowledge the expiry.
+    if (isWarrantyExpired(warranty.end_date)) add(`maint:warranty:${warranty.end_date}`, 'warranty_expired', 'Warranty expired', false, false);
+    else if (daysUntil(warranty.end_date) <= UPCOMING_DAYS) add(`maint:warranty-soon:${warranty.end_date}`, 'warranty_due', `Warranty ends (${inDays(daysUntil(warranty.end_date))})`, true, false);
   }
   return out;
 }

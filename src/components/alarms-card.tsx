@@ -65,7 +65,11 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: DisplayAlarm; onAck:
           {byName && <span>by {byName}</span>}
         </p>
       </div>
-      {isMaintenance ? (
+      {isMaintenance && evt.alarmId === 'warranty_due' ? (
+        <button type="button" onClick={() => onAck(evt.eventId)} aria-label="Acknowledge" className={PILL_BUTTON}>
+          Ack
+        </button>
+      ) : isMaintenance ? (
         <button type="button" onClick={() => navigate('/maintenance')} aria-label="Open Maintenance" className={PILL_BUTTON}>
           Open
         </button>
