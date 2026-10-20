@@ -17,8 +17,8 @@ export default defineConfig({
       },
     },
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      registerType: 'prompt',
+      injectRegister: false,
       base,
       scope: base,
       includeAssets: ['organic.gif', 'robots.txt', 'vite.svg'],
@@ -107,7 +107,8 @@ export default defineConfig({
           }
         ],
         // Enable notification handling
-        skipWaiting: true,
+        // New worker waits until the user taps Reload on the update toast (src/lib/pwa-update.ts)
+        skipWaiting: false,
         clientsClaim: true
       },
       devOptions: {
