@@ -164,10 +164,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Any role: recipients are users with email alerts on, access to the device,
+    // and the device bell on (same rule as send-alarm-telegram).
     const { data: staffRows } = await supabase
       .from('user_profiles')
       .select('user_id, email')
-      .in('role', ['admin', 'technical'])
       .eq('email_alerts_enabled', true)
       .contains('device', JSON.stringify([device]));
 
