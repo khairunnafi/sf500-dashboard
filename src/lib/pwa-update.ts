@@ -20,6 +20,10 @@ export function registerPwaUpdates() {
       duration: Infinity,
       closeButton: true,
       action: { label: 'Reload', onClick: () => updateSW(true) },
+      classNames: {
+        actionButton: '!bg-primary !text-primary-foreground !font-semibold',
+        closeButton: '!bg-background !text-foreground !border-border',
+      },
     });
 
   const updateSW = registerSW({
