@@ -1006,7 +1006,7 @@ const RelayControlCard: React.FC<RelayControlCardProps> = ({ deviceMAC, deviceNa
                       {autoStatus.busy && <div className="auto-dosing-loader"><div /><div /><div /><div /></div>}
                       <span className="text-xs font-medium text-muted-foreground">{autoStatus.label}</span>
                     </div>
-                    <div className={`text-2xl font-bold tabular-nums ${toneClass}`}>
+                    <div className={`text-2xl font-bold ${toneClass}`}>
                       {autoStatus.value || '—'}
                     </div>
                   </div>
