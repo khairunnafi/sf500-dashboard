@@ -26,6 +26,8 @@ const ALARM_LABELS: Record<string, string> = {
   ec_sensor_glitching: 'EC Sensor Glitching',
   calibration_due: 'Maintenance Due',
   warranty_expiring: 'Warranty Expired',
+  calibration_upcoming: 'Maintenance Due Soon',
+  warranty_upcoming: 'Warranty Ending Soon',
 };
 
 const ALARM_ACTIONS: Record<string, string> = {
@@ -40,6 +42,8 @@ const ALARM_ACTIONS: Record<string, string> = {
   ec_sensor_glitching: 'Frequent bad EC reads detected — inspect the probe wiring and RS485 connection for interference or a loose connector.',
   calibration_due: 'Perform the due cleaning/calibration and mark it done from the Maintenance page.',
   warranty_expiring: 'Renew or update the warranty record from the Maintenance page.',
+  calibration_upcoming: 'Plan the cleaning/calibration and mark it done from the Maintenance page.',
+  warranty_upcoming: 'Renew or update the warranty record from the Maintenance page.',
 };
 
 const ALARM_TYPES: Record<string, string> = {
@@ -164,10 +168,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Any role: recipients are users with email alerts on, access to the device,
+    // and the device bell on (same rule as send-alarm-telegram).
     const { data: staffRows } = await supabase
       .from('user_profiles')
       .select('user_id, email')
-      .in('role', ['admin', 'technical'])
       .eq('email_alerts_enabled', true)
       .contains('device', JSON.stringify([device]));
 

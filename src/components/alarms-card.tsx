@@ -2,18 +2,19 @@ import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Bell } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
-import type { AlarmEvent } from '@/hooks/use-alarms';
+import type { DisplayAlarm } from '@/hooks/use-maintenance-alerts';
 import { displayMessage, fmtTime } from '@/lib/alarm-display';
 
 interface AlarmsCardProps {
-  alarmEvents: AlarmEvent[];
+  alarmEvents: DisplayAlarm[];
   onAck: (eventId: string) => void;
   onResetAutoDosing?: () => Promise<void>;
   dataReady: boolean;
 }
 
-const STATUS_BADGE: Record<AlarmEvent['status'], string> = {
+const STATUS_BADGE: Record<DisplayAlarm['status'], string> = {
   active: 'border-red-600 bg-red-50 text-red-600',
   acked: 'border-gray-400 bg-gray-100 text-gray-600',
   normalized: 'border-emerald-600 bg-emerald-50 text-emerald-700',
@@ -21,8 +22,10 @@ const STATUS_BADGE: Record<AlarmEvent['status'], string> = {
 
 const PILL_BUTTON = 'h-6 px-3 shrink-0 self-center rounded-full bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 
-function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (id: string) => void; onResetAutoDosing?: () => Promise<void> }) {
+function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: DisplayAlarm; onAck: (id: string) => void; onResetAutoDosing?: () => Promise<void> }) {
   const [resetting, setResetting] = useState(false);
+  const navigate = useNavigate();
+  const isMaintenance = evt.eventId.startsWith('maint:');
 
   const isActive = evt.status === 'active';
   const isAcked = evt.status === 'acked';
@@ -49,13 +52,28 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: AlarmEvent; onAck: (
         </p>
         <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <span>{fmtTime(evt.triggeredAt)}</span>
-          <span className={cn('rounded-full border px-2 py-px text-[11px] font-semibold', STATUS_BADGE[evt.status])}>
-            {statusLabel}
-          </span>
+          {isMaintenance && (
+            <span className={cn('rounded-full border px-2 py-px text-[11px] font-semibold', evt.upcoming ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-amber-600 bg-amber-50 text-amber-700')}>
+              {evt.upcoming ? 'Upcoming' : 'Maintenance'}
+            </span>
+          )}
+          {!evt.upcoming && (
+            <span className={cn('rounded-full border px-2 py-px text-[11px] font-semibold', STATUS_BADGE[evt.status])}>
+              {statusLabel}
+            </span>
+          )}
           {byName && <span>by {byName}</span>}
         </p>
       </div>
-      {isActive && evt.alarmId === 'auto_dosing_alarm' && onResetAutoDosing ? (
+      {isMaintenance && evt.alarmId === 'warranty_due' ? (
+        <button type="button" onClick={() => onAck(evt.eventId)} aria-label="Acknowledge" className={PILL_BUTTON}>
+          Ack
+        </button>
+      ) : isMaintenance ? (
+        <button type="button" onClick={() => navigate('/maintenance')} aria-label="Open Maintenance" className={PILL_BUTTON}>
+          Open
+        </button>
+      ) : isActive && evt.alarmId === 'auto_dosing_alarm' && onResetAutoDosing ? (
         <button
           type="button"
           disabled={resetting}
@@ -94,7 +112,7 @@ const AlarmsCard = ({ alarmEvents, onAck, onResetAutoDosing, dataReady }: Alarms
     ...alarmEvents.filter(e => e.status === 'normalized'),
   ];
 
-  const activeCount = alarmEvents.filter(e => e.status === 'active').length;
+  const activeCount = alarmEvents.filter(e => e.status === 'active' && !e.upcoming).length;
   const isChecking = activeCount === 0 && !dataReady;
 
   return (

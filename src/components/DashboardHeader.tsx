@@ -16,7 +16,7 @@ import { useEffect, useState } from 'react';
 import WifiConfigDialog from '@/components/wifi-config-dialog';
 import WeatherAnimation from '@/components/WeatherAnimation';
 import { useWeather } from '@/hooks/useWeather';
-import type { AlarmEvent } from '@/hooks/use-alarms';
+import type { DisplayAlarm } from '@/hooks/use-maintenance-alerts';
 import { displayMessage, fmtTime } from '@/lib/alarm-display';
 import { useIsMobile } from '@/hooks/use-mobile';
 import type { CellularInfo } from '@/hooks/useMQTTSensorData';
@@ -35,7 +35,7 @@ interface DashboardHeaderProps {
   cellularInfo?: CellularInfo | null;
   onWifiForget?: () => void;
   onWifiPortal?: () => void;
-  alarmEvents?: AlarmEvent[];
+  alarmEvents?: DisplayAlarm[];
   alarmsCardVisible?: boolean;
   onAckAlarm?: (eventId: string) => void;
   onResetAutoDosing?: () => Promise<void>;
@@ -228,7 +228,8 @@ const DashboardHeader = ({
     ? `WiFi: ${wifiInfo.ssid}`
     : 'Not connected';
 
-  const activeAlarms = alarmEvents.filter(a => a.status === 'active');
+  const activeAlarms = alarmEvents.filter(a => a.status === 'active' && !a.upcoming);
+  const upcomingAlarms = alarmEvents.filter(a => a.upcoming && a.status === 'active');
   const hasCriticalAlarm = activeAlarms.some(a => a.severity === 'critical');
   const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
   const sortedActiveAlarms = [...activeAlarms].sort(
@@ -429,7 +430,7 @@ const DashboardHeader = ({
                       </button>
                     )}
                   </div>
-                  {activeAlarms.length === 0 ? (
+                  {activeAlarms.length === 0 && upcomingAlarms.length === 0 ? (
                     <div className="flex flex-col items-center gap-1 px-3 py-5">
                       <CheckCircle2 className="h-7 w-7 text-emerald-500" aria-hidden="true" />
                       <p className="text-sm font-semibold text-foreground">All clear</p>
@@ -437,7 +438,7 @@ const DashboardHeader = ({
                     </div>
                   ) : (
                     <div className="max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto space-y-1.5">
-                      {sortedActiveAlarms.map((a) => (
+                      {[...sortedActiveAlarms, ...upcomingAlarms].map((a) => (
                         <div key={a.eventId} className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5">
                           <p className="text-sm font-medium text-foreground line-clamp-2">{displayMessage(a.message)}</p>
                           <p className="text-xs text-muted-foreground whitespace-nowrap pt-0.5">{fmtTime(a.triggeredAt)}</p>

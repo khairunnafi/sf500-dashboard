@@ -20,3 +20,7 @@ export function isCalibrationOverdue(nextDueDate: string): boolean {
 export function isWarrantyExpired(endDate: string): boolean {
   return new Date(endDate + 'T23:59:59').getTime() <= Date.now()
 }
+
+export function daysUntil(dateStr: string): number {
+  return Math.round((Date.parse(dateStr + 'T00:00:00') - Date.parse(todayDateStr() + 'T00:00:00')) / 86_400_000)
+}

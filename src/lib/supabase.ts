@@ -1215,6 +1215,48 @@ export async function fetchWaterUsageHeatmap(
     .sort((a, b) => a.date.localeCompare(b.date))
 }
 
+export const DEFAULT_CROP_COUNT = 1000
+
+const cropMonthStart = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}-01`
+
+// Crops for a month: that month's row, else the latest earlier month's, else DEFAULT_CROP_COUNT.
+// Throws on a query error so callers never mistake a failed lookup for the default.
+export async function getCropCount(device: string, year: number, month: number): Promise<number> {
+  const { data, error } = await supabase
+    .from('device_crop_count')
+    .select('crops')
+    .eq('device', device)
+    .lte('month', cropMonthStart(year, month))
+    .order('month', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) { console.error('❌ getCropCount:', error); throw new Error(error.message) }
+  return data?.crops ?? DEFAULT_CROP_COUNT
+}
+
+export async function saveCropCount(
+  device: string,
+  year: number,
+  month: number,
+  crops: number
+): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase
+    .from('device_crop_count')
+    .upsert({ device, month: cropMonthStart(year, month), crops, updated_at: new Date().toISOString() }, { onConflict: 'device,month' })
+  if (error) { console.error('❌ saveCropCount:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+// Daily litres per crop: water usage divided by that month's crop count.
+export async function fetchWaterPerCropHeatmap(
+  device: string,
+  year:   number,
+  month:  number,
+): Promise<{ date: string; stability_pct: number }[]> {
+  const [days, crops] = await Promise.all([fetchWaterUsageHeatmap(device, year, month), getCropCount(device, year, month)])
+  return days.map(d => ({ date: d.date, stability_pct: Math.round((d.stability_pct / crops) * 1000) / 1000 }))
+}
+
 export async function fetchDayWLDetail(
   device:     string,
   date:       string,   // 'YYYY-MM-DD' KL local

@@ -8,11 +8,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { useToast } from '@/hooks/use-toast'
 import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer,
   Tooltip as RechartsTooltip, ReferenceArea, ReferenceLine,
 } from 'recharts'
-import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECTarget } from '@/lib/supabase'
+import { fetchECStabilityHeatmap, fetchDosingFrequencyHeatmap, fetchWaterUsageHeatmap, fetchWaterPerCropHeatmap, getCropCount, saveCropCount, DEFAULT_CROP_COUNT, fetchDayWLDetail, fetchDayECDetail, fetchVPDHeatmap, fetchDayVPDDetail, fetchWaterTempHeatmap, fetchDayWaterTempDetail, fetchLuxHeatmap, fetchDayLuxDetail, fetchAqiHeatmap, fetchDayAqiDetail, fetchNoiseHeatmap, fetchDayNoiseDetail, getDeviceDosingTime, getEffectiveECTarget } from '@/lib/supabase'
 import type { SensorPresence } from '@/lib/supabase'
 import { AQI_BREAKPOINTS, aqiCategory, NOISE_LEVELS, noiseLevel } from '@/lib/aqi-noise-bands'
 
@@ -52,7 +55,7 @@ const DEFAULT_DOSING_TIME_SEC  = 60    // fallback until the device's actual dos
 
 // ─── Metric config ────────────────────────────────────────────────────────────
 
-type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'nutrient_usage' | 'aqi' | 'noise'
+type MetricId = 'ec_stability' | 'dosing_freq' | 'vpd' | 'water_temp' | 'lux' | 'water_usage' | 'water_per_crop' | 'nutrient_usage' | 'aqi' | 'noise'
 
 interface DrillConfig {
   fetchFn:      (device: string, date: string) => Promise<{ time: number; value: number }[]>
@@ -175,6 +178,25 @@ const METRICS: MetricConfig[] = [
         // no refBand — WL level varies by tank installation
       }
     },
+  },
+  {
+    id:    'water_per_crop',
+    label: 'Water per Crop',
+    colorFn: (raw) => {
+      // Scale 0–1 L/crop/day to blue
+      const pct = Math.min(raw / 1, 1) * 100
+      const l   = Math.round(90 - (pct / 100) * 55)
+      return `hsl(210, 70%, ${l}%)`
+    },
+    tooltipFn: (raw, label) => `${label}: ${raw.toFixed(2)} L per crop`,
+    heroFn: (data) => {
+      const total = data.reduce((s, d) => s + d.stability_pct, 0)
+      return { stat: `${total.toFixed(2)} L`, sub: 'per crop this month' }
+    },
+    legendStops: [0, 0.25, 0.5, 0.75, 1],
+    // No drill-down: the only day detail is tank level in mm, which doesn't match litres per crop.
+    drillable: false,
+    isAvailable: (sp) => (sp?.wl.length ?? 0) > 0,
   },
   {
     id:    'water_temp',
@@ -325,6 +347,11 @@ const METRIC_META: Record<MetricId, { fullName: string; subtitle: string; estima
   water_usage: {
     fullName: 'Water Usage',
     subtitle: 'Estimated daily water consumed by your system, derived from water level sensor drops.',
+    estimation: true,
+  },
+  water_per_crop: {
+    fullName: 'Water per Crop',
+    subtitle: 'Water usage per crop.',
     estimation: true,
   },
   water_temp: {
@@ -778,6 +805,43 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
   // Config dialog
   const [isDialogOpen, setIsDialogOpen] = useState(false)
 
+  // Crop count (Water per Crop). Edited for the current month onward; bumping cropVersion refetches the heatmap.
+  const { toast } = useToast()
+  const [cropVersion, setCropVersion] = useState(0)
+  const [cropDialogOpen, setCropDialogOpen] = useState(false)
+  const [cropSaved, setCropSaved] = useState(DEFAULT_CROP_COUNT)
+  const [cropText, setCropText] = useState('')
+  const [cropSaving, setCropSaving] = useState(false)
+  const cropNum = Number(cropText)
+  const cropValid = Number.isInteger(cropNum) && cropNum >= 1 && cropNum <= 100000 && cropNum !== cropSaved
+
+  const openCropDialog = async () => {
+    if (!deviceName) return
+    const d = new Date()
+    try {
+      const current = await getCropCount(deviceName, d.getFullYear(), d.getMonth() + 1)
+      setCropSaved(current)
+      setCropText(String(current))
+      setCropDialogOpen(true)
+    } catch {
+      toast({ variant: 'destructive', title: 'Could not load crop count', description: 'Try again in a moment.' })
+    }
+  }
+
+  const handleSaveCrop = async () => {
+    if (!deviceName || !cropValid) return
+    const d = new Date()
+    setCropSaving(true)
+    const res = await saveCropCount(deviceName, d.getFullYear(), d.getMonth() + 1, cropNum)
+    setCropSaving(false)
+    if (!res.success) {
+      toast({ variant: 'destructive', title: 'Could not save crop count', description: res.error })
+      return
+    }
+    setCropDialogOpen(false)
+    setCropVersion(v => v + 1)
+  }
+
   // Visible metrics — persisted to localStorage, defaults to all enabled
   const [visibleMetrics, setVisibleMetrics] = useState<Set<MetricId>>(() => {
     try {
@@ -886,6 +950,10 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
       if (!sensorPresence || sensorPresence.wl.length === 0) return Promise.resolve([])
       return fetchWaterUsageHeatmap(deviceName, y, m)
     }
+    if (metricId === 'water_per_crop') {
+      if (!sensorPresence || sensorPresence.wl.length === 0) return Promise.resolve([])
+      return fetchWaterPerCropHeatmap(deviceName, y, m)
+    }
     if (metricId === 'nutrient_usage') {
       const litresPerDose = PUMP_FLOW_RATE_L_PER_MIN * (dosingTimeSec / 60)
       return fetchDosingFrequencyHeatmap(deviceName, y, m).then(rows =>
@@ -921,7 +989,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
       setPrevData([]); setCurrData([]); setNextData([])
       return
     }
-    if (selectedMetric === 'water_usage' &&
+    if ((selectedMetric === 'water_usage' || selectedMetric === 'water_per_crop') &&
         (!sensorPresence || sensorPresence.wl.length === 0)) {
       setPrevData([]); setCurrData([]); setNextData([])
       return
@@ -939,7 +1007,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
       .finally(() => setLoading(false))
   // navYear / navMonth intentionally omitted — navigation handled by handleTransitionEnd
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deviceName, sensorPresence, ecTarget, selectedMetric, dosingTimeSec])
+  }, [deviceName, sensorPresence, ecTarget, selectedMetric, dosingTimeSec, cropVersion])
 
   // ── Background fetch of ONE adjacent month after navigation ──
   const fetchAdjacent = (year: number, month: number, setFn: (d: HeatmapDay[]) => void) => {
@@ -1084,7 +1152,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
       (!sensorPresence || sensorPresence.ambient.length === 0)) ||
     ((selectedMetric === 'aqi' || selectedMetric === 'noise') &&
       (!sensorPresence || sensorPresence.weather.length === 0)) ||
-    (selectedMetric === 'water_usage' &&
+    ((selectedMetric === 'water_usage' || selectedMetric === 'water_per_crop') &&
       (!sensorPresence || sensorPresence.wl.length === 0))
 
   const panels = [
@@ -1184,7 +1252,7 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
                     ? 'No ambient sensor detected.'
                     : selectedMetric === 'aqi' || selectedMetric === 'noise'
                       ? 'No weather sensor detected.'
-                      : selectedMetric === 'water_usage'
+                      : selectedMetric === 'water_usage' || selectedMetric === 'water_per_crop'
                         ? 'No water level sensor detected.'
                         : 'No EC sensor detected.'}
                 </p>
@@ -1279,9 +1347,20 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-foreground">
-                        {meta.fullName}
-                      </span>
+                      {m.id === 'water_per_crop' ? (
+                        <button
+                          type="button"
+                          onClick={openCropDialog}
+                          title="Set crop count"
+                          className="text-sm font-semibold text-foreground underline decoration-dotted decoration-muted-foreground underline-offset-4 hover:decoration-foreground"
+                        >
+                          {meta.fullName}
+                        </button>
+                      ) : (
+                        <span className="text-sm font-semibold text-foreground">
+                          {meta.fullName}
+                        </span>
+                      )}
                       {meta.estimation && (
                         <Badge
                           variant="outline"
@@ -1307,6 +1386,33 @@ const AnalyticsCard = ({ deviceName, sensorPresence, ecTarget }: AnalyticsCardPr
           })
         }
       </div>
+
+      <Dialog open={cropDialogOpen} onOpenChange={setCropDialogOpen}>
+        <DialogContent className="sm:max-w-xs shadow-2xl border-border bg-card rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold text-foreground">Crop count</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="crop-count">Number of crops</Label>
+            <Input
+              id="crop-count"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={100000}
+              step={1}
+              value={cropText}
+              onChange={e => setCropText(e.target.value)}
+              autoFocus
+            />
+            <p className="text-xs text-muted-foreground">Whole number, 1 to 100000.</p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" className="border-slate-300" onClick={() => setCropDialogOpen(false)}>Cancel</Button>
+            <Button onClick={handleSaveCrop} disabled={!cropValid || cropSaving}>{cropSaving ? 'Saving…' : 'Save'}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </DialogContent>
     </Dialog>
   )
