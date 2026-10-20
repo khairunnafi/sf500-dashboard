@@ -5,7 +5,7 @@ import { Bell } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import type { DisplayAlarm } from '@/hooks/use-maintenance-alerts';
-import { displayMessage, fmtTime } from '@/lib/alarm-display';
+import { checkHint, displayMessage, fmtTime } from '@/lib/alarm-display';
 
 interface AlarmsCardProps {
   alarmEvents: DisplayAlarm[];
@@ -43,6 +43,7 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: DisplayAlarm; onAck:
       : null;
 
   const message = displayMessage(evt.message);
+  const hint = isActive && !isMaintenance ? checkHint(evt.alarmId) : undefined;
 
   return (
     <li className={cn('flex items-start gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5', isAcked && 'opacity-60')}>
@@ -64,6 +65,7 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: DisplayAlarm; onAck:
           )}
           {byName && <span>by {byName}</span>}
         </p>
+        {hint && <p className="mt-1 text-xs text-foreground/80">{hint}</p>}
       </div>
       {isMaintenance && evt.alarmId === 'warranty_due' ? (
         <button type="button" onClick={() => onAck(evt.eventId)} aria-label="Acknowledge" className={PILL_BUTTON}>
@@ -95,10 +97,10 @@ function AlarmRow({ evt, onAck, onResetAutoDosing }: { evt: DisplayAlarm; onAck:
         <button
           type="button"
           onClick={() => onAck(evt.eventId)}
-          aria-label="Acknowledge"
+          aria-label={hint ? 'Check and acknowledge' : 'Acknowledge'}
           className={PILL_BUTTON}
         >
-          Ack
+          {hint ? 'Check' : 'Ack'}
         </button>
       ) : null}
     </li>

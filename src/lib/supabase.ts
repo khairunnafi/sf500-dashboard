@@ -2,6 +2,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { STORAGE_KEYS } from './storage-keys'
 import { throttleMs } from './throttle'
 import { isWarrantyExpired, todayDateStr } from './maintenance-utils'
+import type { FarmLogCategory, FarmLogEntry, FarmLogUnit } from './farm-log'
 
 const supabaseUrl = 'https://qkqeysggrqhxizkdmbhx.supabase.co'
 const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrcWV5c2dncnFoeGl6a2RtYmh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTI1MjgsImV4cCI6MjA3OTI2ODUyOH0.86jmhXmxIcohMizA2y5kbv_3x5a_BCq2ZTWZCGZnsSY'
@@ -2364,13 +2365,21 @@ export async function createNewUser(userData: {
 /**
  * Delete user (admin only)
  * Deletes both the user profile and the authentication user
- * Note: Requires database trigger or RPC function to delete auth user
+ * The auth user is removed by the admin-only `delete_user_auth` RPC, which also archives
+ * the user's helpdesk history into deleted_user_archive first
  */
 export async function deleteUser(userId: string): Promise<boolean> {
   try {
-    // Delete from user_profiles table using user_id (not id)
-    // If you've set up the database trigger (recommended), 
-    // it will automatically delete the auth user
+    // The RPC goes first: it archives the user's helpdesk history, then deletes the auth user, and the
+    // profile row follows by cascade. If it fails nothing has been deleted yet. (supabase.rpc resolves
+    // with { error } rather than throwing, so check it.)
+    const { error: authError } = await supabase.rpc('delete_user_auth', { user_id: userId })
+    if (authError) {
+      console.error('❌ deleteUser auth error:', authError)
+      return false
+    }
+
+    // Normally a no-op by now (the cascade removed it); covers a profile row with no matching auth user
     const { error: profileError } = await supabase
       .from('user_profiles')
       .delete()
@@ -2379,14 +2388,6 @@ export async function deleteUser(userId: string): Promise<boolean> {
     if (profileError) {
       console.error('❌ deleteUser profile error:', profileError)
       return false
-    }
-
-    // Optional: Try to call RPC function as fallback
-    // This will fail silently if the function doesn't exist or trigger already handled it
-    try {
-      await supabase.rpc('delete_user_auth', { user_id: userId })
-    } catch (rpcError) {
-      // Ignore RPC errors if trigger is handling deletion
     }
 
     return true
@@ -2619,22 +2620,6 @@ export async function deleteSensor(id: string): Promise<{ success: boolean; erro
 }
 
 // NOTE: getDeviceSensorConfig removed - RPC function 'get_device_config' not found/used
-
-/**
- * Update sensor last reading timestamp
- * Called when ESP32 successfully reads a sensor
- */
-export async function updateSensorLastReading(deviceId: string, modbusId: number): Promise<void> {
-  try {
-    await supabase
-      .rpc('update_sensor_last_reading', { 
-        p_device_id: deviceId, 
-        p_modbus_id: modbusId 
-      })
-  } catch (error) {
-    console.error('❌ updateSensorLastReading error:', error)
-  }
-}
 
 /**
  * Get unique device IDs from sensors
@@ -3019,6 +3004,64 @@ export async function getCalibrationHistory(device: string, limit = 20): Promise
 export async function deleteCalibrationSchedule(id: string): Promise<{ success: boolean; error?: string }> {
   const { error } = await supabase.from('calibration_schedule').delete().eq('id', id)
   if (error) { console.error('❌ deleteCalibrationSchedule:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+// ─── FARM LOG ─────────────────────────────────────────────────────────────────
+// Per-device logbook (fertiliser, pest control, harvest, ...). Record-keeping only. Table: farm_log.
+
+// Latest `limit` entries, optionally of one category. `total` counts every matching entry (it ignores the limit);
+// `all` counts every entry on the device whatever the category.
+export async function fetchFarmLog(
+  device: string,
+  limit = 20,
+  category?: FarmLogCategory
+): Promise<{ entries: FarmLogEntry[]; total: number; all: number }> {
+  let query = supabase
+    .from('farm_log')
+    .select('id, device, logged_at, category, amount, unit, note, created_by_name, created_at', { count: 'exact' })
+    .eq('device', device)
+  if (category) query = query.eq('category', category)
+  const { data, count, error } = await query.order('logged_at', { ascending: false }).limit(limit)
+  if (error) { console.error('❌ fetchFarmLog:', error); return { entries: [], total: 0, all: 0 } }
+  const entries = (data ?? []) as FarmLogEntry[]
+  const total = count ?? entries.length
+  let all = total
+  if (category) {
+    const { count: allCount } = await supabase.from('farm_log').select('id', { count: 'exact', head: true }).eq('device', device)
+    all = allCount ?? total
+  }
+  return { entries, total, all }
+}
+
+export async function addFarmLogEntry(
+  device: string,
+  entry: { logged_at: string; category: FarmLogCategory; amount: number | null; unit: FarmLogUnit | null; note?: string }
+): Promise<{ success: boolean; error?: string }> {
+  // The author's name is stored on the row because other users' profiles are not readable
+  // (same rule as logActivity: profile name, else the email prefix).
+  const { data: { user } } = await supabase.auth.getUser()
+  let createdByName: string | null = null
+  if (user) {
+    const { data: profile } = await supabase.from('user_profiles').select('name').eq('user_id', user.id).maybeSingle()
+    createdByName = (profile as { name?: string | null } | null)?.name ?? user.email?.split('@')[0] ?? null
+  }
+  const { error } = await supabase.from('farm_log').insert({
+    device,
+    logged_at: entry.logged_at,
+    category: entry.category,
+    amount: entry.amount,
+    unit: entry.amount === null ? null : entry.unit,
+    note: entry.note?.trim() || null,
+    created_by_name: createdByName,
+  })
+  if (error) { console.error('❌ addFarmLogEntry:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function deleteFarmLogEntry(id: number): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase.from('farm_log').delete().eq('id', id)
+  if (error) { console.error('❌ deleteFarmLogEntry:', error); return { success: false, error: error.message } }
   return { success: true }
 }
 
