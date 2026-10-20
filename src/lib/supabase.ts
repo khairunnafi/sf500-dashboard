@@ -2364,13 +2364,12 @@ export async function createNewUser(userData: {
 /**
  * Delete user (admin only)
  * Deletes both the user profile and the authentication user
- * Note: Requires database trigger or RPC function to delete auth user
+ * The auth user is removed by the admin-only `delete_user_auth` RPC, which also archives
+ * the user's helpdesk history into deleted_user_archive first
  */
 export async function deleteUser(userId: string): Promise<boolean> {
   try {
     // Delete from user_profiles table using user_id (not id)
-    // If you've set up the database trigger (recommended), 
-    // it will automatically delete the auth user
     const { error: profileError } = await supabase
       .from('user_profiles')
       .delete()
@@ -2381,12 +2380,12 @@ export async function deleteUser(userId: string): Promise<boolean> {
       return false
     }
 
-    // Optional: Try to call RPC function as fallback
-    // This will fail silently if the function doesn't exist or trigger already handled it
-    try {
-      await supabase.rpc('delete_user_auth', { user_id: userId })
-    } catch (rpcError) {
-      // Ignore RPC errors if trigger is handling deletion
+    // supabase.rpc resolves with { error } rather than throwing, so check it: a failure here
+    // leaves a working login behind
+    const { error: authError } = await supabase.rpc('delete_user_auth', { user_id: userId })
+    if (authError) {
+      console.error('❌ deleteUser auth error:', authError)
+      return false
     }
 
     return true
@@ -2619,22 +2618,6 @@ export async function deleteSensor(id: string): Promise<{ success: boolean; erro
 }
 
 // NOTE: getDeviceSensorConfig removed - RPC function 'get_device_config' not found/used
-
-/**
- * Update sensor last reading timestamp
- * Called when ESP32 successfully reads a sensor
- */
-export async function updateSensorLastReading(deviceId: string, modbusId: number): Promise<void> {
-  try {
-    await supabase
-      .rpc('update_sensor_last_reading', { 
-        p_device_id: deviceId, 
-        p_modbus_id: modbusId 
-      })
-  } catch (error) {
-    console.error('❌ updateSensorLastReading error:', error)
-  }
-}
 
 /**
  * Get unique device IDs from sensors
