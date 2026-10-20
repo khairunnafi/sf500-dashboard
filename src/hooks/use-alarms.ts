@@ -270,12 +270,12 @@ function persistAlarmEvents(deviceName: string | null, events: AlarmEvent[]): vo
 }
 
 // Alarms the database already detects and logs (check_sensor_alarm, the
-// device-offline cron, handle_auto_dosing_alarm). The DB is their single writer:
+// device-offline and sensor-missing crons, handle_auto_dosing_alarm). The DB is their single writer:
 // every "Alarm triggered" row dispatches email + Telegram, and a dashboard row
 // for the same event (from each open browser) double-sent it. The card, acks and
 // browser notifications still work for these here — only the log row is skipped.
 // wl_low stays client-logged: the DB keys it per device, not per tank.
-const DB_LOGGED_ALARMS: ReadonlySet<AlarmId> = new Set<AlarmId>(['ec_low', 'ec_high', 'device_offline', 'auto_dosing_alarm']);
+const DB_LOGGED_ALARMS: ReadonlySet<AlarmId> = new Set<AlarmId>(['ec_low', 'ec_high', 'device_offline', 'auto_dosing_alarm', 'wl_high', 'ec_sensor_missing', 'wl_sensor_missing']);
 
 function claimAlarmLog(device: string, key: string, alarmId: AlarmId, event: 'triggered' | 'normalized'): boolean {
   if (DB_LOGGED_ALARMS.has(alarmId)) return false;

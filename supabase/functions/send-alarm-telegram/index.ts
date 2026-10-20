@@ -24,6 +24,8 @@ const ALARM_LABELS: Record<string, string> = {
   ec_sensor_glitching: 'EC Sensor Glitching',
   calibration_due: 'Maintenance Due',
   warranty_expiring: 'Warranty Expired',
+  calibration_upcoming: 'Maintenance Due Soon',
+  warranty_upcoming: 'Warranty Ending Soon',
 };
 
 // "Type" line in the Telegram template — coarser than ALARM_LABELS, groups
@@ -57,6 +59,8 @@ const ALARM_ACTIONS: Record<string, string> = {
   ec_sensor_glitching: 'Inspect the EC probe wiring and RS485 connection for interference or a loose connector.',
   calibration_due: 'Perform the due cleaning/calibration and mark it done from the Maintenance page.',
   warranty_expiring: 'Renew or update the warranty record from the Maintenance page.',
+  calibration_upcoming: 'Plan the cleaning/calibration and mark it done from the Maintenance page.',
+  warranty_upcoming: 'Renew or update the warranty record from the Maintenance page.',
 };
 
 // Same icon-per-type language the dashboard's own alarm cards already use
