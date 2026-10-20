@@ -2,6 +2,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { STORAGE_KEYS } from './storage-keys'
 import { throttleMs } from './throttle'
 import { isWarrantyExpired, todayDateStr } from './maintenance-utils'
+import type { FarmLogCategory, FarmLogEntry, FarmLogUnit } from './farm-log'
 
 const supabaseUrl = 'https://qkqeysggrqhxizkdmbhx.supabase.co'
 const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrcWV5c2dncnFoeGl6a2RtYmh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTI1MjgsImV4cCI6MjA3OTI2ODUyOH0.86jmhXmxIcohMizA2y5kbv_3x5a_BCq2ZTWZCGZnsSY'
@@ -3002,6 +3003,64 @@ export async function getCalibrationHistory(device: string, limit = 20): Promise
 export async function deleteCalibrationSchedule(id: string): Promise<{ success: boolean; error?: string }> {
   const { error } = await supabase.from('calibration_schedule').delete().eq('id', id)
   if (error) { console.error('❌ deleteCalibrationSchedule:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+// ─── FARM LOG ─────────────────────────────────────────────────────────────────
+// Per-device logbook (fertiliser, pest control, harvest, ...). Record-keeping only. Table: farm_log.
+
+// Latest `limit` entries, optionally of one category. `total` counts every matching entry (it ignores the limit);
+// `all` counts every entry on the device whatever the category.
+export async function fetchFarmLog(
+  device: string,
+  limit = 20,
+  category?: FarmLogCategory
+): Promise<{ entries: FarmLogEntry[]; total: number; all: number }> {
+  let query = supabase
+    .from('farm_log')
+    .select('id, device, logged_at, category, amount, unit, note, created_by_name, created_at', { count: 'exact' })
+    .eq('device', device)
+  if (category) query = query.eq('category', category)
+  const { data, count, error } = await query.order('logged_at', { ascending: false }).limit(limit)
+  if (error) { console.error('❌ fetchFarmLog:', error); return { entries: [], total: 0, all: 0 } }
+  const entries = (data ?? []) as FarmLogEntry[]
+  const total = count ?? entries.length
+  let all = total
+  if (category) {
+    const { count: allCount } = await supabase.from('farm_log').select('id', { count: 'exact', head: true }).eq('device', device)
+    all = allCount ?? total
+  }
+  return { entries, total, all }
+}
+
+export async function addFarmLogEntry(
+  device: string,
+  entry: { logged_at: string; category: FarmLogCategory; amount: number | null; unit: FarmLogUnit | null; note?: string }
+): Promise<{ success: boolean; error?: string }> {
+  // The author's name is stored on the row because other users' profiles are not readable
+  // (same rule as logActivity: profile name, else the email prefix).
+  const { data: { user } } = await supabase.auth.getUser()
+  let createdByName: string | null = null
+  if (user) {
+    const { data: profile } = await supabase.from('user_profiles').select('name').eq('user_id', user.id).maybeSingle()
+    createdByName = (profile as { name?: string | null } | null)?.name ?? user.email?.split('@')[0] ?? null
+  }
+  const { error } = await supabase.from('farm_log').insert({
+    device,
+    logged_at: entry.logged_at,
+    category: entry.category,
+    amount: entry.amount,
+    unit: entry.amount === null ? null : entry.unit,
+    note: entry.note?.trim() || null,
+    created_by_name: createdByName,
+  })
+  if (error) { console.error('❌ addFarmLogEntry:', error); return { success: false, error: error.message } }
+  return { success: true }
+}
+
+export async function deleteFarmLogEntry(id: number): Promise<{ success: boolean; error?: string }> {
+  const { error } = await supabase.from('farm_log').delete().eq('id', id)
+  if (error) { console.error('❌ deleteFarmLogEntry:', error); return { success: false, error: error.message } }
   return { success: true }
 }
 

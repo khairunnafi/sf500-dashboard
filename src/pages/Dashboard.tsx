@@ -20,6 +20,7 @@ import ScheduleManager from '@/components/Schedule.tsx';
 import AlarmsCard from '@/components/alarms-card';
 import AnalyticsCard from '@/components/AnalyticsCard';
 import ForecastCard from '@/components/ForecastCard';
+import FarmLogCard from '@/components/FarmLogCard';
 import { useAlarms, type WlSensorReading } from '@/hooks/use-alarms';
 import { useMaintenanceAlerts, type DisplayAlarm } from '@/hooks/use-maintenance-alerts';
 import { useLayoutConfig } from '@/hooks/useLayoutConfig';
@@ -126,6 +127,7 @@ const Dashboard = () => {
     setColumns,
     saveLayout,
     isSaving,
+    isSavedVisible,
   } = useLayoutConfig(selectedDeviceName, sensorPresence);
 
   const gridColsClass = columns === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2';
@@ -1118,6 +1120,14 @@ const Dashboard = () => {
           />
         );
 
+      case 'farmlog':
+        return (
+          <FarmLogCard
+            key="farmlog"
+            deviceName={selectedDeviceName}
+          />
+        );
+
       default:
         return null;
     }
@@ -1458,6 +1468,36 @@ const Dashboard = () => {
                     <Skeleton className="h-48 w-full rounded-lg" />   {/* heatmap grid */}
                   </div>
                 </div>
+
+                {/* Farm Log Card Skeleton — only when the saved layout shows it (the card is hidden by default): icon+title+subtitle, filter + Add, timeline rows */}
+                {isSavedVisible('farmlog') && (
+                  <div className="shadow border border-gray-300 bg-card rounded-2xl overflow-hidden h-full flex flex-col">
+                    <div className="bg-muted/50 px-6 pt-6 pb-5 flex items-center justify-between shrink-0">
+                      <div className="flex items-center gap-3">
+                        <Skeleton className="h-12 w-12 rounded-xl" />
+                        <div className="space-y-1.5">
+                          <Skeleton className="h-5 w-24" />             {/* "Farm Log" */}
+                          <Skeleton className="h-3 w-20" />             {/* total logs */}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-8 w-8 rounded-md" />     {/* filter */}
+                        <Skeleton className="h-8 w-16 rounded-full" />  {/* Add */}
+                      </div>
+                    </div>
+                    <div className="px-6 py-5 space-y-5 flex-1">
+                      {[1, 2, 3, 4].map((i) => (
+                        <div key={i} className="flex items-start gap-3">
+                          <Skeleton className="h-5 w-5 rounded-full shrink-0" />   {/* timeline ring */}
+                          <div className="flex-1 space-y-1.5 min-w-0">
+                            <Skeleton className="h-3 w-24" />                      {/* date and time */}
+                            <Skeleton className="h-4 w-3/4" />                     {/* sentence */}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           ) : (

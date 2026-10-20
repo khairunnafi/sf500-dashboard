@@ -62,6 +62,7 @@ export const CARD_REGISTRY: CardDefinition[] = [
   { id: 'alarms',    title: 'Alarms',         perSensor: false },
   { id: 'analytics', title: 'Analytics',      perSensor: false, defaultVisible: false },
   { id: 'forecast',  title: '5-Day Forecast', perSensor: false, defaultVisible: false },
+  { id: 'farmlog',   title: 'Farm Log',       perSensor: false, defaultVisible: false },
 ]
 
 // ─── Builder ──────────────────────────────────────────────────────────────────
@@ -116,6 +117,7 @@ export function buildCardInstances(presence: SensorPresence): CardInstance[] {
   instances.push({ instanceId: 'alarms',    definitionId: 'alarms',    title: 'Alarms'         })
   instances.push({ instanceId: 'analytics', definitionId: 'analytics', title: 'Analytics', defaultVisible: false })
   instances.push({ instanceId: 'forecast',  definitionId: 'forecast',  title: '5-Day Forecast', defaultVisible: false })
+  instances.push({ instanceId: 'farmlog',   definitionId: 'farmlog',   title: 'Farm Log', defaultVisible: false })
 
   return instances
 }
