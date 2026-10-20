@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import ErrorBoundary from './components/ErrorBoundary'
 import './index.css'
+import { registerPwaUpdates } from './lib/pwa-update'
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {
@@ -13,3 +14,5 @@ createRoot(rootElement).render(
     <App />
   </ErrorBoundary>
 );
+
+registerPwaUpdates();
